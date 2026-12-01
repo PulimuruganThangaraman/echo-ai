@@ -100,39 +100,6 @@ function EditPatient() {
     String(currentUser?.role || '').toLowerCase().includes('founder')
   )
 
-  const [isEditingFirstName, setIsEditingFirstName] = useState(false)
-  const [newFirstName, setNewFirstName] = useState('')
-  const [isSavingFirstName, setIsSavingFirstName] = useState(false)
-  const [nameEditError, setNameEditError] = useState('')
-  const [nameEditSuccess, setNameEditSuccess] = useState('')
-
-  const handleSaveFirstName = async () => {
-    const trimmed = (newFirstName || '').trim()
-    if (!trimmed) {
-      setNameEditError('First Name cannot be empty')
-      return
-    }
-    setIsSavingFirstName(true)
-    setNameEditError('')
-    setNameEditSuccess('')
-    try {
-      const res = await patientService.updatePatientFirstName(id, trimmed, currentUser)
-      setFormData((prev) => ({ ...prev, first_name: trimmed }))
-      setIsEditingFirstName(false)
-      setNameEditSuccess(res?.message || `Patient first name successfully updated to '${trimmed}'.`)
-    } catch (err) {
-      setNameEditError(err.message || 'Failed to update patient name. Please try again.')
-    } finally {
-      setIsSavingFirstName(false)
-    }
-  }
-
-  const handleCancelFirstName = () => {
-    setIsEditingFirstName(false)
-    setNewFirstName(formData.first_name || '')
-    setNameEditError('')
-  }
-
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
     window.addEventListener('echoai_user_updated', handleUserUpdate)
@@ -648,41 +615,6 @@ function EditPatient() {
                     <span>Core patient demographic details are locked after initial registration. Phone numbers, email, and address details remain fully editable below.</span>
                   </div>
 
-                  {/* Doctor-Only Name Edit Feedback Alerts */}
-                  {nameEditSuccess && (
-                    <div className="mb-4 flex items-center justify-between p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>{nameEditSuccess}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setNameEditSuccess('')}
-                        className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-                        title="Dismiss"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-
-                  {nameEditError && !isEditingFirstName && (
-                    <div className="mb-4 flex items-center justify-between p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
-                      <div className="flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>{nameEditError}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setNameEditError('')}
-                        className="text-rose-700 hover:text-rose-900 cursor-pointer"
-                        title="Dismiss"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className={labelClass}>Patient ID (Locked)</label>
@@ -707,88 +639,23 @@ function EditPatient() {
                       />
                     </div>
                     <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          First Name {isDoctor && isEditingFirstName ? '*' : '(Locked)'}
-                        </label>
-                        {isDoctor && !isEditingFirstName && (
-                          <button
-                            type="button"
-                            id="btn-edit-patient-name"
-                            onClick={() => {
-                              setIsEditingFirstName(true)
-                              setNewFirstName(formData.first_name || '')
-                              setNameEditError('')
-                              setNameEditSuccess('')
-                            }}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:text-teal-700 hover:underline transition cursor-pointer"
-                            title="Edit Patient Name (Doctor Only)"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                            <span>Edit Patient Name</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {isDoctor && isEditingFirstName ? (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              id="field-first_name"
-                              type="text"
-                              className="w-full px-3 py-2 border-2 border-teal-500 rounded-lg bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition shadow-xs"
-                              value={newFirstName}
-                              onChange={(e) => {
-                                setNewFirstName(e.target.value)
-                                if (nameEditError) setNameEditError('')
-                              }}
-                              placeholder="Enter updated first name"
-                              autoFocus
-                              disabled={isSavingFirstName}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault()
-                                  handleSaveFirstName()
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault()
-                                  handleCancelFirstName()
-                                }
-                              }}
-                            />
-                            <button
-                              type="button"
-                              id="btn-save-patient-name"
-                              onClick={handleSaveFirstName}
-                              disabled={isSavingFirstName || !newFirstName.trim()}
-                              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white text-xs font-semibold shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
-                              title="Save updated name"
-                            >
-                              {isSavingFirstName ? (
-                                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                              ) : (
-                                <Check className="w-3.5 h-3.5" />
-                              )}
-                              <span>Save</span>
-                            </button>
-                            <button
-                              type="button"
-                              id="btn-cancel-patient-name"
-                              onClick={handleCancelFirstName}
-                              disabled={isSavingFirstName}
-                              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition cursor-pointer shrink-0"
-                              title="Cancel editing"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                              <span>Cancel</span>
-                            </button>
-                          </div>
-                          {nameEditError && (
-                            <p className="text-xs text-rose-600 flex items-center gap-1">
-                              <AlertCircle className="w-3 h-3 shrink-0" />
-                              <span>{nameEditError}</span>
-                            </p>
+                      <label className={labelClass}>
+                        First Name {isDoctor ? '*' : '(Locked)'}
+                      </label>
+                      {isDoctor ? (
+                        <>
+                          <input
+                            id="field-first_name"
+                            type="text"
+                            className={getInputClass('first_name')}
+                            value={formData.first_name}
+                            onChange={(e) => updateFormField('first_name', e.target.value)}
+                            placeholder="First Name"
+                          />
+                          {formErrors.first_name && (
+                            <p className="mt-1 text-xs text-rose-600">{formErrors.first_name}</p>
                           )}
-                        </div>
+                        </>
                       ) : (
                         <input
                           id="field-first_name"

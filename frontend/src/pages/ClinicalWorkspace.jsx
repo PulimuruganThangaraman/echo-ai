@@ -16,11 +16,12 @@ import {
 const tabsByType = {
   'Adult Echo': ['Echo details', '2D measurements', 'M-Mode', 'Doppler', 'PISA', 'Aortic Stenosis', 'Impression', 'Preview'],
   'Pediatric Echo': ['Echo details', 'Biometry', 'Doppler', 'Custom measurements', 'Impression', 'Preview'],
-  'Fetal Echo': ['LMP details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Final Impression', 'Preview'],
+  'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Final Impression', 'Preview'],
 }
 
 function normalizeTabName(tab, type) {
   if (type === 'Fetal Echo') {
+    if (tab === 'LMP details') return 'Gestation Details'
     if (tab === 'Echo details') return 'Structural Details'
     if (tab === 'Biometry' || tab === 'Cardiometry') return 'Cardiac Biometry'
     if (tab === 'Doppler') return 'Pulsed Doppler'
@@ -556,8 +557,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     const { checkImpression = false } = options
     const { isValid, errors: validationErrors } = validateReport(checkImpression)
     if (!isValid) {
-      if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate) && scanType === 'Fetal Echo' && activeTab !== 'LMP details') {
-        setActiveTab('LMP details')
+      if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate) && scanType === 'Fetal Echo' && activeTab !== 'Gestation Details') {
+        setActiveTab('Gestation Details')
       } else {
         const hasEchoCommentError = Object.keys(validationErrors).some((k) => k.endsWith('Comment'))
         if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
@@ -657,7 +658,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </>
       }
     >
-      <Section title="Patient and visit" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
+      <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
           <div className="field-label">
             <span>Patient</span>
@@ -732,7 +733,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         <Tabs items={tabsByType[scanType]} value={activeTab} onChange={setActiveTab} />
       </div>
 
-      {activeTab === 'LMP details' && (
+      {activeTab === 'Gestation Details' && (
         <Section title="Pregnancy dating" description="At least one is required: LMP, EDD, or Embryo transfer date">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field
@@ -1496,14 +1497,6 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
     }))
   }
 
-  const handleInsertNormalComments = () => {
-    setData((prev) => ({
-      ...prev,
-      impression: 'Fetal Echocardiography did not reveal any abnormality in the structure, function, rate or rhythm of the fetal heart.',
-    }))
-    if (errors.impression) setErrors((prev) => ({ ...prev, impression: '' }))
-  }
-
   return (
     <div className="space-y-6">
       <Section title="Report Administrative Details">
@@ -1624,31 +1617,10 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
         </Section>
 
         <Section title="Final Impression & Sign-Off">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-700">Final impression *</span>
-            <div className="flex items-center gap-3">
-              {onScatterNormal && (
-                <button
-                  type="button"
-                  className="text-xs text-slate-700 font-semibold hover:text-teal-700 inline-flex items-center gap-1 cursor-pointer"
-                  onClick={onScatterNormal}
-                  title="Populate all dropdowns with Normal and insert default Normal statement"
-                >
-                  <Sparkles className="h-3 w-3 text-teal-600" /> Scatter Normal
-                </button>
-              )}
-              <button
-                type="button"
-                className="text-xs text-teal-700 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
-                onClick={handleInsertNormalComments}
-              >
-                <Sparkles className="h-3 w-3" /> Insert Normal Statement
-              </button>
-            </div>
-          </div>
           <Field
             type="textarea"
             rows={5}
+            label="Final impression *"
             value={data.impression}
             placeholder="Comprehensive clinical impression..."
             onChange={(v) => update('impression', v)}
