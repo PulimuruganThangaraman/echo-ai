@@ -22,6 +22,9 @@ import {
   FileText,
   AlertCircle,
   CalendarCheck,
+  Edit2,
+  Check,
+  HeartPulse,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
@@ -86,6 +89,49 @@ function EditPatient() {
   const [isReferralModalOpen, setIsReferralModalOpen] = useState(false)
   const [zipLookupStatus, setZipLookupStatus] = useState('')
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
+  const [activePatientTab, setActivePatientTab] = useState('Patient Details')
+
+  const isDoctor = !currentUser?.isFrontDesk && (
+    currentUser?.role === 'Doctor' ||
+    currentUser?.role === 'Founder' ||
+    currentUser?.role === 'Clinical' ||
+    String(currentUser?.role || '').toLowerCase().includes('doctor') ||
+    String(currentUser?.role || '').toLowerCase().includes('clinical') ||
+    String(currentUser?.role || '').toLowerCase().includes('founder')
+  )
+
+  const [isEditingFirstName, setIsEditingFirstName] = useState(false)
+  const [newFirstName, setNewFirstName] = useState('')
+  const [isSavingFirstName, setIsSavingFirstName] = useState(false)
+  const [nameEditError, setNameEditError] = useState('')
+  const [nameEditSuccess, setNameEditSuccess] = useState('')
+
+  const handleSaveFirstName = async () => {
+    const trimmed = (newFirstName || '').trim()
+    if (!trimmed) {
+      setNameEditError('First Name cannot be empty')
+      return
+    }
+    setIsSavingFirstName(true)
+    setNameEditError('')
+    setNameEditSuccess('')
+    try {
+      const res = await patientService.updatePatientFirstName(id, trimmed, currentUser)
+      setFormData((prev) => ({ ...prev, first_name: trimmed }))
+      setIsEditingFirstName(false)
+      setNameEditSuccess(res?.message || `Patient first name successfully updated to '${trimmed}'.`)
+    } catch (err) {
+      setNameEditError(err.message || 'Failed to update patient name. Please try again.')
+    } finally {
+      setIsSavingFirstName(false)
+    }
+  }
+
+  const handleCancelFirstName = () => {
+    setIsEditingFirstName(false)
+    setNewFirstName(formData.first_name || '')
+    setNameEditError('')
+  }
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -415,6 +461,8 @@ function EditPatient() {
     try {
       const payload = {
         ...formData,
+        role: currentUser?.role || 'Doctor',
+        performed_by: currentUser?.name || 'Doctor',
         aadhar_number: formData.aadhaar_no,
         abha_number: formData.abha_no,
       }
@@ -549,7 +597,45 @@ function EditPatient() {
             </div>
           </div>
 
-          {/* Basic Information Card */}
+          {/* Patient Details vs Measurements Tab Toggle */}
+          <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 rounded-xl shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setActivePatientTab('Patient Details')}
+              className={`px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition flex items-center gap-2 cursor-pointer ${
+                activePatientTab === 'Patient Details'
+                  ? 'border-teal-600 text-teal-800'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <User className="h-4 w-4" />
+              Patient Details
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivePatientTab('Measurements')}
+              className={`px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition flex items-center gap-2 cursor-pointer ${
+                activePatientTab === 'Measurements'
+                  ? 'border-teal-600 text-teal-800'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Activity className="h-4 w-4" />
+              Measurements &amp; History
+            </button>
+          </div>
+
+          {activePatientTab === 'Measurements' ? (
+            <PatientMeasurementsView
+              id={id}
+              formData={formData}
+              visits={visits}
+              existingScans={existingScans}
+              navigate={navigate}
+            />
+          ) : (
+            <>
+              {/* Basic Information Card */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
@@ -561,6 +647,42 @@ function EditPatient() {
                     <Lock className="w-4 h-4 text-amber-700 shrink-0" />
                     <span>Core patient demographic details are locked after initial registration. Phone numbers, email, and address details remain fully editable below.</span>
                   </div>
+
+                  {/* Doctor-Only Name Edit Feedback Alerts */}
+                  {nameEditSuccess && (
+                    <div className="mb-4 flex items-center justify-between p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>{nameEditSuccess}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNameEditSuccess('')}
+                        className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                        title="Dismiss"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {nameEditError && !isEditingFirstName && (
+                    <div className="mb-4 flex items-center justify-between p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>{nameEditError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNameEditError('')}
+                        className="text-rose-700 hover:text-rose-900 cursor-pointer"
+                        title="Dismiss"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className={labelClass}>Patient ID (Locked)</label>
@@ -585,14 +707,97 @@ function EditPatient() {
                       />
                     </div>
                     <div>
-                      <label className={labelClass}>First Name (Locked)</label>
-                      <input
-                        id="field-first_name"
-                        type="text"
-                        disabled
-                        className={lockedInputClass}
-                        value={formData.first_name}
-                      />
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          First Name {isDoctor && isEditingFirstName ? '*' : '(Locked)'}
+                        </label>
+                        {isDoctor && !isEditingFirstName && (
+                          <button
+                            type="button"
+                            id="btn-edit-patient-name"
+                            onClick={() => {
+                              setIsEditingFirstName(true)
+                              setNewFirstName(formData.first_name || '')
+                              setNameEditError('')
+                              setNameEditSuccess('')
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:text-teal-700 hover:underline transition cursor-pointer"
+                            title="Edit Patient Name (Doctor Only)"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            <span>Edit Patient Name</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {isDoctor && isEditingFirstName ? (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              id="field-first_name"
+                              type="text"
+                              className="w-full px-3 py-2 border-2 border-teal-500 rounded-lg bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 transition shadow-xs"
+                              value={newFirstName}
+                              onChange={(e) => {
+                                setNewFirstName(e.target.value)
+                                if (nameEditError) setNameEditError('')
+                              }}
+                              placeholder="Enter updated first name"
+                              autoFocus
+                              disabled={isSavingFirstName}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault()
+                                  handleSaveFirstName()
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault()
+                                  handleCancelFirstName()
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              id="btn-save-patient-name"
+                              onClick={handleSaveFirstName}
+                              disabled={isSavingFirstName || !newFirstName.trim()}
+                              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white text-xs font-semibold shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                              title="Save updated name"
+                            >
+                              {isSavingFirstName ? (
+                                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Save</span>
+                            </button>
+                            <button
+                              type="button"
+                              id="btn-cancel-patient-name"
+                              onClick={handleCancelFirstName}
+                              disabled={isSavingFirstName}
+                              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition cursor-pointer shrink-0"
+                              title="Cancel editing"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Cancel</span>
+                            </button>
+                          </div>
+                          {nameEditError && (
+                            <p className="text-xs text-rose-600 flex items-center gap-1">
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span>{nameEditError}</span>
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <input
+                          id="field-first_name"
+                          type="text"
+                          disabled
+                          className={lockedInputClass}
+                          value={formData.first_name}
+                        />
+                      )}
                     </div>
                     <div>
                       <label className={labelClass}>Parent / Spouse Name (Locked)</label>
@@ -1245,6 +1450,8 @@ function EditPatient() {
               )}
             </div>
           </div>
+            </>
+          )}
         </div>
       </form>
 
@@ -1276,6 +1483,116 @@ function EditPatient() {
         onSaved={loadReferralDoctors}
       />
     </>
+  )
+}
+
+function PatientMeasurementsView({ id, formData, visits, existingScans, navigate }) {
+  return (
+    <div className="space-y-6">
+      {/* Patient Clinical History & Visited Scans */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Activity className="h-5 w-5 text-teal-600" />
+              Patient Echocardiographic History &amp; Visits
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Associated clinical visits, scan recordings, and longitudinal measurements for {formData.first_name} {formData.last_name}.
+            </p>
+          </div>
+        </div>
+
+        {visits.length === 0 ? (
+          <div className="py-8 text-center text-slate-500 text-sm">
+            No clinical visits recorded yet for this patient.
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
+                  <th className="py-2.5 px-3">Visit Date</th>
+                  <th className="py-2.5 px-3">Study / Scan Type</th>
+                  <th className="py-2.5 px-3">Referring Doctor</th>
+                  <th className="py-2.5 px-3">Clinical Indication / Notes</th>
+                  <th className="py-2.5 px-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {visits.map((v, idx) => (
+                  <tr key={v.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                    <td className="py-2.5 px-3 font-semibold text-slate-800">
+                      {v.visit_date ? new Date(v.visit_date).toLocaleString() : `Visit #${v.id}`}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 font-semibold border border-teal-200">
+                        {v.scan_type || 'Fetal Echo'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600">{v.referral_doctor || formData.family_doctor || 'Self'}</td>
+                    <td className="py-2.5 px-3 text-slate-600 max-w-xs truncate">{v.notes || '—'}</td>
+                    <td className="py-2.5 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/echo-studies?type=${encodeURIComponent(v.scan_type || 'Fetal Echo')}&patient=${id}&visit=${v.id}`)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white font-semibold hover:bg-teal-700 transition cursor-pointer"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Open Reporting
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Recorded Scans & Findings Overview */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h3 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <HeartPulse className="h-4 w-4 text-teal-600" />
+          Associated Scan Records ({existingScans.length})
+        </h3>
+        {existingScans.length === 0 ? (
+          <div className="py-6 text-center text-slate-500 text-xs">
+            No echocardiography scans uploaded yet.
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {existingScans.map((scan) => (
+              <div key={scan.id} className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs text-slate-900">{scan.scan_type || 'Echocardiogram'}</span>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-200 text-slate-700 uppercase">
+                    {scan.status || 'Draft'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600">
+                  <span>Created: {scan.created_at ? new Date(scan.created_at).toLocaleDateString() : '—'}</span>
+                </div>
+                {scan.findings && (
+                  <div className="text-[11px] text-slate-500 line-clamp-2">
+                    {scan.findings}
+                  </div>
+                )}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/echo-studies?type=${encodeURIComponent(scan.scan_type || 'Fetal Echo')}&patient=${id}&visit=${scan.visit_id || ''}`)}
+                    className="text-xs text-teal-700 font-bold hover:underline inline-flex items-center gap-1"
+                  >
+                    View in Clinical Workspace →
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 

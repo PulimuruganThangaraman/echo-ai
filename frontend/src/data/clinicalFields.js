@@ -6,13 +6,13 @@ export const echoSections = [
   {
     title: 'Position, situs and connections',
     fields: [
-      s('cardiacPosition', 'Cardiac position'),
-      s('situs', 'Situs'),
+      s('cardiacPosition', 'Cardiac position', ['Normal', 'Abnormal', 'Not visualised', 'Not applicable', 'Levocardia', 'Dextrocardia', 'Mesocardia', 'Dextroposed']),
+      s('situs', 'Situs', ['Normal', 'Abnormal', 'Not visualised', 'Not applicable', 'Solitus', 'Inversus', 'Ambiguous']),
       s('systemicVenous', 'Systemic venous connection'),
       s('pulmonaryVenous', 'Pulmonary venous connection'),
       s('avConnection', 'Atrio-ventricular connection'),
       s('vaConnection', 'Ventriculo-arterial connection'),
-      s('greatArteries', 'Great artery relationship'),
+      s('cardiacAxis', 'Cardiac axis', ['Normal', 'Increased', 'Reduced']),
     ],
   },
   {
@@ -28,24 +28,24 @@ export const echoSections = [
     title: 'Valves',
     fields: [
       s('tricuspidValve', 'Tricuspid valve'),
-      s('tricuspidRegurgitation', 'TR'),
+      s('tricuspidRegurgitation', 'TR', ['Absent', 'Present']),
       s('mitralValve', 'Mitral valve'),
-      s('mitralRegurgitation', 'MR'),
+      s('mitralRegurgitation', 'MR', ['Absent', 'Present']),
       s('aorticValve', 'Aortic valve'),
-      s('aorticRegurgitation', 'AR'),
-      s('aorticStenosis', 'AS'),
+      s('aorticRegurgitation', 'AR', ['Absent', 'Present']),
+      s('aorticStenosis', 'AS', ['Absent', 'Present']),
       s('pulmonaryValve', 'Pulmonary valve'),
-      s('pulmonaryRegurgitation', 'PR'),
-      s('pulmonaryStenosis', 'PS'),
+      s('pulmonaryRegurgitation', 'PR', ['Absent', 'Present']),
+      s('pulmonaryStenosis', 'PS', ['Absent', 'Present']),
     ],
   },
   {
     title: 'Ventricles and function',
     fields: [
       s('rightVentricle', 'Right ventricle'),
-      s('rvContractility', 'RV contractility'),
+      s('rvContractility', 'RV contractility', ['Normal', 'Reduced']),
       s('leftVentricle', 'Left ventricle'),
-      s('lvContractility', 'LV contractility'),
+      s('lvContractility', 'LV contractility', ['Normal', 'Reduced']),
       s('wallMotion', 'Regional wall motion'),
       s('diastolicFunction', 'Diastolic function'),
     ],
@@ -64,15 +64,15 @@ export const echoSections = [
     title: 'Aortic & Ductal Arches',
     fields: [
       s('aorticArch', 'Aortic arch'),
-      s('descendingAorta', 'Descending aorta'),
+      s('rightSubclavianArtery', 'Right subclavian artery'),
       s('ductusArteriosus', 'Ductus arteriosus'),
     ],
   },
   {
     title: 'Pericardium & Effusions',
     fields: [
-      s('pericardium', 'Pericardium / Effusion'),
-      s('pleuralEffusion', 'Pleural effusion'),
+      s('pericardium', 'Pericardial Effusion', ['Absent', 'Present']),
+      s('pleuralEffusion', 'Pleural effusion', ['Absent', 'Present']),
     ],
   },
 ]
@@ -110,13 +110,52 @@ export const pediatricBiometry = [n('weight','Weight','kg'),n('height','Height',
 
 export const pediatricDoppler = [n('mvE','MV E','m/s'),n('mvA','MV A','m/s'),n('mvEa','MV E/A'),n('tvE','TV E','m/s'),n('tvA','TV A','m/s'),n('tvEa','TV E/A'),n('avVmax','AoV Vmax','m/s'),n('avPeak','AoV peak gradient','mmHg'),n('pvVmax','PV Vmax','m/s'),n('pvPeak','PV peak gradient','mmHg'),n('trVmax','TR Vmax','m/s'),n('rvsp','RVSP','mmHg'),n('lvEt','LV ET','ms'),n('lvIvt','LV IVRT','ms'),n('lvIct','LV IVCT','ms'),n('lvMpi','LV MPI'),n('rvEt','RV ET','ms'),n('rvIvt','RV IVRT','ms'),n('rvIct','RV IVCT','ms'),n('rvMpi','RV MPI'),n('tapSe','TAPSE','mm'),n('rvFac','RV FAC','%')]
 
-export const fetalBiometry = [n('bpd','BPD','mm'),n('hc','Head circumference','mm'),n('ac','Abdominal circumference','mm'),n('fl','Femur length','mm'),n('efw','Estimated fetal weight','g'),n('heartRate','Fetal heart rate','bpm'),n('heartArea','Heart area','cm²'),n('thoraxArea','Thorax area','cm²'),n('ctRatio','Cardiothoracic ratio'),n('cardiacCircumference','Cardiac circumference','cm'),n('thoracicCircumference','Thoracic circumference','cm'),n('mvAnnulus','Mitral valve annulus','mm'),n('tvAnnulus','Tricuspid valve annulus','mm'),n('avAnnulus','Aortic valve annulus','mm'),n('pvAnnulus','Pulmonary valve annulus','mm'),n('raWidth','Right atrial width','mm'),n('raLength','Right atrial length','mm'),n('laWidth','Left atrial width','mm'),n('laLength','Left atrial length','mm'),n('rvWidth','Right ventricular width','mm'),n('lvWidth','Left ventricular width','mm'),n('aorticIsthmus','Aortic isthmus','mm'),n('ductalArch','Ductal arch','mm')]
+export const fetalBiometry = [
+  // Excel field sequence: BPD, HC, AC, FL, EFW
+  n('bpd', 'BPD', 'mm'),
+  n('hc', 'Head circumference', 'mm'),
+  n('ac', 'Abdominal circumference', 'mm'),
+  n('fl', 'Femur length', 'mm'),
+  n('efw', 'Estimated fetal weight', 'g'),
+  n('heartArea', 'Heart area', 'cm²'),
+  n('thoraxArea', 'Thorax area', 'cm²'),
+  n('ctRatio', 'Cardiothoracic ratio'),
+  n('cardiacCircumference', 'Cardiac circumference', 'cm'),
+  n('thoracicCircumference', 'Thoracic circumference', 'cm'),
+  // Right / Left Cardiac structures with Z-score support:
+  n('tvAnnulus', 'Tricuspid valve annulus', 'mm'),
+  n('mvAnnulus', 'Mitral valve annulus', 'mm'),
+  n('tvMvRatio', 'TV/MV ratio'),
+  n('pvAnnulus', 'Pulmonary valve annulus', 'mm'),
+  n('avAnnulus', 'Aortic valve annulus', 'mm'),
+  n('pvAvRatio', 'PV/AV ratio'),
+  n('raWidth', 'Right atrial width', 'mm'),
+  n('raLength', 'Right atrial length', 'mm'),
+  n('laWidth', 'Left atrial width', 'mm'),
+  n('laLength', 'Left atrial length', 'mm'),
+  n('raLaRatio', 'RA/LA ratio'),
+  n('rvWidth', 'Right ventricular width', 'mm'),
+  n('rvLength', 'Right ventricular length', 'mm'),
+  n('lvWidth', 'Left ventricular width', 'mm'),
+  n('lvLength', 'Left ventricular length', 'mm'),
+  n('rvLvRatio', 'RV/LV ratio'),
+  n('mpa', 'Main pulmonary artery', 'mm'),
+  n('ascendingAorta', 'Ascending aorta', 'mm'),
+  n('mpaAoRatio', 'MPA/Ao ratio'),
+  n('ductalArch3vt', 'Ductal arch-3VT', 'mm'),
+  n('aorticArch3vt', 'Aortic arch-3VT', 'mm'),
+  n('daAaRatio', 'DA/AA ratio'),
+  n('aorticArchSag', 'Aortic arch-sag', 'mm'),
+  n('aorticArchIsthmusSag', 'Aortic arch isthmus-sag', 'mm'),
+]
 
 export const fetalDoppler = [
   n('mvE', 'Mitral E', 'cm/s'),
   n('mvA', 'Mitral A', 'cm/s'),
+  n('mvEaRatio', 'Mitral E/A ratio'),
   n('tvE', 'Tricuspid E', 'cm/s'),
   n('tvA', 'Tricuspid A', 'cm/s'),
+  n('tvEaRatio', 'Tricuspid E/A ratio'),
   n('avVmax', 'Aortic valve Vmax', 'cm/s'),
   n('pvVmax', 'Pulmonary valve Vmax', 'cm/s'),
   n('ductusVmax', 'Ductus arteriosus Vmax', 'cm/s'),
@@ -125,13 +164,26 @@ export const fetalDoppler = [
   n('mcaPi', 'Middle cerebral artery PI'),
   n('mcaRi', 'Middle cerebral artery RI'),
   n('dvPi', 'Ductus venosus PI'),
-  n('ivcPi', 'Inferior vena cava PI'),
+  n('trVmax', 'TR Vmax', 'cm/s'),
+  s('rhythm', 'Rhythm', ['Normal', 'Abnormal']),
+]
+
+export const mModeFields = [
+  n('lvidD', 'LVID-d', 'mm'),
+  n('lvidS', 'LVID-s', 'mm'),
+  n('lvEf', 'LV EF', '%'),
+  n('lvFs', 'LV FS', '%'),
+  n('rvidD', 'RVID-d', 'mm'),
+  n('rvidS', 'RVID-s', 'mm'),
+  n('rvEf', 'RV EF', '%'),
+  n('rvFs', 'RV FS', '%'),
+  n('tapse', 'TAPSE', 'mm'),
 ]
 
 export const lmpFields = [t('lmp','LMP'),t('edd','EDD'),n('gaWeeks','Gestational age – weeks'),n('gaDays','Days'),s('datingMethod','Dating method',['LMP','Ultrasound','Embryo transfer']),t('etDate','Embryo transfer date'),t('btDate','Blastocyst transfer date'),s('fetuses','Number of fetuses',['Single','Twins','Triplets','Four'])]
 
 export const impressionFields = [
-  { key: 'reportType', label: 'Type of report', type: 'select', options: ['Normal', 'Abnormal', 'Ambiguous'] },
+  { key: 'reportType', label: 'Type of report', type: 'select', options: ['Normal', 'Abnormal', 'Variant'] },
   t('firstLine', 'First line of report'),
   t('primaryConsultant', 'Primary consultant *'),
   t('secondConsultant', 'Second consultant (optional)'),

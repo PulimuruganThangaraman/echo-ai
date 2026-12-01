@@ -4,6 +4,14 @@ export const workspaceService = {
   getSettings: async () => (await api.get('/settings')).data,
   getNextPatientId: async () => (await api.get('/settings/next-patient-id')).data,
   saveSettings: async (data) => (await api.put('/settings', data)).data,
+  getZScoreReferences: async () => (await api.get('/settings/zscore-references')).data,
+  saveZScoreReferences: async (data, user) => {
+    const headers = {
+      'X-User-Role': user?.role || 'Doctor',
+      'X-User-Name': user?.name || 'Doctor',
+    }
+    return (await api.put('/settings/zscore-references', data, { headers })).data
+  },
 
   getReports: async (params = {}) => (await api.get('/clinical-reports', { params })).data,
   getReport: async (id) => (await api.get(`/clinical-reports/${id}`)).data,

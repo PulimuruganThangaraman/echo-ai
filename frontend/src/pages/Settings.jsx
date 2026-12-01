@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { Eye, Plus, Save, Trash2, Upload } from 'lucide-react'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import { workspaceService } from '../api/workspaceService'
+import { getCurrentUser } from '../api/authService'
 
 const tabs = [
   'Company',
@@ -11,6 +12,7 @@ const tabs = [
   'Preferences',
   'Report configuration',
   'Rule of Three',
+  'Z-Score References',
 ]
 
 const defaults = {
@@ -108,6 +110,7 @@ export default function Settings() {
       {tab === 'Preferences' && <Preferences data={data} setData={setData} />}
       {tab === 'Report configuration' && <ReportConfig data={data} setData={setData} />}
       {tab === 'Rule of Three' && <RuleOfThree templates={templates} setTemplates={setTemplates} />}
+      {tab === 'Z-Score References' && <ZScoreReferences />}
     </Workspace>
   )
 }
@@ -706,6 +709,149 @@ function RuleOfThree({ templates, setTemplates }) {
               {form.views?.[index] || `Unassigned ${index + 1}`}
             </button>
           ))}
+        </div>
+      </Section>
+    </div>
+  )
+}
+
+function ZScoreReferences() {
+  const [refs, setRefs] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    workspaceService.getZScoreReferences()
+      .then((res) => {
+        if (Array.isArray(res?.data)) {
+          setRefs(res.data)
+        }
+      })
+      .catch(() => setError('Failed to load Z-score references.'))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const handleChange = (paramKey, field, val) => {
+    setRefs((prev) =>
+      prev.map((item) =>
+        item.parameter_key === paramKey ? { ...item, [field]: val } : item
+      )
+    )
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setError('')
+    setSaved(false)
+    try {
+      for (const item of refs) {
+        const hasMean = item.mean !== null && item.mean !== undefined && String(item.mean).trim() !== ''
+        const hasSd = item.standard_deviation !== null && item.standard_deviation !== undefined && String(item.standard_deviation).trim() !== ''
+        if (hasMean !== hasSd) {
+          setError(`Both Mean and Standard Deviation must be provided for ${item.parameter_name}.`)
+          setSaving(false)
+          return
+        }
+        if (hasSd && Number(item.standard_deviation) <= 0) {
+          setError(`Standard Deviation must be greater than zero for ${item.parameter_name}.`)
+          setSaving(false)
+          return
+        }
+      }
+      const user = getCurrentUser()
+      const res = await workspaceService.saveZScoreReferences({ references: refs }, user)
+      if (Array.isArray(res?.data)) {
+        setRefs(res.data)
+      }
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2000)
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.message || 'Failed to save references.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="py-12 text-center text-slate-500 text-sm">
+        Loading Z-score references...
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      <Section
+        title="Gestational Z-Score Reference Values (Doctor / Clinical Configuration)"
+        description="Configure Mean and Standard Deviation (SD) normative values for fetal echocardiographic biometry. Parameters without approved clinical values remain pending (blank) until entered here."
+      >
+        {error && (
+          <div className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700 border border-rose-200">
+            {error}
+          </div>
+        )}
+
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
+                <th className="py-2.5 px-3 w-12 text-center">#</th>
+                <th className="py-2.5 px-4">Anatomic Parameter</th>
+                <th className="py-2.5 px-3 w-24">Unit</th>
+                <th className="py-2.5 px-4 w-48">Reference Mean</th>
+                <th className="py-2.5 px-4 w-48">Standard Deviation (SD)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {refs.map((param, idx) => (
+                <tr key={param.parameter_key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                  <td className="py-2 px-3 text-center text-slate-400 font-mono">{idx + 1}</td>
+                  <td className="py-2 px-4 font-semibold text-slate-800">{param.parameter_name}</td>
+                  <td className="py-2 px-3 font-mono text-slate-500">{param.unit || 'mm'}</td>
+                  <td className="py-2 px-4">
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Pending clinical ref"
+                      className="field-control text-xs py-1.5"
+                      value={param.mean ?? ''}
+                      onChange={(e) => handleChange(param.parameter_key, 'mean', e.target.value)}
+                    />
+                  </td>
+                  <td className="py-2 px-4">
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Pending (> 0)"
+                      className="field-control text-xs py-1.5"
+                      value={param.standard_deviation ?? ''}
+                      onChange={(e) => handleChange(param.parameter_key, 'standard_deviation', e.target.value)}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="mt-4 flex items-center gap-3">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={handleSave}
+            disabled={saving}
+          >
+            <Save className="h-4 w-4" />
+            {saving ? 'Saving References...' : 'Save Z-Score References'}
+          </button>
+          {saved && (
+            <span className="text-sm font-medium text-emerald-700">
+              Z-score references successfully saved to database!
+            </span>
+          )}
         </div>
       </Section>
     </div>

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Query
+from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -498,6 +498,62 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+
+    # 13. Audit logs table (e.g. for doctor name changes & clinical updates)
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            field_name TEXT,
+            old_value TEXT,
+            new_value TEXT,
+            performed_by TEXT,
+            role TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    # 14. Z-Score Reference Constants table for Cardiometry
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS zscore_references (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            parameter_key TEXT UNIQUE,
+            parameter_name TEXT NOT NULL,
+            mean REAL DEFAULT NULL,
+            standard_deviation REAL DEFAULT NULL,
+            unit TEXT DEFAULT 'mm',
+            report_type TEXT DEFAULT 'Fetal Echo',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    default_zscore_params = [
+        ('mvAnnulus', 'Mitral valve annulus', None, None, 'mm', 'Fetal Echo'),
+        ('tvAnnulus', 'Tricuspid valve annulus', None, None, 'mm', 'Fetal Echo'),
+        ('avAnnulus', 'Aortic valve annulus', None, None, 'mm', 'Fetal Echo'),
+        ('pvAnnulus', 'Pulmonary valve annulus', None, None, 'mm', 'Fetal Echo'),
+        ('raWidth', 'Right atrial width', None, None, 'mm', 'Fetal Echo'),
+        ('raLength', 'Right atrial length', None, None, 'mm', 'Fetal Echo'),
+        ('laWidth', 'Left atrial width', None, None, 'mm', 'Fetal Echo'),
+        ('laLength', 'Left atrial length', None, None, 'mm', 'Fetal Echo'),
+        ('rvWidth', 'Right ventricular width', None, None, 'mm', 'Fetal Echo'),
+        ('rvLength', 'Right ventricular length', None, None, 'mm', 'Fetal Echo'),
+        ('lvWidth', 'Left ventricular width', None, None, 'mm', 'Fetal Echo'),
+        ('lvLength', 'Left ventricular length', None, None, 'mm', 'Fetal Echo'),
+        ('mpa', 'Main pulmonary artery', None, None, 'mm', 'Fetal Echo'),
+        ('ascendingAorta', 'Ascending aorta', None, None, 'mm', 'Fetal Echo'),
+        ('aorticArch3vt', 'Aortic arch-3VT', None, None, 'mm', 'Fetal Echo'),
+        ('aorticArchSag', 'Aortic arch-sag', None, None, 'mm', 'Fetal Echo'),
+        ('aorticArchIsthmusSag', 'Aortic arch isthmus-sag', None, None, 'mm', 'Fetal Echo'),
+        ('ductalArch3vt', 'Ductal arch-3VT', None, None, 'mm', 'Fetal Echo'),
+    ]
+    for param_key, param_name, mean, sd, unit, r_type in default_zscore_params:
+        c.execute('''
+            INSERT OR IGNORE INTO zscore_references (parameter_key, parameter_name, mean, standard_deviation, unit, report_type)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (param_key, param_name, mean, sd, unit, r_type))
     
     conn.commit()
     conn.close()
@@ -689,10 +745,145 @@ def create_patient(data: dict):
         conn.close()
         raise HTTPException(status_code=400, detail="Patient ID already exists")
 
+# Role Authorization Helper for Doctor/Clinical Operations
+def is_doctor_role(role: Optional[str]) -> bool:
+    if not role:
+        return False
+    r = str(role).strip().lower()
+    if any(k in r for k in ['front', 'desk', 'reception', 'intake', 'assistant']):
+        return False
+    return any(k in r for k in ['doctor', 'clinical', 'founder', 'physician', 'cardiologist', 'specialist', 'sonographer'])
+
+@app.patch('/api/patients/{patient_id}/first-name')
+@app.put('/api/patients/{patient_id}/first-name')
+def update_patient_first_name(patient_id: str, data: dict, request: Request):
+    caller_role = (
+        data.get('role')
+        or request.headers.get('x-user-role')
+        or request.headers.get('role')
+        or ''
+    )
+    performed_by = (
+        data.get('performed_by')
+        or request.headers.get('x-user-name')
+        or 'Doctor'
+    )
+
+    # 1. Strict Doctor / Clinical role authorization check
+    if not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor/Clinical role can edit patient first name."
+        )
+
+    # 2. Validation
+    new_first_name = (data.get('first_name') or '').strip()
+    if not new_first_name:
+        raise HTTPException(
+            status_code=400,
+            detail="First name cannot be empty."
+        )
+
+    # 3. Patient lookup by numeric id or patient_id
+    conn = get_db()
+    if patient_id.isdigit():
+        patient = conn.execute('SELECT * FROM patients WHERE id = ? OR patient_id = ?', (int(patient_id), patient_id)).fetchone()
+    else:
+        patient = conn.execute('SELECT * FROM patients WHERE patient_id = ?', (patient_id,)).fetchone()
+
+    if not patient:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Patient not found.")
+
+    patient_db_id = patient['id']
+    old_first_name = patient['first_name'] or ''
+
+    # 4. Atomic update of ONLY first_name and updated_at
+    cursor = conn.cursor()
+    cursor.execute('''
+        UPDATE patients
+        SET first_name = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (new_first_name, patient_db_id))
+
+    # 5. Maintain audit log of who changed the name and when
+    cursor.execute('''
+        INSERT INTO audit_logs (
+            entity_type, entity_id, action, field_name, old_value, new_value, performed_by, role
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (
+        'patient',
+        str(patient_db_id),
+        'update_first_name',
+        'first_name',
+        old_first_name,
+        new_first_name,
+        performed_by,
+        caller_role
+    ))
+
+    conn.commit()
+
+    updated = conn.execute('SELECT * FROM patients WHERE id = ?', (patient_db_id,)).fetchone()
+    conn.close()
+
+    return {
+        "success": True,
+        "message": f"Patient first name successfully updated to '{new_first_name}'",
+        "data": _map_patient_row(updated)
+    }
+
+@app.get('/api/patients/{patient_id}/audit-logs')
+def get_patient_audit_logs(patient_id: str):
+    conn = get_db()
+    if patient_id.isdigit():
+        patient = conn.execute('SELECT id FROM patients WHERE id = ? OR patient_id = ?', (int(patient_id), patient_id)).fetchone()
+    else:
+        patient = conn.execute('SELECT id FROM patients WHERE patient_id = ?', (patient_id,)).fetchone()
+    if not patient:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Patient not found.")
+    logs = conn.execute('SELECT * FROM audit_logs WHERE entity_type = "patient" AND entity_id = ? ORDER BY id DESC', (str(patient['id']),)).fetchall()
+    conn.close()
+    return {"success": True, "data": [dict(log) for log in logs]}
+
 @app.put('/api/patients/{patient_id}')
-def update_patient(patient_id: int, data: dict):
+def update_patient(patient_id: int, data: dict, request: Request = None):
     conn = get_db()
     cursor = conn.cursor()
+
+    existing = conn.execute('SELECT * FROM patients WHERE id = ?', (patient_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Patient not found")
+
+    caller_role = data.get('role') or (request.headers.get('x-user-role') if request else '') or ''
+    requested_first_name = data.get('first_name')
+    target_first_name = existing['first_name']
+
+    # If first_name is being altered, enforce Doctor/Clinical authorization
+    if requested_first_name is not None and requested_first_name.strip() != (existing['first_name'] or '').strip():
+        if not is_doctor_role(caller_role):
+            conn.close()
+            raise HTTPException(
+                status_code=403,
+                detail="Unauthorized: Only users with Doctor/Clinical role can edit patient first name."
+            )
+        target_first_name = requested_first_name.strip()
+        cursor.execute('''
+            INSERT INTO audit_logs (
+                entity_type, entity_id, action, field_name, old_value, new_value, performed_by, role
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            'patient',
+            str(patient_id),
+            'update_first_name',
+            'first_name',
+            existing['first_name'] or '',
+            target_first_name,
+            data.get('performed_by') or (request.headers.get('x-user-name') if request else 'Doctor') or 'Doctor',
+            caller_role
+        ))
     
     street = data.get('street') or data.get('address') or ''
     city = data.get('district_city') or data.get('city') or ''
@@ -715,7 +906,7 @@ def update_patient(patient_id: int, data: dict):
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (
-            data.get('patient_id'), data.get('salutation'), data.get('first_name'), data.get('middle_name'),
+            data.get('patient_id'), data.get('salutation'), target_first_name, data.get('middle_name'),
             data.get('last_name'), data.get('gender'), age, age_unit, data.get('dob'), data.get('mobile'),
             data.get('phone1'), data.get('phone2'), data.get('email'), street, street, data.get('area'),
             data.get('area_po'), data.get('taluk'), city, city, data.get('state'), pincode, pincode,
@@ -1277,8 +1468,89 @@ def get_report(report_id: int):
         raise HTTPException(status_code=404, detail="Report not found")
     return {"success": True, "data": dict(report)}
 
+@app.get('/api/settings/zscore-references')
+def get_zscore_references():
+    conn = get_db()
+    rows = conn.execute('SELECT * FROM zscore_references ORDER BY id ASC').fetchall()
+    conn.close()
+    return {"success": True, "data": [dict(r) for r in rows]}
+
+@app.put('/api/settings/zscore-references')
+def save_zscore_references(data: dict, request: Request = None):
+    headers = getattr(request, 'headers', {}) if request else {}
+    caller_role = (
+        data.get('role')
+        or (headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role') if hasattr(headers, 'get') else '')
+        or ''
+    )
+    if not is_doctor_role(caller_role) and 'admin' not in str(caller_role).lower():
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only Doctor or Admin role can configure Z-score references."
+        )
+
+    items = data.get('references') or data.get('items')
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="Invalid data: expected a list of reference parameters.")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    for item in items:
+        param_key = item.get('parameter_key')
+        if not param_key:
+            continue
+        raw_mean = item.get('mean')
+        raw_sd = item.get('standard_deviation')
+
+        # Allow leaving/clearing a parameter as pending (both None or empty string)
+        if (raw_mean is None or str(raw_mean).strip() == '') and (raw_sd is None or str(raw_sd).strip() == ''):
+            mean = None
+            sd = None
+        else:
+            if raw_mean is None or str(raw_mean).strip() == '' or raw_sd is None or str(raw_sd).strip() == '':
+                conn.close()
+                raise HTTPException(status_code=400, detail=f"Both Mean and Standard Deviation are required when configuring '{param_key}'.")
+            try:
+                mean = float(raw_mean)
+                sd = float(raw_sd)
+            except (ValueError, TypeError):
+                conn.close()
+                raise HTTPException(status_code=400, detail=f"Mean and Standard Deviation must be valid numbers for '{param_key}'.")
+
+            if sd <= 0:
+                conn.close()
+                raise HTTPException(status_code=400, detail=f"Standard Deviation must be greater than zero for '{param_key}'.")
+
+        cursor.execute('''
+            UPDATE zscore_references
+            SET mean = ?, standard_deviation = ?, unit = COALESCE(?, unit), updated_at = CURRENT_TIMESTAMP
+            WHERE parameter_key = ?
+        ''', (mean, sd, item.get('unit'), param_key))
+
+    conn.commit()
+    updated_rows = conn.execute('SELECT * FROM zscore_references ORDER BY id ASC').fetchall()
+    conn.close()
+    return {"success": True, "message": "Z-score references updated successfully.", "data": [dict(r) for r in updated_rows]}
+
 @app.post('/api/clinical-reports')
-def create_report(data: dict):
+def create_report(data: dict, request: Request = None):
+    headers = getattr(request, 'headers', {}) if request else {}
+    caller_role = (
+        data.get('role')
+        or (headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role') if hasattr(headers, 'get') else '')
+        or (data.get('data', {}).get('role') if isinstance(data.get('data'), dict) else '')
+        or ''
+    )
+    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or 'draft'
+    report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
+    is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+
+    if is_completed and not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor/Clinical role can mark report as Completed."
+        )
+
     conn = get_db()
     cursor = conn.cursor()
     
@@ -1288,7 +1560,7 @@ def create_report(data: dict):
     ''', (
         data.get('patient_id'), data.get('scan_id'), data.get('scan_type'),
         data.get('report_title'), data.get('findings'), data.get('conclusion'),
-        data.get('status', 'draft'), datetime.now().isoformat()
+        status, datetime.now().isoformat()
     ))
     
     report_id = cursor.lastrowid
@@ -1298,7 +1570,24 @@ def create_report(data: dict):
     return {"success": True, "data": dict(inserted)}
 
 @app.put('/api/clinical-reports/{report_id}')
-def update_report(report_id: int, data: dict):
+def update_report(report_id: int, data: dict, request: Request = None):
+    headers = getattr(request, 'headers', {}) if request else {}
+    caller_role = (
+        data.get('role')
+        or (headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role') if hasattr(headers, 'get') else '')
+        or (data.get('data', {}).get('role') if isinstance(data.get('data'), dict) else '')
+        or ''
+    )
+    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '')
+    report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
+    is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+
+    if is_completed and not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor/Clinical role can mark report as Completed."
+        )
+
     conn = get_db()
     cursor = conn.cursor()
     
@@ -1308,7 +1597,7 @@ def update_report(report_id: int, data: dict):
         WHERE id = ?
     ''', (
         data.get('scan_type'), data.get('report_title'), data.get('findings'),
-        data.get('conclusion'), data.get('status'), datetime.now().isoformat(), report_id
+        data.get('conclusion'), status or data.get('status'), datetime.now().isoformat(), report_id
     ))
     
     conn.commit()

@@ -249,7 +249,11 @@ export const patientService = {
 
   updatePatient: async (id, patientData) => {
     try {
-      const response = await api.put(`/patients/${id}`, patientData);
+      const headers = {
+        'X-User-Role': patientData?.role || '',
+        'X-User-Name': patientData?.performed_by || '',
+      };
+      const response = await api.put(`/patients/${id}`, patientData, { headers });
       invalidatePatients();
       if (response.data?.data) {
         const current = getLocalPatients();
@@ -262,6 +266,73 @@ export const patientService = {
       saveLocalPatients(updated);
       invalidatePatients();
       return { success: true, data: { ...patientData, id } };
+    }
+  },
+
+  updatePatientFirstName: async (id, firstName, currentUser) => {
+    const payload = {
+      first_name: firstName,
+      role: currentUser?.role || 'Doctor',
+      performed_by: currentUser?.name || 'Doctor',
+    };
+    const headers = {
+      'X-User-Role': currentUser?.role || 'Doctor',
+      'X-User-Name': currentUser?.name || 'Doctor',
+    };
+    try {
+      const response = await api.patch(`/patients/${id}/first-name`, payload, { headers });
+      invalidatePatients();
+      if (response.data?.data) {
+        const updatedPatient = response.data.data;
+        const current = getLocalPatients();
+        saveLocalPatients(
+          current.map((p) =>
+            String(p.id) === String(id) || String(p.patient_id) === String(id)
+              ? { ...p, ...updatedPatient, first_name: firstName }
+              : p
+          )
+        );
+        try {
+          localStorage.setItem(`echoai_patient_${id}`, JSON.stringify({ success: true, data: updatedPatient }));
+          if (updatedPatient.patient_id) {
+            localStorage.setItem(`echoai_patient_${updatedPatient.patient_id}`, JSON.stringify({ success: true, data: updatedPatient }));
+          }
+        } catch {}
+      }
+      return response.data;
+    } catch (error) {
+      if (error.response?.data?.detail) {
+        throw new Error(error.response.data.detail);
+      }
+      if (error.code === 'ERR_NETWORK' || error.message?.includes('Network Error')) {
+        const r = String(currentUser?.role || '').toLowerCase();
+        const isFD = currentUser?.isFrontDesk || r.includes('front') || r.includes('desk');
+        if (isFD) {
+          throw new Error('Unauthorized: Only users with Doctor/Clinical role can edit patient first name.');
+        }
+        const current = getLocalPatients();
+        const updated = current.map((p) =>
+          String(p.id) === String(id) || String(p.patient_id) === String(id)
+            ? { ...p, first_name: firstName }
+            : p
+        );
+        saveLocalPatients(updated);
+        try {
+          const cachedRaw = localStorage.getItem(`echoai_patient_${id}`);
+          if (cachedRaw) {
+            const parsed = JSON.parse(cachedRaw);
+            const cachedPatient = parsed.data || parsed;
+            const updatedCached = { ...cachedPatient, first_name: firstName };
+            localStorage.setItem(`echoai_patient_${id}`, JSON.stringify({ success: true, data: updatedCached }));
+            if (updatedCached.patient_id) {
+              localStorage.setItem(`echoai_patient_${updatedCached.patient_id}`, JSON.stringify({ success: true, data: updatedCached }));
+            }
+          }
+        } catch {}
+        invalidatePatients();
+        return { success: true, message: `Patient first name successfully updated to '${firstName}'`, data: { id, first_name: firstName } };
+      }
+      throw error;
     }
   },
 

@@ -4,7 +4,7 @@ import AddableSelect from './AddableSelect'
 export function Workspace({ title, description, actions, children }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm print:border-none print:shadow-none print:rounded-none">
-      <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 lg:flex-row lg:items-center lg:justify-between print:hidden">
+      <div className="no-print print:hidden workspace-header flex flex-col gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-xl font-semibold text-slate-950">{title}</h2>
           {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
@@ -18,7 +18,7 @@ export function Workspace({ title, description, actions, children }) {
 
 export function Tabs({ items, value, onChange }) {
   return (
-    <div className="mb-5 flex gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-1 print:hidden">
+    <div className="no-print print:hidden mb-5 flex gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-1">
       {items.map((item) => (
         <button
           type="button"
@@ -49,15 +49,16 @@ export function Section({ title, description, children, className = '' }) {
   )
 }
 
-export function Field({ label, optionField, addable = false, type = 'text', value, onChange, onBlur, options, placeholder, rows = 3, min, max, hasError = false, error = '', id }) {
+export function Field({ label, optionField, addable = false, type = 'text', value, onChange, onBlur, options, placeholder, rows = 3, min, max, hasError = false, error = '', id, disabled = false, checkboxLabel = 'Complete' }) {
   const common = {
     id,
+    disabled,
     value: value ?? '',
     onChange: (event) => onChange?.(type === 'checkbox' ? event.target.checked : event.target.value),
     onBlur,
   }
 
-  const controlClass = `field-control ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`
+  const controlClass = `field-control ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''} ${disabled ? 'bg-slate-100 cursor-not-allowed text-slate-500' : ''}`
 
   return (
     <div className="field-label">
@@ -76,19 +77,20 @@ export function Field({ label, optionField, addable = false, type = 'text', valu
           options={options}
           value={value}
           onChange={onChange}
+          disabled={disabled}
           className={controlClass}
         />
       ) : type === 'select' ? (
-        <select className={controlClass} {...common}>
+        <select className={controlClass} disabled={disabled} {...common}>
           <option value="">Select</option>
           {options?.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
       ) : type === 'textarea' ? (
-        <textarea className={`field-control h-auto py-2 ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`} rows={rows} placeholder={placeholder} {...common} />
+        <textarea className={`field-control h-auto py-2 ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''} ${disabled ? 'bg-slate-100 cursor-not-allowed text-slate-500' : ''}`} rows={rows} placeholder={placeholder} disabled={disabled} {...common} />
       ) : type === 'checkbox' ? (
-        <span className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3">
-          <input type="checkbox" checked={Boolean(value)} onChange={common.onChange} className="h-4 w-4 rounded text-teal-600" />
-          <span className="text-sm font-normal text-slate-700">Enabled</span>
+        <span className={`flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}>
+          <input type="checkbox" checked={Boolean(value)} onChange={common.onChange} disabled={disabled} className="h-4 w-4 rounded text-teal-600 disabled:cursor-not-allowed" />
+          <span className="text-sm font-normal text-slate-700">{checkboxLabel}</span>
         </span>
       ) : (
         <input className={controlClass} type={type} placeholder={placeholder} min={min} max={max} {...common} />
