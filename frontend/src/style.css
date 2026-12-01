@@ -370,6 +370,9 @@
   /* 1. HIDE ALL APPLICATION NAVIGATION, HEADER, SIDEBAR, BUTTONS & FORMS */
   .no-print,
   .no-print *,
+  .print\\:hidden,
+  [class*="print:hidden"],
+  .workspace-header,
   aside,
   header,
   nav,

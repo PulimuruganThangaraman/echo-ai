@@ -50,7 +50,7 @@ function Sidebar() {
         { path: '/images', icon: ImageIcon, label: 'Images' },
         { path: '/measurements', icon: Ruler, label: 'Measurements' },
         { path: '/reports', icon: FileText, label: 'Reports' },
-        { path: '/analytics', icon: BarChart3, label: 'Analytics' },
+        // { path: '/analytics', icon: BarChart3, label: 'Analytics' }, // Removed for now per MOM feedback
         { path: '/settings', icon: Cog, label: 'Settings' },
         // { path: '/profile', icon: User, label: 'Doctor Profile' }, // Temporarily disabled Doctor Profile menu item
       ]
