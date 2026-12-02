@@ -1352,7 +1352,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     <input
                       type="text"
-                      className="field-control text-xs py-1 text-center font-mono font-semibold text-teal-800"
+                      className="field-control text-xs py-1 text-center font-semibold text-teal-800"
                       placeholder="Z-score"
                       value={data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? ''}
                       onChange={(e) => update(pair.right.zKey, e.target.value)}
@@ -1372,7 +1372,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     <input
                       type="text"
-                      className="field-control text-xs py-1 text-center font-mono font-semibold text-teal-800"
+                      className="field-control text-xs py-1 text-center font-semibold text-teal-800"
                       placeholder="Z-score"
                       value={data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? ''}
                       onChange={(e) => update(pair.left.zKey, e.target.value)}
@@ -1380,7 +1380,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   </td>
                   <td className="py-2 px-3 text-center">
                     {pair.ratio ? (
-                      <span className="inline-block px-2.5 py-1 rounded bg-teal-50 text-teal-900 font-bold font-mono text-xs border border-teal-200">
+                      <span className="inline-block px-2.5 py-1 rounded bg-teal-50 text-teal-900 font-bold text-xs border border-teal-200">
                         {data[pair.ratio.key] || calculated[pair.ratio.key] || '—'}
                       </span>
                     ) : (

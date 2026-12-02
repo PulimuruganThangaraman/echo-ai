@@ -805,7 +805,7 @@ function Results({ rows, onExport }) {
                             {patientName}
                           </p>
                           <div className="flex items-center gap-1.5 mt-0.5">
-                            <span className="font-mono text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.5 rounded">
+                            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.5 rounded">
                               {patient.patient_id || 'ID Pending'}
                             </span>
                             {(patient.age || patient.gender) && (

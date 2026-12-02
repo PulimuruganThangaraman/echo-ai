@@ -180,30 +180,66 @@ function EchoWaveform() {
       <style>{`
         @keyframes ecgSingleLightning {
           0% {
-            stroke-dashoffset: 160;
+            stroke-dashoffset: 70;
+            stroke-width: 2.1;
             opacity: 0;
           }
-          4% {
+          3% {
             opacity: 1;
           }
-          81% {
+          9%, 28%, 48%, 67%, 86% {
+            stroke-width: 2.75;
             opacity: 1;
           }
-          85% {
-            stroke-dashoffset: -1020;
+          18%, 38%, 57%, 76% {
+            stroke-width: 2.15;
+            opacity: 0.96;
+          }
+          92% {
+            opacity: 1;
+          }
+          96% {
+            stroke-dashoffset: -1070;
+            stroke-width: 2.1;
             opacity: 0;
           }
           100% {
-            stroke-dashoffset: -1020;
+            stroke-dashoffset: -1070;
+            stroke-width: 2.1;
+            opacity: 0;
+          }
+        }
+        @keyframes ecgLightningTrail {
+          0% {
+            stroke-dashoffset: 105;
+            opacity: 0;
+          }
+          3% {
+            opacity: 0.42;
+          }
+          92% {
+            opacity: 0.42;
+          }
+          96% {
+            stroke-dashoffset: -1035;
+            opacity: 0;
+          }
+          100% {
+            stroke-dashoffset: -1035;
             opacity: 0;
           }
         }
         .ecg-single-lightning {
-          stroke-dasharray: 160 1200;
-          animation: ecgSingleLightning 10s linear infinite;
+          stroke-dasharray: 70 1335;
+          animation: ecgSingleLightning 6.5s linear infinite;
+        }
+        .ecg-lightning-trail {
+          stroke-dasharray: 105 1300;
+          animation: ecgLightningTrail 6.5s linear infinite;
         }
         @media (prefers-reduced-motion: reduce) {
-          .ecg-single-lightning {
+          .ecg-single-lightning,
+          .ecg-lightning-trail {
             animation: none !important;
             stroke-dashoffset: -420;
             opacity: 0.9;
@@ -218,11 +254,22 @@ function EchoWaveform() {
         aria-hidden="true"
       >
         <defs>
-          {/* Neon-blue glow filter */}
-          <filter id="ecgNeonGlow" x="-15%" y="-45%" width="130%" height="190%">
-            <feGaussianBlur stdDeviation="2.8" result="blur" />
+          {/* Bright white inner highlight + crisp electric-blue outer glow (visible on light background) */}
+          <filter id="ecgThunderGlow" x="-25%" y="-80%" width="150%" height="260%">
+            <feGaussianBlur in="SourceAlpha" stdDeviation="4.0" result="blueOuterAlpha" />
+            <feFlood floodColor="#2563eb" floodOpacity="0.72" result="blueOuterColor" />
+            <feComposite in="blueOuterColor" in2="blueOuterAlpha" operator="in" result="blueOuterGlow" />
+
+            <feGaussianBlur in="SourceAlpha" stdDeviation="2.0" result="cyanMidAlpha" />
+            <feFlood floodColor="#38bdf8" floodOpacity="0.85" result="cyanMidColor" />
+            <feComposite in="cyanMidColor" in2="cyanMidAlpha" operator="in" result="cyanMidGlow" />
+
+            <feGaussianBlur in="SourceGraphic" stdDeviation="1.1" result="whiteInnerGlow" />
+
             <feMerge>
-              <feMergeNode in="blur" />
+              <feMergeNode in="blueOuterGlow" />
+              <feMergeNode in="cyanMidGlow" />
+              <feMergeNode in="whiteInnerGlow" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
@@ -231,28 +278,40 @@ function EchoWaveform() {
         {/* Subtle horizontal baseline */}
         <line x1="0" y1="36" x2="840" y2="36" stroke="#dbeafe" strokeWidth="1" strokeDasharray="4 4" />
 
-        {/* 1. Stationary base ECG waveform (5 fixed waves) */}
+        {/* 1. Stationary base ECG waveform (5 fixed dark-blue waves) */}
         <path
           d={ecgPath}
           pathLength="1000"
           fill="none"
-          stroke="#3b82f6"
-          strokeOpacity="0.38"
-          strokeWidth="1.8"
+          stroke="#1e40af"
+          strokeOpacity="0.58"
+          strokeWidth="1.9"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
 
-        {/* 2. Single slow-moving neon-blue lightning highlight along exact ECG path */}
+        {/* 2. Short, subtle fading electric-blue trail */}
         <path
           d={ecgPath}
           pathLength="1000"
           fill="none"
-          stroke="#38bdf8"
-          strokeWidth="2.6"
+          stroke="#60a5fa"
+          strokeWidth="2.1"
           strokeLinecap="round"
           strokeLinejoin="round"
-          filter="url(#ecgNeonGlow)"
+          className="ecg-lightning-trail"
+        />
+
+        {/* 3. Bright white inner highlight with electric-blue outer glow */}
+        <path
+          d={ecgPath}
+          pathLength="1000"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          filter="url(#ecgThunderGlow)"
           className="ecg-single-lightning"
         />
       </svg>

@@ -1186,7 +1186,7 @@ function ReportPreviewModal({ report, updateReport, patient, visitId, onClose })
             >
               Zoom -
             </button>
-            <span className="px-2 py-1 text-slate-700 font-mono">{zoom}%</span>
+            <span className="px-2 py-1 text-slate-700">{zoom}%</span>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(140, z + 10))}

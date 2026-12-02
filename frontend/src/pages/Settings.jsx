@@ -808,9 +808,9 @@ function ZScoreReferences() {
             <tbody className="divide-y divide-slate-100">
               {refs.map((param, idx) => (
                 <tr key={param.parameter_key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                  <td className="py-2 px-3 text-center text-slate-400 font-mono">{idx + 1}</td>
+                  <td className="py-2 px-3 text-center text-slate-400">{idx + 1}</td>
                   <td className="py-2 px-4 font-semibold text-slate-800">{param.parameter_name}</td>
-                  <td className="py-2 px-3 font-mono text-slate-500">{param.unit || 'mm'}</td>
+                  <td className="py-2 px-3 text-slate-500">{param.unit || 'mm'}</td>
                   <td className="py-2 px-4">
                     <input
                       type="number"

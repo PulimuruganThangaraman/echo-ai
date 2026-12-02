@@ -373,7 +373,7 @@ export default function FetalEchoTemplateReport({
         }}
       >
         {/* Dynamic Generated Date & Time - always visible at top of PDF & preview */}
-        <div className="flex justify-between items-center text-xs text-slate-500 mb-3 border-b border-slate-200 pb-1.5 font-mono">
+        <div className="flex justify-between items-center text-xs text-slate-500 mb-3 border-b border-slate-200 pb-1.5">
           <span>Date &amp; Time: {generatedDateTime}</span>
           <span className="text-[11px] font-sans text-slate-400">Clinical Cardiovascular Evaluation</span>
         </div>
@@ -407,7 +407,7 @@ export default function FetalEchoTemplateReport({
                   {resolvedPatientId && (
                     <div className="grid grid-cols-[120px_1fr] items-baseline">
                       <span className="font-semibold text-slate-600">Patient ID:</span>
-                      <span className="font-mono font-medium text-slate-900">{resolvedPatientId}</span>
+                      <span className="font-medium text-slate-900">{resolvedPatientId}</span>
                     </div>
                   )}
                   {ageSex && (
@@ -560,9 +560,9 @@ export default function FetalEchoTemplateReport({
                             key={idx}
                             className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                           >
-                            <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 text-[11px]">{idx + 1}</td>
                             <td className="py-2 px-4 font-medium text-slate-900">{item.label}</td>
-                            <td className="py-2 px-4 font-mono">{fmtValue(item.val)}</td>
+                            <td className="py-2 px-4">{fmtValue(item.val)}</td>
                           </tr>
                         ))}
                     </tbody>
@@ -601,7 +601,7 @@ export default function FetalEchoTemplateReport({
                             className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                           >
                             <td className="py-2 px-3 font-semibold text-slate-900">{item.group}</td>
-                            <td className="py-2 px-3 font-mono">
+                            <td className="py-2 px-3">
                               {!isEmptyValue(item.right?.val) && (
                                 <>
                                   <span className="block text-[10px] text-slate-500">{item.right?.label}</span>
@@ -609,8 +609,8 @@ export default function FetalEchoTemplateReport({
                                 </>
                               )}
                             </td>
-                            <td className="py-2 px-3 font-mono text-center">{fmtZ(item.right?.z)}</td>
-                            <td className="py-2 px-3 font-mono">
+                            <td className="py-2 px-3 text-center">{fmtZ(item.right?.z)}</td>
+                            <td className="py-2 px-3">
                               {!isEmptyValue(item.left?.val) && (
                                 <>
                                   <span className="block text-[10px] text-slate-500">{item.left?.label}</span>
@@ -618,8 +618,8 @@ export default function FetalEchoTemplateReport({
                                 </>
                               )}
                             </td>
-                            <td className="py-2 px-3 font-mono text-center">{fmtZ(item.left?.z)}</td>
-                            <td className="py-2 px-3 font-mono text-center">
+                            <td className="py-2 px-3 text-center">{fmtZ(item.left?.z)}</td>
+                            <td className="py-2 px-3 text-center">
                               {item.ratio && !isEmptyValue(item.ratio?.val) ? (
                                 <span className="font-semibold text-teal-800">{fmtValue(item.ratio?.val)}</span>
                               ) : null}
@@ -667,9 +667,9 @@ export default function FetalEchoTemplateReport({
                           key={idx}
                           className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                         >
-                          <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                          <td className="py-2 px-3 text-center text-slate-400 text-[11px]">{idx + 1}</td>
                           <td className="py-2 px-4 font-medium text-slate-900">{item.label}</td>
-                          <td className="py-2 px-4 font-mono">{fmtValue(item.val)}</td>
+                          <td className="py-2 px-4">{fmtValue(item.val)}</td>
                         </tr>
                       ))}
                   </tbody>
@@ -686,7 +686,7 @@ export default function FetalEchoTemplateReport({
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     <tr className="bg-white">
                       <td className="py-2 px-4 font-medium text-slate-900">Fetal Heart Rate</td>
-                      <td className="py-2 px-4 font-mono w-52">{fmtValue(fhrDisplay)}</td>
+                      <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -734,9 +734,9 @@ export default function FetalEchoTemplateReport({
                         key={idx}
                         className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                       >
-                        <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                        <td className="py-2 px-3 text-center text-slate-400 text-[11px]">{idx + 1}</td>
                         <td className="py-2 px-4 font-medium text-slate-900">{item.label}</td>
-                        <td className="py-2 px-4 font-mono">{fmtValue(item.val)}</td>
+                        <td className="py-2 px-4">{fmtValue(item.val)}</td>
                       </tr>
                     ))}
                 </tbody>

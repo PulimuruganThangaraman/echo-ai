@@ -547,7 +547,7 @@ function EditPatient() {
                     Patients
                   </span>
                   <span>/</span>
-                  <span className="font-mono text-emerald-700 font-semibold">
+                  <span className="text-emerald-700 font-semibold">
                     {formData.patient_id || id}
                   </span>
                   <span>/</span>

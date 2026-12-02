@@ -385,58 +385,6 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-5 select-none">
-      {/* Front Desk Operations Center Banner */}
-      {currentUser.isFrontDesk && (
-        <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-teal-50 to-white p-5 shadow-sm">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-                  Front Desk Operations Center
-                </span>
-              </div>
-              <h2 className="text-lg font-bold text-slate-900 mt-1">Patient Intake & Appointment Scheduling Desk</h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Register incoming patients with auto-assigned IDs, search existing records, and schedule Scan or Doctor consultation appointments.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => navigate('/patients/new')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs shadow-xs transition cursor-pointer"
-                title="Register a new patient and assign new patient ID"
-              >
-                <UserPlus className="h-4 w-4" />
-                <span>+ New Patient Intake</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate('/visits')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-teal-300 hover:bg-teal-50 text-teal-800 font-semibold text-xs shadow-2xs transition cursor-pointer"
-                title="Schedule an appointment for a scan or doctor"
-              >
-                <CalendarCheck className="h-4 w-4 text-teal-600" />
-                <span>Schedule Appointment</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate('/patients')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition cursor-pointer"
-                title="Search patient directory"
-              >
-                <Users className="h-4 w-4 text-slate-500" />
-                <span>Search Patients</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 8 Stat Cards Grid (4 columns x 2 rows) */}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
         {statCards.map((card) => {
@@ -710,7 +658,7 @@ export default function Dashboard() {
                         <p className="font-bold text-slate-900 group-hover:text-emerald-700 transition">
                           {scan.patientName}
                         </p>
-                        <p className="text-[11px] text-slate-400 font-mono">
+                        <p className="text-[11px] text-slate-400">
                           {scan.patientCode} · {scan.demographics}
                         </p>
                       </div>
