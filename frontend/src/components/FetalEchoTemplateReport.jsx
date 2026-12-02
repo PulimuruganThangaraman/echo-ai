@@ -191,7 +191,6 @@ export default function FetalEchoTemplateReport({
     { label: 'Stomach Position', val: resolve('stomach', 'stomachPosition', 'echo_details.general.stomach'), comment: resolve('stomachComment') },
     { label: 'Heart Size', val: resolve('heartSize', 'echo_details.general.heart_size'), comment: resolve('heartSizeComment') },
     { label: 'Apex', val: resolve('apex', 'echo_details.general.apex'), comment: resolve('apexComment') },
-    { label: 'Cardiac Rhythm', val: resolve('rhythm', 'cardiacRhythm', 'echo_details.general.rhythm'), comment: resolve('rhythmComment') },
     { label: 'AV Conduction', val: resolve('avConduction', 'echo_details.general.av_conduction'), comment: resolve('avConductionComment') },
     { label: 'Side of Aortic Arch', val: resolve('sideOfArch', 'sideOfAorticArch', 'echo_details.outflow_tract.side_of_arch'), comment: resolve('sideOfArchComment') },
     { label: '3VV', val: resolve('threeVesselView', 'threeVessel', '3vv', 'echo_details.outflow_tract.three_vessel_view'), comment: resolve('threeVesselComment') },
@@ -288,39 +287,31 @@ export default function FetalEchoTemplateReport({
     { label: 'Middle Cerebral Artery PI', val: resolve('mcaPi') },
     { label: 'Middle Cerebral Artery RI', val: resolve('mcaRi') },
     { label: 'Ductus Venosus PI', val: resolve('dvPi', 'doppler.venous.dv_pi') },
-    { label: 'Cardiac Rhythm', val: resolve('rhythm', 'cardiacRhythm') },
   ]
 
   const dopplerComments = resolve('dopplerComments', 'doppler_comments')
 
   // Section 4: M-Mode Measurements (9 fields)
+  const fmtFs = (val) => {
+    if (isEmptyValue(val)) return ''
+    const n = Number(val)
+    return isNaN(n) ? val : n.toFixed(2)
+  }
   const mModeList = [
     { label: 'LVID-d (mm)', val: resolve('lvidD') },
     { label: 'LVID-s (mm)', val: resolve('lvidS') },
     { label: 'LV EF (%)', val: resolve('lvEf') },
-    { label: 'LV FS (%)', val: resolve('lvFs') },
+    { label: 'LV FS (%)', val: fmtFs(resolve('lvFs')) },
     { label: 'RVID-d (mm)', val: resolve('rvidD') },
     { label: 'RVID-s (mm)', val: resolve('rvidS') },
     { label: 'RV EF (%)', val: resolve('rvEf') },
-    { label: 'RV FS (%)', val: resolve('rvFs') },
+    { label: 'RV FS (%)', val: fmtFs(resolve('rvFs')) },
     { label: 'TAPSE (mm)', val: resolve('tapse') },
   ]
 
-  // Section 5: Impression Details
-  const reportType = resolve('reportType', 'report_type') || 'Normal'
-  const firstLine = resolve('firstLine', 'first_line')
+  // Completion status (used strictly to gate Print button) & primary consultant for signature
   const primaryConsultant = resolve('primaryConsultant', 'primary_consultant') || 'DR C.SHANTHI'
-  const secondConsultant = resolve('secondConsultant', 'second_consultant')
-  const signedByLeft = resolve('signedByLeft', 'signed_by_left')
-  const signedByRight = resolve('signedByRight', 'signed_by_right')
-  const auditDone = resolve('auditDone', 'audit_done') || 'No'
   const reportDone = resolve('reportDone', 'report_done') || (d.reportCompleted ? 'Completed' : 'In progress')
-  const auditedBy = resolve('auditedBy', 'audited_by')
-  const typedBy = resolve('typedBy', 'report_typed_by')
-
-  const headerComments = resolve('headerComments', 'header_comments')
-  const footerComments = resolve('footerComments', 'footer_comments')
-  const finalImpression = resolve('impression', 'final_impression', 'conclusion')
   const disclaimer = resolve('disclaimer', 'disclaimerComments') ||
     'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.'
 
@@ -336,7 +327,7 @@ export default function FetalEchoTemplateReport({
   const isAllCardiacStructuresEmpty = cardiacStructuresList.every((item) => isEmptyValue(item.right?.val) && isEmptyValue(item.left?.val))
   const isAllCardiometryEmpty = isAllGeneralBiometryEmpty && isAllCardiacStructuresEmpty
 
-  const isAllDopplerEmpty = dopplerList.every((item) => isEmptyValue(item.val)) && isEmptyValue(dopplerComments)
+  const isAllDopplerEmpty = dopplerList.every((item) => isEmptyValue(item.val)) && isEmptyValue(fhrDisplay) && isEmptyValue(dopplerComments)
   const isAllMModeEmpty = mModeList.every((item) => isEmptyValue(item.val))
 
   const isAllStructuralEmpty = [
@@ -382,7 +373,7 @@ export default function FetalEchoTemplateReport({
         }}
       >
         {/* Dynamic Generated Date & Time - always visible at top of PDF & preview */}
-        <div className="flex justify-between items-center text-xs text-slate-500 mb-3 border-b border-slate-200 pb-1.5 font-mono">
+        <div className="flex justify-between items-center text-xs text-slate-500 mb-3 border-b border-slate-200 pb-1.5">
           <span>Date &amp; Time: {generatedDateTime}</span>
           <span className="text-[11px] font-sans text-slate-400">Clinical Cardiovascular Evaluation</span>
         </div>
@@ -398,7 +389,7 @@ export default function FetalEchoTemplateReport({
         </div>
 
         {/* PATIENT & PREGNANCY INFORMATION BOX */}
-        {(patientName || resolvedPatientId || ageSex || visitNo || visitDate || referredBy || lmpDate || edd || ga || fetusInfo || fhrDisplay || indication) && (
+        {(patientName || resolvedPatientId || ageSex || visitNo || visitDate || referredBy || lmpDate || edd || ga || fetusInfo || indication) && (
           <div className="mb-8 rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5 text-xs sm:text-sm">
               {/* Left Column: Patient & Visit */}
@@ -416,7 +407,7 @@ export default function FetalEchoTemplateReport({
                   {resolvedPatientId && (
                     <div className="grid grid-cols-[120px_1fr] items-baseline">
                       <span className="font-semibold text-slate-600">Patient ID:</span>
-                      <span className="font-mono font-medium text-slate-900">{resolvedPatientId}</span>
+                      <span className="font-medium text-slate-900">{resolvedPatientId}</span>
                     </div>
                   )}
                   {ageSex && (
@@ -447,7 +438,7 @@ export default function FetalEchoTemplateReport({
               )}
 
               {/* Right Column: Pregnancy / LMP */}
-              {(lmpDate || edd || ga || fetusInfo || fhrDisplay || indication) && (
+              {(lmpDate || edd || ga || fetusInfo || indication) && (
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
                     Pregnancy & Gestational Information
@@ -476,47 +467,22 @@ export default function FetalEchoTemplateReport({
                       <span className="text-slate-900">{fetusInfo}</span>
                     </div>
                   )}
-                  {fhrDisplay && (
-                    <div className="grid grid-cols-[130px_1fr] items-baseline">
-                      <span className="font-semibold text-slate-600">Fetal Heart Rate:</span>
-                      <span className="font-medium text-slate-900">{fhrDisplay}</span>
-                    </div>
-                  )}
-                  {indication && (
-                    <div className="grid grid-cols-[130px_1fr] items-baseline">
-                      <span className="font-semibold text-slate-600">Indication:</span>
-                      <span className="font-medium text-slate-900">{indication}</span>
-                    </div>
-                  )}
+                  
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* INDICATION & CLINICAL HEADER COMMENTS - FIRST LINES OF REPORT BODY */}
-        {(indication || !isEmptyValue(headerComments)) && (
-          <div className="mb-6 rounded-lg border border-teal-200/80 bg-teal-50/40 p-4 avoid-break space-y-2.5">
-            {indication && (
-              <div>
-                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wider mb-0.5">
-                  Indication
-                </div>
-                <div className="text-xs font-semibold text-slate-900 leading-relaxed">
-                  {indication}
-                </div>
-              </div>
-            )}
-            {!isEmptyValue(headerComments) && (
-              <div>
-                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wider mb-0.5">
-                  Header Comments
-                </div>
-                <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                  {headerComments}
-                </div>
-              </div>
-            )}
+        {/* INDICATION - FIRST LINE OF REPORT BODY */}
+        {indication && (
+          <div className="mb-6 rounded-lg border border-teal-200/80 bg-teal-50/40 p-4 avoid-break">
+            <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wider mb-0.5">
+              Indication
+            </div>
+            <div className="text-xs font-semibold text-slate-900 leading-relaxed">
+              {indication}
+            </div>
           </div>
         )}
 
@@ -594,9 +560,9 @@ export default function FetalEchoTemplateReport({
                             key={idx}
                             className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                           >
-                            <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                            <td className="py-2 px-3 text-center text-slate-400 text-[11px]">{idx + 1}</td>
                             <td className="py-2 px-4 font-medium text-slate-900">{item.label}</td>
-                            <td className="py-2 px-4 font-mono">{fmtValue(item.val)}</td>
+                            <td className="py-2 px-4">{fmtValue(item.val)}</td>
                           </tr>
                         ))}
                     </tbody>
@@ -635,7 +601,7 @@ export default function FetalEchoTemplateReport({
                             className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                           >
                             <td className="py-2 px-3 font-semibold text-slate-900">{item.group}</td>
-                            <td className="py-2 px-3 font-mono">
+                            <td className="py-2 px-3">
                               {!isEmptyValue(item.right?.val) && (
                                 <>
                                   <span className="block text-[10px] text-slate-500">{item.right?.label}</span>
@@ -643,8 +609,8 @@ export default function FetalEchoTemplateReport({
                                 </>
                               )}
                             </td>
-                            <td className="py-2 px-3 font-mono text-center">{fmtZ(item.right?.z)}</td>
-                            <td className="py-2 px-3 font-mono">
+                            <td className="py-2 px-3 text-center">{fmtZ(item.right?.z)}</td>
+                            <td className="py-2 px-3">
                               {!isEmptyValue(item.left?.val) && (
                                 <>
                                   <span className="block text-[10px] text-slate-500">{item.left?.label}</span>
@@ -652,8 +618,8 @@ export default function FetalEchoTemplateReport({
                                 </>
                               )}
                             </td>
-                            <td className="py-2 px-3 font-mono text-center">{fmtZ(item.left?.z)}</td>
-                            <td className="py-2 px-3 font-mono text-center">
+                            <td className="py-2 px-3 text-center">{fmtZ(item.left?.z)}</td>
+                            <td className="py-2 px-3 text-center">
                               {item.ratio && !isEmptyValue(item.ratio?.val) ? (
                                 <span className="font-semibold text-teal-800">{fmtValue(item.ratio?.val)}</span>
                               ) : null}
@@ -701,11 +667,27 @@ export default function FetalEchoTemplateReport({
                           key={idx}
                           className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                         >
-                          <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                          <td className="py-2 px-3 text-center text-slate-400 text-[11px]">{idx + 1}</td>
                           <td className="py-2 px-4 font-medium text-slate-900">{item.label}</td>
-                          <td className="py-2 px-4 font-mono">{fmtValue(item.val)}</td>
+                          <td className="py-2 px-4">{fmtValue(item.val)}</td>
                         </tr>
                       ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {!isEmptyValue(fhrDisplay) && (
+              <div className="mt-3 rounded-lg border border-slate-200 bg-white overflow-hidden avoid-break">
+                <div className="bg-slate-100/70 border-b border-slate-200 px-3.5 py-2">
+                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Rhythm &amp; Rate</h3>
+                </div>
+                <table className="w-full border-collapse text-left text-xs">
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    <tr className="bg-white">
+                      <td className="py-2 px-4 font-medium text-slate-900">Fetal Heart Rate</td>
+                      <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
@@ -752,9 +734,9 @@ export default function FetalEchoTemplateReport({
                         key={idx}
                         className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                       >
-                        <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                        <td className="py-2 px-3 text-center text-slate-400 text-[11px]">{idx + 1}</td>
                         <td className="py-2 px-4 font-medium text-slate-900">{item.label}</td>
-                        <td className="py-2 px-4 font-mono">{fmtValue(item.val)}</td>
+                        <td className="py-2 px-4">{fmtValue(item.val)}</td>
                       </tr>
                     ))}
                 </tbody>
@@ -764,108 +746,9 @@ export default function FetalEchoTemplateReport({
         )}
 
         {/* ========================================================================= */}
-        {/* 5. FINAL IMPRESSION                                                       */}
+        {/* DISCLAIMER & DOCTOR SIGNATURE                                             */}
         {/* ========================================================================= */}
         <section className="mb-8 avoid-break">
-          <div className="flex items-center gap-2 border-b-2 border-slate-800 pb-2 mb-4">
-            <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-              5. Final Impression
-            </h2>
-          </div>
-
-          {/* 5.1 Report & Administrative Details */}
-          <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50/50 p-4">
-            <h3 className="text-xs font-bold text-teal-900 uppercase tracking-wide mb-3 border-b border-slate-200 pb-1">
-              Report Details
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-              {!isEmptyValue(reportType) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Type of Report:</span>
-                  <span className="font-semibold text-slate-900">{reportType}</span>
-                </div>
-              )}
-              {!isEmptyValue(firstLine) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">First Line of Report:</span>
-                  {fmtInfo(firstLine)}
-                </div>
-              )}
-              {!isEmptyValue(primaryConsultant) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Primary Consultant:</span>
-                  <span className="font-bold text-slate-900">{fmtInfo(primaryConsultant)}</span>
-                </div>
-              )}
-              {!isEmptyValue(secondConsultant) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Second Consultant:</span>
-                  {fmtInfo(secondConsultant)}
-                </div>
-              )}
-              {!isEmptyValue(signedByLeft) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Report Signed By (L):</span>
-                  {fmtInfo(signedByLeft)}
-                </div>
-              )}
-              {!isEmptyValue(signedByRight) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Report Signed By (R):</span>
-                  {fmtInfo(signedByRight)}
-                </div>
-              )}
-              {!isEmptyValue(auditDone) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Audit Done:</span>
-                  <span className="text-slate-800">{auditDone}</span>
-                </div>
-              )}
-              {!isEmptyValue(reportDone) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Report Done:</span>
-                  <span className="font-semibold text-slate-900">{reportDone}</span>
-                </div>
-              )}
-              {!isEmptyValue(auditedBy) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Audited By:</span>
-                  {fmtInfo(auditedBy)}
-                </div>
-              )}
-              {!isEmptyValue(typedBy) && (
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Report Typed By:</span>
-                  {fmtInfo(typedBy)}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Final Impression */}
-          {(!isEmptyValue(finalImpression) || !isEmptyValue(footerComments)) && (
-            <div className="space-y-4 mb-6">
-              {!isEmptyValue(finalImpression) && (
-                <div className="rounded-lg border-2 border-slate-800 bg-white p-4 sm:p-5">
-                  <div className="text-xs font-bold text-slate-900 uppercase tracking-wide mb-2 flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-teal-700" />
-                    Final Impression:
-                  </div>
-                  <div className="text-xs sm:text-sm text-slate-900 font-semibold whitespace-pre-line leading-relaxed">
-                    {finalImpression}
-                  </div>
-                </div>
-              )}
-
-              {!isEmptyValue(footerComments) && (
-                <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <div className="text-[11px] font-bold text-slate-600 uppercase mb-1">Footer Comments:</div>
-                  <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">{footerComments}</div>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Doctor Signature, Qualifications & Statutory Registration */}
           <div className="pt-6 border-t border-slate-300 grid grid-cols-1 md:grid-cols-2 gap-6 items-end avoid-break">
             <div>
@@ -1036,12 +919,17 @@ function EchoSubsection({ title, items }) {
         <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">{title}</h3>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-xs">
+        <table className="w-full table-fixed border-collapse text-left text-xs">
+          <colgroup>
+            <col style={{ width: '36%' }} />
+            <col style={{ width: '22%' }} />
+            <col style={{ width: '42%' }} />
+          </colgroup>
           <thead className="print:hidden">
             <tr className="border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase bg-slate-50/50">
-              <th className={`py-1.5 px-3.5 ${hasAnyComment ? 'w-1/3' : 'w-1/2'}`}>Parameter</th>
-              <th className={`py-1.5 px-3.5 ${hasAnyComment ? 'w-1/4' : 'w-1/2'}`}>Finding</th>
-              {hasAnyComment && <th className="py-1.5 px-3.5 w-5/12">Comments</th>}
+              <th className="py-1.5 px-3.5 align-top">Parameter</th>
+              <th className="py-1.5 px-3.5 align-top">Finding</th>
+              <th className="py-1.5 px-3.5 align-top">{hasAnyComment ? 'Comments' : ''}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -1050,11 +938,9 @@ function EchoSubsection({ title, items }) {
                 key={idx}
                 className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}
               >
-                <td className="py-2 px-3.5 font-medium text-slate-900">{item.label}</td>
-                <td className="py-2 px-3.5">{fmtEchoVal(item.val)}</td>
-                {hasAnyComment && (
-                  <td className="py-2 px-3.5">{fmtEchoComment(item.comment)}</td>
-                )}
+                <td className="py-2 px-3.5 align-top font-medium text-slate-900 break-words">{item.label}</td>
+                <td className="py-2 px-3.5 align-top">{fmtEchoVal(item.val)}</td>
+                <td className="py-2 px-3.5 align-top break-words">{hasAnyComment ? fmtEchoComment(item.comment) : null}</td>
               </tr>
             ))}
           </tbody>

@@ -393,7 +393,7 @@ export default function ReportConfigModal({ open, onClose }) {
                   <tbody>
                     {defaultReportTexts.map((row, idx) => (
                       <tr key={idx}>
-                        <td className="font-mono text-slate-500">{row.id}</td>
+                        <td className="text-slate-500">{row.id}</td>
                         <td className="font-medium text-slate-900">{row.systemText}</td>
                         <td>
                           <input

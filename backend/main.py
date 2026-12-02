@@ -473,6 +473,20 @@ def init_db():
         )
     ''')
 
+    # Seed default role accounts (Doctor/Founder, Clinician, Front Desk Assistant) as distinct identities
+    default_users = [
+        ('Dr', 'Shanthi', '', 'DS', 'dr.shanthi', 'password123', 'Senior Consultant', '', 'Founder', '', 'dr.shanthi@echoai.com', '["Founder", "Doctor"]'),
+        ('Dr Arjun', 'Nair', '', 'AN', 'clinician', 'password123', 'Clinician', '', 'Clinician', '', 'clinician@echoai.com', '["Clinician"]'),
+        ('Priya', 'Sharma', '', 'PS', 'frontdesk', 'password123', 'Front Desk Assistant', '', 'Front desk assistant', '', 'frontdesk@echoai.com', '["Front desk assistant"]'),
+    ]
+    for fn, ln, mn, ini, uname, pwd, desig, reg, utype, mob, em, rls in default_users:
+        c.execute('''
+            INSERT OR IGNORE INTO users (
+                first_name, last_name, middle_name, initials, user_name, password,
+                designation, registration_no, user_type, mobile, email, roles
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (fn, ln, mn, ini, uname, pwd, desig, reg, utype, mob, em, rls))
+
     # 11. Media records table
     c.execute('''
         CREATE TABLE IF NOT EXISTS media_records (
@@ -745,14 +759,56 @@ def create_patient(data: dict):
         conn.close()
         raise HTTPException(status_code=400, detail="Patient ID already exists")
 
-# Role Authorization Helper for Doctor/Clinical Operations
+# Role Authorization Helpers (Doctor and Clinician maintained as separate role identities)
 def is_doctor_role(role: Optional[str]) -> bool:
     if not role:
         return False
     r = str(role).strip().lower()
     if any(k in r for k in ['front', 'desk', 'reception', 'intake', 'assistant']):
         return False
+    if 'clinician' in r:
+        return False
     return any(k in r for k in ['doctor', 'clinical', 'founder', 'physician', 'cardiologist', 'specialist', 'sonographer'])
+
+def is_clinician_role(role: Optional[str]) -> bool:
+    if not role:
+        return False
+    r = str(role).strip().lower()
+    if any(k in r for k in ['front', 'desk', 'reception', 'intake', 'assistant']):
+        return False
+    return 'clinician' in r
+
+def has_clinical_access(role: Optional[str]) -> bool:
+    return is_doctor_role(role) or is_clinician_role(role)
+
+@app.post('/api/auth/login')
+def auth_login(data: dict):
+    login_id = str(data.get('email') or data.get('user_name') or '').strip().lower()
+    password = str(data.get('password') or '')
+    if not login_id or not password:
+        raise HTTPException(status_code=400, detail="Email/username and password are required.")
+    conn = get_db()
+    user = conn.execute(
+        'SELECT * FROM users WHERE (LOWER(email) = ? OR LOWER(user_name) = ?) AND inactive = 0',
+        (login_id, login_id)
+    ).fetchone()
+    conn.close()
+    if not user or (user['password'] and user['password'] != password):
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
+    u = dict(user)
+    role = u.get('user_type') or 'Doctor'
+    full_name = f"{u.get('first_name') or ''} {u.get('last_name') or ''}".strip() or u.get('user_name')
+    return {
+        "success": True,
+        "data": {
+            "id": u.get("id"),
+            "name": full_name,
+            "role": role,
+            "email": u.get("email") or '',
+            "userName": u.get("user_name") or '',
+            "initials": u.get("initials") or '',
+        }
+    }
 
 @app.patch('/api/patients/{patient_id}/first-name')
 @app.put('/api/patients/{patient_id}/first-name')
@@ -769,11 +825,11 @@ def update_patient_first_name(patient_id: str, data: dict, request: Request):
         or 'Doctor'
     )
 
-    # 1. Strict Doctor / Clinical role authorization check
-    if not is_doctor_role(caller_role):
+    # 1. Strict Doctor / Clinician role authorization check
+    if not has_clinical_access(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor/Clinical role can edit patient first name."
+            detail="Unauthorized: Only users with Doctor or Clinician role can edit patient first name."
         )
 
     # 2. Validation
@@ -861,13 +917,13 @@ def update_patient(patient_id: int, data: dict, request: Request = None):
     requested_first_name = data.get('first_name')
     target_first_name = existing['first_name']
 
-    # If first_name is being altered, enforce Doctor/Clinical authorization
+    # If first_name is being altered, enforce Doctor/Clinician authorization
     if requested_first_name is not None and requested_first_name.strip() != (existing['first_name'] or '').strip():
-        if not is_doctor_role(caller_role):
+        if not has_clinical_access(caller_role):
             conn.close()
             raise HTTPException(
                 status_code=403,
-                detail="Unauthorized: Only users with Doctor/Clinical role can edit patient first name."
+                detail="Unauthorized: Only users with Doctor or Clinician role can edit patient first name."
             )
         target_first_name = requested_first_name.strip()
         cursor.execute('''
@@ -1483,10 +1539,10 @@ def save_zscore_references(data: dict, request: Request = None):
         or (headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role') if hasattr(headers, 'get') else '')
         or ''
     )
-    if not is_doctor_role(caller_role) and 'admin' not in str(caller_role).lower():
+    if not has_clinical_access(caller_role) and 'admin' not in str(caller_role).lower():
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only Doctor or Admin role can configure Z-score references."
+            detail="Unauthorized: Only Doctor, Clinician, or Admin role can configure Z-score references."
         )
 
     items = data.get('references') or data.get('items')
@@ -1545,10 +1601,10 @@ def create_report(data: dict, request: Request = None):
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
     is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
-    if is_completed and not is_doctor_role(caller_role):
+    if is_completed and not has_clinical_access(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor/Clinical role can mark report as Completed."
+            detail="Unauthorized: Only users with Doctor or Clinician role can mark report as Completed."
         )
 
     conn = get_db()
@@ -1582,10 +1638,10 @@ def update_report(report_id: int, data: dict, request: Request = None):
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
     is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
-    if is_completed and not is_doctor_role(caller_role):
+    if is_completed and not has_clinical_access(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor/Clinical role can mark report as Completed."
+            detail="Unauthorized: Only users with Doctor or Clinician role can mark report as Completed."
         )
 
     conn = get_db()

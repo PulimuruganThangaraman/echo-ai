@@ -522,7 +522,7 @@ export default function Profile() {
                   <span>•</span>
                   <span
                     onClick={() => copyToClipboard(profile.registrationNo, 'Medical Reg. No')}
-                    className="inline-flex items-center gap-1 font-mono font-bold text-slate-800 hover:text-teal-700 transition cursor-pointer bg-slate-100 px-2 py-0.5 rounded-lg"
+                    className="inline-flex items-center gap-1 font-bold text-slate-800 hover:text-teal-700 transition cursor-pointer bg-slate-100 px-2 py-0.5 rounded-lg"
                     title="Click to copy registration number"
                   >
                     <span>Reg: {profile.registrationNo}</span>
@@ -751,7 +751,7 @@ export default function Profile() {
                   <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                     Medical Council Licensure
                   </span>
-                  <p className="text-sm font-mono font-bold text-slate-900 mt-1">
+                  <p className="text-sm font-bold text-slate-900 mt-1">
                     {profile.registrationNo}
                   </p>
                   <p className="text-xs text-teal-700 font-semibold mt-0.5">Verified & Active</p>
@@ -761,7 +761,7 @@ export default function Profile() {
                   <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                     Ultrasound / PNDT Statutory
                   </span>
-                  <p className="text-sm font-mono font-bold text-slate-900 mt-1">
+                  <p className="text-sm font-bold text-slate-900 mt-1">
                     PNDT-TN-CARDIO-0419
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5">Compliant for Fetal Cardiology</p>
@@ -1011,7 +1011,7 @@ export default function Profile() {
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 <span>SHA-256 Cryptographic Authenticity Verified</span>
               </div>
-              <p className="text-[11px] text-slate-500 font-mono break-all">
+              <p className="text-[11px] text-slate-500 break-all">
                 Hash: 8f4e2a1b9c3d7e5f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d2e4f
               </p>
             </div>
@@ -1039,7 +1039,7 @@ export default function Profile() {
                   <span className="text-[8px] font-bold uppercase tracking-tight text-teal-800">
                     Official Echo Lab
                   </span>
-                  <span className="text-[8px] font-mono font-bold text-teal-700">
+                  <span className="text-[8px] font-bold text-teal-700">
                     {profile.registrationNo}
                   </span>
                 </div>
@@ -1243,7 +1243,7 @@ export default function Profile() {
                   type="text"
                   value={formData.registrationNo}
                   onChange={(e) => handleInputChange('registrationNo', e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm font-mono font-bold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-100 transition"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-100 transition"
                 />
               </div>
 

@@ -1894,13 +1894,6 @@ function LegacyFetalDocumentPages({ report, patient, visitId }) {
         </tbody>
       </table>
 
-      {/* Final Impression */}
-      <div className="report-section-banner avoid-break">Final Impression</div>
-      <div className="avoid-break my-2 p-3 bg-slate-50 border border-slate-200 rounded text-xs leading-relaxed text-black font-medium whitespace-pre-line">
-        {imp.final_impression ||
-          'NORMAL SITUS AND LEVOCARDIA. NORMAL SEGMENTAL ANATOMY. NO MAJOR ANOMALY DETECTED. NORMAL RATE AND RHYTHM. NORMAL FLOW PATTERN.'}
-      </div>
-
       {/* Doctor Signature Block */}
       <div className="mt-6 mb-3 avoid-break">
         <div className="h-10 flex items-end">
@@ -1965,7 +1958,7 @@ function ReportPreviewModal({ report, patient, visitId, onClose }) {
             >
               Zoom -
             </button>
-            <span className="px-2 py-1 text-slate-700 font-mono">{zoom}%</span>
+            <span className="px-2 py-1 text-slate-700">{zoom}%</span>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(140, z + 10))}

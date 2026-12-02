@@ -269,7 +269,7 @@ function Sonographers({ users, setUsers }) {
             f('user_name', 'User name'),
             f('registration_no', 'Registration number'),
             f('designation', 'Designation', 'select', ['Sonographer', 'Cardiac Sonographer', 'Consultant', 'Specialist'], true),
-            f('user_type', 'User type', 'select', ['Doctor', 'Sonographer', 'Administrator', 'Other user']),
+            f('user_type', 'User type', 'select', ['Doctor', 'Clinician', 'Sonographer', 'Administrator', 'Other user']),
             f('mobile', 'Mobile'),
             f('email', 'Email', 'email'),
             f('set_default', 'Set default user', 'checkbox'),
@@ -808,9 +808,9 @@ function ZScoreReferences() {
             <tbody className="divide-y divide-slate-100">
               {refs.map((param, idx) => (
                 <tr key={param.parameter_key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                  <td className="py-2 px-3 text-center text-slate-400 font-mono">{idx + 1}</td>
+                  <td className="py-2 px-3 text-center text-slate-400">{idx + 1}</td>
                   <td className="py-2 px-4 font-semibold text-slate-800">{param.parameter_name}</td>
-                  <td className="py-2 px-3 font-mono text-slate-500">{param.unit || 'mm'}</td>
+                  <td className="py-2 px-3 text-slate-500">{param.unit || 'mm'}</td>
                   <td className="py-2 px-4">
                     <input
                       type="number"

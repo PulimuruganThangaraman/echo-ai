@@ -165,7 +165,7 @@ Echo AI Cardiology & Diagnostic Centre`
           <style>
             @page { size: A4; margin: 20mm; }
             body {
-              font-family: Arial, Helvetica, sans-serif;
+              font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
               font-size: ${fontSize}px;
               line-height: 1.6;
               color: #1e293b;
@@ -354,7 +354,7 @@ Echo AI Cardiology & Diagnostic Centre`
             value={letterBody}
             onChange={(e) => setLetterBody(e.target.value)}
             style={{ fontSize: `${fontSize}px` }}
-            className="w-full rounded-xl border border-slate-300 bg-white p-5 font-mono text-slate-900 leading-relaxed shadow-xs outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 resize-y"
+            className="w-full rounded-xl border border-slate-300 bg-white p-5 font-sans text-slate-900 leading-relaxed shadow-xs outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 resize-y"
             placeholder="Type or edit referral letter contents..."
           />
         </div>

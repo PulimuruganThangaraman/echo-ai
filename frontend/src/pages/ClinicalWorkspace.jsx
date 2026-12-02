@@ -79,6 +79,16 @@ function formatDateOnly(date) {
   return `${y}-${m}-${d}`
 }
 
+function calculateFractionalShortening(diastolic, systolic) {
+  const hasD = diastolic !== undefined && diastolic !== null && String(diastolic).trim() !== ''
+  const hasS = systolic !== undefined && systolic !== null && String(systolic).trim() !== ''
+  if (!hasD || !hasS) return ''
+  const d = Number(diastolic)
+  const s = Number(systolic)
+  if (isNaN(d) || isNaN(s) || d <= 0) return ''
+  return (((d - s) / d) * 100).toFixed(2)
+}
+
 function addDaysToDate(date, days) {
   const result = new Date(date.getFullYear(), date.getMonth(), date.getDate())
   result.setDate(result.getDate() + days)
@@ -118,11 +128,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [zScoreRefs, setZScoreRefs] = useState({})
 
   const isDoctor = !currentUser?.isFrontDesk && (
+    currentUser?.isClinician ||
     currentUser?.role === 'Doctor' ||
     currentUser?.role === 'Founder' ||
     currentUser?.role === 'Clinical' ||
+    currentUser?.role === 'Clinician' ||
     String(currentUser?.role || '').toLowerCase().includes('doctor') ||
     String(currentUser?.role || '').toLowerCase().includes('clinical') ||
+    String(currentUser?.role || '').toLowerCase().includes('clinician') ||
     String(currentUser?.role || '').toLowerCase().includes('founder')
   )
 
@@ -312,9 +325,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const tvE = Number(data.tvE), tvA = Number(data.tvA)
       if (tvE && tvA && tvA > 0) next.tvEaRatio = (tvE / tvA).toFixed(2)
 
-      // M Mode: Only RV FS formula is approved in Excel (RVID-d - RVID-s) / RVID-d * 100
-      const rvidD = Number(data.rvidD), rvidS = Number(data.rvidS)
-      if (rvidD && rvidS && rvidD > 0) next.rvFs = (((rvidD - rvidS) / rvidD) * 100).toFixed(1)
+      // M Mode: Shared FS (%) = ((Diastolic - Systolic) / Diastolic) * 100 rounded to 2 decimal places
+      const lvFsVal = calculateFractionalShortening(data.lvidD, data.lvidS)
+      if (lvFsVal !== '') next.lvFs = lvFsVal
+
+      const rvFsVal = calculateFractionalShortening(data.rvidD, data.rvidS)
+      if (rvFsVal !== '') next.rvFs = rvFsVal
 
       // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured)
       if (zScoreRefs && typeof zScoreRefs === 'object') {
@@ -530,9 +546,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       if (!data.signedByLeft || !String(data.signedByLeft).trim()) {
         newErrors.signedByLeft = 'Report signed by (L) is required.'
       }
-      if (!data.headerComments || !String(data.headerComments).trim()) {
-        newErrors.headerComments = 'Header comments are required'
-      }
       if (!data.impression || !String(data.impression).trim()) {
         newErrors.impression = 'Final impression is required'
       }
@@ -563,7 +576,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         const hasEchoCommentError = Object.keys(validationErrors).some((k) => k.endsWith('Comment'))
         if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
           setActiveTab(scanType === 'Fetal Echo' ? 'Structural Details' : 'Echo details')
-        } else if ((validationErrors.headerComments || validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
+        } else if ((validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
           setActiveTab(scanType === 'Fetal Echo' ? 'Final Impression' : 'Impression')
         }
       }
@@ -796,12 +809,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               value={data.fetuses}
               onChange={(val) => setData((prev) => ({ ...prev, fetuses: val }))}
             />
-            <Field
-              label="Fetal heart rate (bpm)"
-              type="number"
-              value={data.fhr}
-              onChange={(val) => setData((prev) => ({ ...prev, fhr: val }))}
-            />
           </div>
         </Section>
       )}
@@ -865,6 +872,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           errors={errors}
           setErrors={setErrors}
           isDoctor={isDoctor}
+          isClinician={Boolean(currentUser?.isClinician)}
           onScatterNormal={handleScatterNormal}
         />
       )}
@@ -890,7 +898,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {scanType !== 'Fetal Echo' && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
-      {scanType !== 'Fetal Echo' && activeTab === 'Impression' && <Impression data={data} setData={setData} doctors={doctors} errors={errors} setErrors={setErrors} />}
+      {scanType !== 'Fetal Echo' && activeTab === 'Impression' && <Impression data={data} setData={setData} doctors={doctors} errors={errors} setErrors={setErrors} isClinician={Boolean(currentUser?.isClinician)} />}
       {activeTab === 'Referral letter' && <ReferralLetter data={data} setData={setData} doctors={doctors} patient={patient} />}
       {activeTab === 'Preview' && (
         <ReportPreview
@@ -1064,7 +1072,7 @@ function CustomMeasurements({ data, setData }) {
   )
 }
 
-function Impression({ data, setData, doctors, errors = {}, setErrors }) {
+function Impression({ data, setData, doctors, errors = {}, setErrors, isClinician = false }) {
   const names = doctors.map((doctor) => doctor.doctor_type === 'hospital' ? doctor.institution_name : `${doctor.first_name || ''} ${doctor.last_name || ''}`.trim()).filter(Boolean)
 
   const currentReportType = data.reportType || (
@@ -1192,20 +1200,22 @@ function Impression({ data, setData, doctors, errors = {}, setErrors }) {
               onChange={(value) => setData({ ...data, internalComments: value })}
             />
           </div>
-          <div className="mt-3">
-            <Field
-              label="Report completed"
-              type="checkbox"
-              value={data.reportCompleted}
-              onChange={(value) =>
-                setData((prev) => ({
-                  ...prev,
-                  reportCompleted: value,
-                  investigationStatus: value ? 'Completed' : prev.investigationStatus,
-                }))
-              }
-            />
-          </div>
+          {!isClinician && (
+            <div className="mt-3">
+              <Field
+                label="Report completed"
+                type="checkbox"
+                value={data.reportCompleted}
+                onChange={(value) =>
+                  setData((prev) => ({
+                    ...prev,
+                    reportCompleted: value,
+                    investigationStatus: value ? 'Completed' : prev.investigationStatus,
+                  }))
+                }
+              />
+            </div>
+          )}
         </Section>
       </div>
     </div>
@@ -1342,7 +1352,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     <input
                       type="text"
-                      className="field-control text-xs py-1 text-center font-mono font-semibold text-teal-800"
+                      className="field-control text-xs py-1 text-center font-semibold text-teal-800"
                       placeholder="Z-score"
                       value={data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? ''}
                       onChange={(e) => update(pair.right.zKey, e.target.value)}
@@ -1362,7 +1372,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     <input
                       type="text"
-                      className="field-control text-xs py-1 text-center font-mono font-semibold text-teal-800"
+                      className="field-control text-xs py-1 text-center font-semibold text-teal-800"
                       placeholder="Z-score"
                       value={data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? ''}
                       onChange={(e) => update(pair.left.zKey, e.target.value)}
@@ -1370,7 +1380,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   </td>
                   <td className="py-2 px-3 text-center">
                     {pair.ratio ? (
-                      <span className="inline-block px-2.5 py-1 rounded bg-teal-50 text-teal-900 font-bold font-mono text-xs border border-teal-200">
+                      <span className="inline-block px-2.5 py-1 rounded bg-teal-50 text-teal-900 font-bold text-xs border border-teal-200">
                         {data[pair.ratio.key] || calculated[pair.ratio.key] || '—'}
                       </span>
                     ) : (
@@ -1419,6 +1429,12 @@ function FetalPulsedDoppler({ data, setData, calculated }) {
           <Field label="Middle cerebral artery PI" type="number" step="0.01" value={data.mcaPi} onChange={(v) => update('mcaPi', v)} />
           <Field label="Middle cerebral artery RI" type="number" step="0.01" value={data.mcaRi} onChange={(v) => update('mcaRi', v)} />
           <Field label="Ductus venosus PI" type="number" step="0.01" value={data.dvPi} onChange={(v) => update('dvPi', v)} />
+        </div>
+      </Section>
+
+      <Section title="Rhythm & Rate">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Fetal Heart Rate (bpm)" type="number" value={data.fhr} onChange={(v) => update('fhr', v)} />
           <Field label="Rhythm" type="select" options={['Normal', 'Abnormal']} value={data.rhythm || 'Normal'} onChange={(v) => update('rhythm', v)} />
         </div>
       </Section>
@@ -1432,19 +1448,23 @@ function FetalPulsedDoppler({ data, setData, calculated }) {
 
 function FetalMMode({ data, setData, calculated }) {
   const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
+  const updateLvDimension = (key, val) =>
+    setData((prev) => ({ ...prev, [key]: val, lvFs: '' }))
+  const updateRvDimension = (key, val) =>
+    setData((prev) => ({ ...prev, [key]: val, rvFs: '' }))
 
   return (
     <div className="space-y-6">
-      <Section title="M-Mode Ventricular Dimensions & Function" description="Enter diastolic and systolic dimensions; RV Fractional Shortening (RV FS %) is automatically calculated.">
+      <Section title="M-Mode Ventricular Dimensions & Function" description="Enter diastolic and systolic dimensions; LV Fractional Shortening (LV FS %) and RV Fractional Shortening (RV FS %) are automatically calculated.">
         <div className="grid gap-4 md:grid-cols-2">
           {/* Left Ventricle */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
             <h4 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2">Left Ventricular Measurements</h4>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="LVID-d (mm)" type="number" step="any" value={data.lvidD} onChange={(v) => update('lvidD', v)} />
-              <Field label="LVID-s (mm)" type="number" step="any" value={data.lvidS} onChange={(v) => update('lvidS', v)} />
+              <Field label="LVID-d (mm)" type="number" step="any" value={data.lvidD} onChange={(v) => updateLvDimension('lvidD', v)} />
+              <Field label="LVID-s (mm)" type="number" step="any" value={data.lvidS} onChange={(v) => updateLvDimension('lvidS', v)} />
               <Field label="LV EF (%)" type="number" step="any" value={data.lvEf} onChange={(v) => update('lvEf', v)} />
-              <Field label="LV FS (%)" type="number" step="any" value={data.lvFs} onChange={(v) => update('lvFs', v)} />
+              <Field label="LV FS (%)" value={calculated.lvFs || data.lvFs || ''} placeholder="Calculated" onChange={(v) => update('lvFs', v)} />
             </div>
           </div>
 
@@ -1452,10 +1472,10 @@ function FetalMMode({ data, setData, calculated }) {
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
             <h4 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2">Right Ventricular Measurements</h4>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="RVID-d (mm)" type="number" step="any" value={data.rvidD} onChange={(v) => update('rvidD', v)} />
-              <Field label="RVID-s (mm)" type="number" step="any" value={data.rvidS} onChange={(v) => update('rvidS', v)} />
+              <Field label="RVID-d (mm)" type="number" step="any" value={data.rvidD} onChange={(v) => updateRvDimension('rvidD', v)} />
+              <Field label="RVID-s (mm)" type="number" step="any" value={data.rvidS} onChange={(v) => updateRvDimension('rvidS', v)} />
               <Field label="RV EF (%)" type="number" step="any" value={data.rvEf} onChange={(v) => update('rvEf', v)} />
-              <Field label="RV FS (%)" value={data.rvFs || calculated.rvFs || ''} placeholder="Calculated" onChange={(v) => update('rvFs', v)} />
+              <Field label="RV FS (%)" value={calculated.rvFs || data.rvFs || ''} placeholder="Calculated" onChange={(v) => update('rvFs', v)} />
               <div className="sm:col-span-2">
                 <Field label="TAPSE (mm)" type="number" step="any" value={data.tapse} onChange={(v) => update('tapse', v)} />
               </div>
@@ -1467,7 +1487,7 @@ function FetalMMode({ data, setData, calculated }) {
   )
 }
 
-function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, onScatterNormal }) {
+function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
   const update = (key, val) => {
@@ -1597,12 +1617,10 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           <Field
             type="textarea"
             rows={4}
-            label="Header comments *"
+            label="Header comments"
             value={data.headerComments}
-            placeholder="Header comments displayed at top of report body..."
+            placeholder="Header comments (optional)..."
             onChange={(v) => update('headerComments', v)}
-            hasError={Boolean(errors.headerComments)}
-            error={errors.headerComments}
           />
           <div className="mt-4">
             <Field
@@ -1654,20 +1672,22 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             />
           </div>
 
-          <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <Field
-              label={isDoctor ? 'Complete (Yes = Completed & enables PDF Printing)' : 'Complete (Doctor role required to complete report)'}
-              type="checkbox"
-              value={data.reportCompleted || data.reportDone === 'Completed'}
-              disabled={!isDoctor}
-              onChange={handleReportCompletedToggle}
-            />
-            {!isDoctor && (
-              <p className="mt-1 text-xs text-amber-700 font-medium">
-                Note: Non-doctor roles cannot mark a report as Completed.
-              </p>
-            )}
-          </div>
+          {!isClinician && (
+            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <Field
+                label={isDoctor ? 'Complete (Yes = Completed & enables PDF Printing)' : 'Complete (Doctor role required to complete report)'}
+                type="checkbox"
+                value={data.reportCompleted || data.reportDone === 'Completed'}
+                disabled={!isDoctor}
+                onChange={handleReportCompletedToggle}
+              />
+              {!isDoctor && (
+                <p className="mt-1 text-xs text-amber-700 font-medium">
+                  Note: Non-doctor roles cannot mark a report as Completed.
+                </p>
+              )}
+            </div>
+          )}
         </Section>
       </div>
     </div>
@@ -1766,12 +1786,6 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
             </div>
           ))}
         </div>
-        {data.impression && (
-          <div className="mt-7">
-            <h3 className="font-semibold">Final impression</h3>
-            <p className="mt-2 whitespace-pre-wrap text-sm">{data.impression}</p>
-          </div>
-        )}
         {data.disclaimer && <p className="mt-8 border-t pt-3 text-xs text-slate-500">{data.disclaimer}</p>}
       </div>
     </div>

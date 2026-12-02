@@ -25,26 +25,10 @@ import {
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
+import { DEMO_USERS, setCurrentUser } from '../api/authService'
 import EchoLogo from '../components/EchoLogo'
 
-const demoUsers = [
-  {
-    name: 'Dr Shanthi',
-    role: 'Founder',
-    email: 'dr.shanthi@echoai.com',
-    userName: 'dr.shanthi',
-    password: 'password123',
-    initials: 'DS',
-  },
-  {
-    name: 'Priya Sharma',
-    role: 'Front desk assistant',
-    email: 'frontdesk@echoai.com',
-    userName: 'frontdesk',
-    password: 'password123',
-    initials: 'PS',
-  },
-]
+const demoUsers = DEMO_USERS
 
 const pipelineSteps = [
   {
@@ -161,85 +145,180 @@ function buildGoogleAuthUrl() {
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
 }
 
-/* Animated scrolling echo waveform — live monitor effect */
+/* Fixed 5-wave ECG waveform with a single slow-moving neon-blue lightning highlight */
 function EchoWaveform() {
-  // One full cycle of the waveform path (420 units wide)
-  const wave =
-    'M0,32 Q20,32 30,32 T50,32 Q55,32 58,24 T64,40 Q67,44 70,32 T80,32 Q90,32 100,32 T118,32 Q122,28 126,20 Q128,14 130,8 Q132,2 134,32 Q136,58 138,42 Q140,32 150,32 T168,32 Q172,28 176,22 T182,38 Q185,44 188,32 T200,32 Q212,32 218,32 T236,32 Q240,28 244,20 Q246,14 248,8 Q250,2 252,32 Q254,58 256,42 Q258,32 268,32 T286,32 Q290,28 294,22 T300,38 Q303,44 306,32 T318,32 Q330,32 340,32 T360,32 Q365,32 368,24 T374,40 Q378,44 382,32 T400,32 L420,32'
+  // Single ECG beat (168 units wide, flat baseline at y=36); 5 × 168 = 840
+  const makeBeat = (offsetX) => {
+    const x = (v) => offsetX + v
+    return [
+      `L${x(26)},36`,
+      // P wave
+      `L${x(34)},29`,
+      `L${x(42)},36`,
+      // PR segment
+      `L${x(56)},36`,
+      // Sharp QRS complex
+      `L${x(62)},43`,
+      `L${x(70)},6`,
+      `L${x(78)},57`,
+      `L${x(85)},31`,
+      `L${x(91)},36`,
+      // ST segment + T wave
+      `L${x(106)},36`,
+      `L${x(116)},27`,
+      `L${x(126)},36`,
+      // Isoelectric baseline
+      `L${x(168)},36`,
+    ].join(' ')
+  }
 
-  // Shift same path by 420 for seamless loop
-  const wave2 = wave.replace(/(-?\d+(\.\d+)?),(\d+(\.\d+)?)/g, (m, x, _xd, y) =>
-    `${parseFloat(x) + 420},${y}`,
-  )
+  // Stationary path containing exactly 5 equally spaced ECG heartbeat complexes
+  const ecgPath = `M0,36 ${[0, 1, 2, 3, 4].map((i) => makeBeat(i * 168)).join(' ')}`
 
   return (
     <div className="relative w-full overflow-hidden" style={{ height: '64px' }}>
-      {/* CSS keyframes injected inline */}
       <style>{`
-        @keyframes echoScroll {
-          from { transform: translateX(0); }
-          to   { transform: translateX(-50%); }
+        @keyframes ecgSingleLightning {
+          0% {
+            stroke-dashoffset: 70;
+            stroke-width: 2.1;
+            opacity: 0;
+          }
+          3% {
+            opacity: 1;
+          }
+          9%, 28%, 48%, 67%, 86% {
+            stroke-width: 2.75;
+            opacity: 1;
+          }
+          18%, 38%, 57%, 76% {
+            stroke-width: 2.15;
+            opacity: 0.96;
+          }
+          92% {
+            opacity: 1;
+          }
+          96% {
+            stroke-dashoffset: -1070;
+            stroke-width: 2.1;
+            opacity: 0;
+          }
+          100% {
+            stroke-dashoffset: -1070;
+            stroke-width: 2.1;
+            opacity: 0;
+          }
         }
-        @keyframes scanPulse {
-          0%,100% { opacity:1; r:3; }
-          50%      { opacity:0.4; r:5; }
+        @keyframes ecgLightningTrail {
+          0% {
+            stroke-dashoffset: 105;
+            opacity: 0;
+          }
+          3% {
+            opacity: 0.42;
+          }
+          92% {
+            opacity: 0.42;
+          }
+          96% {
+            stroke-dashoffset: -1035;
+            opacity: 0;
+          }
+          100% {
+            stroke-dashoffset: -1035;
+            opacity: 0;
+          }
         }
-        @keyframes fadeInWave {
-          from { opacity:0; }
-          to   { opacity:1; }
+        .ecg-single-lightning {
+          stroke-dasharray: 70 1335;
+          animation: ecgSingleLightning 6.5s linear infinite;
+        }
+        .ecg-lightning-trail {
+          stroke-dasharray: 105 1300;
+          animation: ecgLightningTrail 6.5s linear infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .ecg-single-lightning,
+          .ecg-lightning-trail {
+            animation: none !important;
+            stroke-dashoffset: -420;
+            opacity: 0.9;
+          }
         }
       `}</style>
 
-      {/* Scrolling SVG — doubled width for seamless loop */}
       <svg
         viewBox="0 0 840 64"
-        style={{
-          width: '200%',
-          height: '100%',
-          animation: 'echoScroll 5s linear infinite',
-          position: 'absolute',
-          top: 0,
-          left: 0,
-        }}
+        className="w-full h-full"
         preserveAspectRatio="none"
+        aria-hidden="true"
       >
         <defs>
-          <linearGradient id="waveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%"   stopColor="#38bdf8" stopOpacity="0.1" />
-            <stop offset="25%"  stopColor="#6366f1" stopOpacity="0.9" />
-            <stop offset="50%"  stopColor="#818cf8" stopOpacity="1"   />
-            <stop offset="75%"  stopColor="#6366f1" stopOpacity="0.9" />
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.1" />
-          </linearGradient>
-          <linearGradient id="fillGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%"   stopColor="#6366f1" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#6366f1" stopOpacity="0"    />
-          </linearGradient>
+          {/* Bright white inner highlight + crisp electric-blue outer glow (visible on light background) */}
+          <filter id="ecgThunderGlow" x="-25%" y="-80%" width="150%" height="260%">
+            <feGaussianBlur in="SourceAlpha" stdDeviation="4.0" result="blueOuterAlpha" />
+            <feFlood floodColor="#2563eb" floodOpacity="0.72" result="blueOuterColor" />
+            <feComposite in="blueOuterColor" in2="blueOuterAlpha" operator="in" result="blueOuterGlow" />
+
+            <feGaussianBlur in="SourceAlpha" stdDeviation="2.0" result="cyanMidAlpha" />
+            <feFlood floodColor="#38bdf8" floodOpacity="0.85" result="cyanMidColor" />
+            <feComposite in="cyanMidColor" in2="cyanMidAlpha" operator="in" result="cyanMidGlow" />
+
+            <feGaussianBlur in="SourceGraphic" stdDeviation="1.1" result="whiteInnerGlow" />
+
+            <feMerge>
+              <feMergeNode in="blueOuterGlow" />
+              <feMergeNode in="cyanMidGlow" />
+              <feMergeNode in="whiteInnerGlow" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
-        {/* Dashed baseline */}
-        <line x1="0" y1="32" x2="840" y2="32" stroke="#e2e8f0" strokeWidth="1" strokeDasharray="5 5" />
+        {/* Subtle horizontal baseline */}
+        <line x1="0" y1="36" x2="840" y2="36" stroke="#dbeafe" strokeWidth="1" strokeDasharray="4 4" />
 
-        {/* Fill under wave — first copy */}
-        <path d={wave.replace('L420,32', 'L420,64 L0,64 Z')} fill="url(#fillGrad)" />
-        {/* Fill under wave — second copy */}
-        <path d={wave2.replace('L840,32', 'L840,64 L420,64 Z')} fill="url(#fillGrad)" />
+        {/* 1. Stationary base ECG waveform (5 fixed dark-blue waves) */}
+        <path
+          d={ecgPath}
+          pathLength="1000"
+          fill="none"
+          stroke="#1e40af"
+          strokeOpacity="0.58"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
 
-        {/* Waveform line — first copy */}
-        <path d={wave} fill="none" stroke="url(#waveGrad)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        {/* Waveform line — second copy */}
-        <path d={wave2} fill="none" stroke="url(#waveGrad)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        {/* 2. Short, subtle fading electric-blue trail */}
+        <path
+          d={ecgPath}
+          pathLength="1000"
+          fill="none"
+          stroke="#60a5fa"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="ecg-lightning-trail"
+        />
+
+        {/* 3. Bright white inner highlight with electric-blue outer glow */}
+        <path
+          d={ecgPath}
+          pathLength="1000"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          filter="url(#ecgThunderGlow)"
+          className="ecg-single-lightning"
+        />
       </svg>
 
-      {/* Edge fade masks so the wave fades in/out at edges */}
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-12" style={{ background: 'linear-gradient(to right, white, transparent)' }} />
-      <div className="pointer-events-none absolute inset-y-0 right-0 w-12" style={{ background: 'linear-gradient(to left, white, transparent)' }} />
-
-      {/* Scanning glowing dot that moves with the wave */}
-      <svg className="absolute inset-0 w-full h-full" viewBox="0 0 420 64" preserveAspectRatio="none" style={{ pointerEvents: 'none' }}>
-        <circle cx="320" cy="32" r="4" fill="#6366f1" opacity="0.9" style={{ animation: 'scanPulse 1.2s ease-in-out infinite' }} />
-        <circle cx="320" cy="32" r="10" fill="#6366f1" opacity="0.15" style={{ animation: 'scanPulse 1.2s ease-in-out infinite' }} />
-      </svg>
+      {/* Subtle edge fade masks */}
+      <div className="pointer-events-none absolute inset-y-0 left-0 w-8" style={{ background: 'linear-gradient(to right, rgba(255,255,255,0.9), transparent)' }} />
+      <div className="pointer-events-none absolute inset-y-0 right-0 w-8" style={{ background: 'linear-gradient(to left, rgba(255,255,255,0.9), transparent)' }} />
     </div>
   )
 }
@@ -420,20 +499,18 @@ function Home() {
       (u) => (u.email.toLowerCase() === login || u.userName.toLowerCase() === login) && u.password === password,
     )
     if (!matchedUser) {
-      setError('Incorrect credentials. Use the founder login below.')
+      setError('Incorrect credentials. Use one of the quick role logins below.')
       return
     }
-    const storage = remember ? localStorage : sessionStorage
-    const other = remember ? sessionStorage : localStorage
-    other.removeItem('echoai_user')
-    storage.setItem(
-      'echoai_user',
-      JSON.stringify({
+    setCurrentUser(
+      {
         name: matchedUser.name,
         role: matchedUser.role,
         email: matchedUser.email,
-        initials: matchedUser.initials || (matchedUser.name.includes('Shanthi') ? 'DS' : 'PS'),
-      })
+        initials: matchedUser.initials,
+        department: matchedUser.department,
+      },
+      remember,
     )
     navigate('/dashboard', { replace: true })
   }
@@ -568,10 +645,32 @@ function Home() {
                 </div>
               </button>
 
-              {/* Front Desk Assistant Card */}
+              {/* Clinician Card */}
               <button
                 type="button"
                 onClick={() => useDemoUser(demoUsers[1])}
+                className="w-full rounded-xl border border-indigo-100 bg-white px-3 py-2.5 text-left shadow-2xs transition hover:border-indigo-300 hover:shadow-xs group cursor-pointer"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-xs font-bold text-white shadow-xs">
+                      AN
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-[#08145f] group-hover:text-indigo-600 transition">Dr Arjun Nair · Clinician</p>
+                      <p className="text-[10px] text-slate-500">clinician@echoai.com</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                    Clinician
+                  </span>
+                </div>
+              </button>
+
+              {/* Front Desk Assistant Card */}
+              <button
+                type="button"
+                onClick={() => useDemoUser(demoUsers[2])}
                 className="w-full rounded-xl border border-emerald-100 bg-white px-3 py-2.5 text-left shadow-2xs transition hover:border-emerald-300 hover:shadow-xs group cursor-pointer"
               >
                 <div className="flex items-center justify-between">

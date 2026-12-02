@@ -1343,7 +1343,7 @@ export default function Visits() {
                         <div>
                           <div className="font-semibold text-slate-900 flex items-center gap-1.5">
                             <span>{visit.patientName}</span>
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                            <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
                               {visit.patientDisplayId}
                             </span>
                           </div>

@@ -4,12 +4,13 @@
 
 @layer base {
   html,
+  body,
   #root {
     min-height: 100%;
+    font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   }
 
   body {
-    font-family: 'Inter', sans-serif;
     background: #f5f7fb;
   }
 
@@ -160,7 +161,7 @@
   margin: 0 auto;
   padding: 36px 44px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
-  font-family: 'Segoe UI', Arial, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-family: inherit;
   color: #000000;
   border-radius: 3px;
   position: relative;
@@ -263,7 +264,7 @@
   padding: 30px 36px;
   border-radius: 6px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
-  font-family: 'Segoe UI', Arial, sans-serif;
+  font-family: inherit;
   font-size: 11px;
   line-height: 1.35;
   color: #1e293b;

@@ -92,11 +92,14 @@ function EditPatient() {
   const [activePatientTab, setActivePatientTab] = useState('Patient Details')
 
   const isDoctor = !currentUser?.isFrontDesk && (
+    currentUser?.isClinician ||
     currentUser?.role === 'Doctor' ||
     currentUser?.role === 'Founder' ||
     currentUser?.role === 'Clinical' ||
+    currentUser?.role === 'Clinician' ||
     String(currentUser?.role || '').toLowerCase().includes('doctor') ||
     String(currentUser?.role || '').toLowerCase().includes('clinical') ||
+    String(currentUser?.role || '').toLowerCase().includes('clinician') ||
     String(currentUser?.role || '').toLowerCase().includes('founder')
   )
 
@@ -544,7 +547,7 @@ function EditPatient() {
                     Patients
                   </span>
                   <span>/</span>
-                  <span className="font-mono text-emerald-700 font-semibold">
+                  <span className="text-emerald-700 font-semibold">
                     {formData.patient_id || id}
                   </span>
                   <span>/</span>

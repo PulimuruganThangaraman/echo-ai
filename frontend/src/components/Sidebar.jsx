@@ -88,6 +88,14 @@ function Sidebar() {
             </div>
             <p className="text-[10px] text-emerald-700 mt-0.5">Intake, search & scheduling access</p>
           </div>
+        ) : currentUser.isClinician ? (
+          <div className="rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 to-violet-50/50 px-3 py-2 text-indigo-900 shadow-2xs">
+            <div className="flex items-center gap-1.5">
+              <Shield className="h-3.5 w-3.5 text-indigo-600" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-800">Clinician</span>
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5">Full clinical reporting & system access</p>
+          </div>
         ) : (
           <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50/70 to-indigo-50/50 px-3 py-2 text-blue-900 shadow-2xs">
             <div className="flex items-center gap-1.5">
