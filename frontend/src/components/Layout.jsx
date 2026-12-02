@@ -58,6 +58,11 @@ function Layout({ children }) {
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
                   Front Desk Assistant
                 </span>
+              ) : currentUser.isClinician ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800 border border-indigo-200">
+                  <Stethoscope className="h-3 w-3 text-indigo-700" />
+                  Clinician
+                </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800 border border-blue-200">
                   <Stethoscope className="h-3 w-3 text-blue-700" />

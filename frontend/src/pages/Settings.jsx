@@ -269,7 +269,7 @@ function Sonographers({ users, setUsers }) {
             f('user_name', 'User name'),
             f('registration_no', 'Registration number'),
             f('designation', 'Designation', 'select', ['Sonographer', 'Cardiac Sonographer', 'Consultant', 'Specialist'], true),
-            f('user_type', 'User type', 'select', ['Doctor', 'Sonographer', 'Administrator', 'Other user']),
+            f('user_type', 'User type', 'select', ['Doctor', 'Clinician', 'Sonographer', 'Administrator', 'Other user']),
             f('mobile', 'Mobile'),
             f('email', 'Email', 'email'),
             f('set_default', 'Set default user', 'checkbox'),

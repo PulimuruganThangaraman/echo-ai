@@ -3,6 +3,7 @@
 export const ROLES = {
   FOUNDER: 'Founder',
   DOCTOR: 'Doctor',
+  CLINICIAN: 'Clinician',
   FRONT_DESK: 'Front desk assistant',
 }
 
@@ -17,6 +18,17 @@ export const DEMO_USERS = [
     password: 'password123',
     initials: 'DS',
     department: 'Pediatric & Fetal Cardiology',
+  },
+  {
+    id: 'user_clinician',
+    name: 'Dr Arjun Nair',
+    role: 'Clinician',
+    roleLabel: 'Clinician',
+    email: 'clinician@echoai.com',
+    userName: 'clinician',
+    password: 'password123',
+    initials: 'AN',
+    department: 'Clinical Echocardiography',
   },
   {
     id: 'user_frontdesk',
@@ -37,6 +49,22 @@ export function isFrontDeskRole(role) {
   return r.includes('front') || r.includes('desk') || r.includes('reception') || r.includes('intake')
 }
 
+export function isClinicianRole(role) {
+  if (!role || isFrontDeskRole(role)) return false
+  return String(role).toLowerCase().includes('clinician')
+}
+
+export function hasClinicalAccess(userOrRole) {
+  const role = typeof userOrRole === 'string' ? userOrRole : userOrRole?.role
+  return !isFrontDeskRole(role)
+}
+
+function resolveRoleLabel(role) {
+  if (isFrontDeskRole(role)) return 'Front Desk Assistant'
+  if (isClinicianRole(role)) return 'Clinician'
+  return 'Doctor / Founder'
+}
+
 export function getCurrentUser() {
   try {
     const raw = localStorage.getItem('echoai_user') || sessionStorage.getItem('echoai_user')
@@ -44,14 +72,16 @@ export function getCurrentUser() {
       const parsed = JSON.parse(raw)
       const role = parsed.role || 'Founder'
       const isFrontDesk = isFrontDeskRole(role)
+      const isClinician = isClinicianRole(role)
       return {
-        name: parsed.name || (isFrontDesk ? 'Priya Sharma' : 'Dr Shanthi'),
+        name: parsed.name || (isFrontDesk ? 'Priya Sharma' : isClinician ? 'Dr Arjun Nair' : 'Dr Shanthi'),
         role: role,
-        roleLabel: isFrontDesk ? 'Front Desk Assistant' : 'Doctor / Founder',
-        email: parsed.email || (isFrontDesk ? 'frontdesk@echoai.com' : 'dr.shanthi@echoai.com'),
-        initials: parsed.initials || (isFrontDesk ? 'PS' : 'DS'),
-        department: parsed.department || (isFrontDesk ? 'Patient Intake & Reception' : 'Pediatric & Fetal Cardiology'),
+        roleLabel: resolveRoleLabel(role),
+        email: parsed.email || (isFrontDesk ? 'frontdesk@echoai.com' : isClinician ? 'clinician@echoai.com' : 'dr.shanthi@echoai.com'),
+        initials: parsed.initials || (isFrontDesk ? 'PS' : isClinician ? 'AN' : 'DS'),
+        department: parsed.department || (isFrontDesk ? 'Patient Intake & Reception' : isClinician ? 'Clinical Echocardiography' : 'Pediatric & Fetal Cardiology'),
         isFrontDesk,
+        isClinician,
       }
     }
   } catch (e) {
@@ -67,15 +97,18 @@ export function getCurrentUser() {
     initials: 'DS',
     department: 'Pediatric & Fetal Cardiology',
     isFrontDesk: false,
+    isClinician: false,
   }
 }
 
 export function setCurrentUser(user, remember = false) {
   const isFrontDesk = isFrontDeskRole(user.role)
+  const isClinician = isClinicianRole(user.role)
   const userPayload = {
     ...user,
-    roleLabel: isFrontDesk ? 'Front Desk Assistant' : 'Doctor / Founder',
+    roleLabel: resolveRoleLabel(user.role),
     isFrontDesk,
+    isClinician,
   }
   const storage = remember ? localStorage : sessionStorage
   const other = remember ? sessionStorage : localStorage
@@ -87,7 +120,13 @@ export function setCurrentUser(user, remember = false) {
 
 export function switchRole(targetRole = 'Front desk assistant') {
   const wantFrontDesk = isFrontDeskRole(targetRole)
-  const matchedDemo = DEMO_USERS.find(u => wantFrontDesk ? isFrontDeskRole(u.role) : !isFrontDeskRole(u.role)) || DEMO_USERS[0]
+  const wantClinician = isClinicianRole(targetRole)
+  const matchedDemo =
+    DEMO_USERS.find((u) => {
+      if (wantFrontDesk) return isFrontDeskRole(u.role)
+      if (wantClinician) return isClinicianRole(u.role)
+      return !isFrontDeskRole(u.role) && !isClinicianRole(u.role)
+    }) || DEMO_USERS[0]
 
   const storage = localStorage.getItem('echoai_user') ? localStorage : sessionStorage
   const userPayload = {
@@ -98,6 +137,7 @@ export function switchRole(targetRole = 'Front desk assistant') {
     initials: matchedDemo.initials,
     department: matchedDemo.department,
     isFrontDesk: wantFrontDesk,
+    isClinician: wantClinician,
   }
   storage.setItem('echoai_user', JSON.stringify(userPayload))
   window.dispatchEvent(new Event('echoai_user_updated'))
