@@ -14,6 +14,17 @@
     background: #f5f7fb;
   }
 
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+    box-shadow: 0 0 0 1000px #ffffff inset !important;
+    -webkit-text-fill-color: #102a43 !important;
+    caret-color: #102a43;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
   /* Custom sleek scrollbar for webkit */
   ::-webkit-scrollbar {
     width: 4px;
