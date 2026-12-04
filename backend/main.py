@@ -778,13 +778,50 @@ def is_clinician_role(role: Optional[str]) -> bool:
         return False
     return 'clinician' in r
 
+def is_frontdesk_role(role: Optional[str]) -> bool:
+    if not role:
+        return False
+    r = str(role).strip().lower()
+    return any(k in r for k in ['front', 'desk', 'reception', 'intake', 'assistant'])
+
 def has_clinical_access(role: Optional[str]) -> bool:
     return is_doctor_role(role) or is_clinician_role(role)
+
+@app.get('/api/auth/role-accounts')
+def auth_role_accounts():
+    conn = get_db()
+    rows = conn.execute(
+        'SELECT id, first_name, last_name, user_name, email, user_type FROM users WHERE inactive = 0 ORDER BY id ASC'
+    ).fetchall()
+    conn.close()
+
+    accounts = {'doctor': None, 'clinician': None, 'frontdesk': None}
+    for row in rows:
+        u = dict(row)
+        role = u.get('user_type') or ''
+        email = u.get('email') or u.get('user_name') or ''
+        if not email:
+            continue
+        full_name = f"{u.get('first_name') or ''} {u.get('last_name') or ''}".strip() or u.get('user_name') or ''
+        entry = {'id': u.get('id'), 'name': full_name, 'email': email, 'role': role}
+
+        if is_frontdesk_role(role) and not accounts['frontdesk']:
+            accounts['frontdesk'] = entry
+        elif is_clinician_role(role) and not accounts['clinician']:
+            accounts['clinician'] = entry
+        elif is_doctor_role(role) and not accounts['doctor']:
+            # Prefer Founder/Doctor primary account if present
+            accounts['doctor'] = entry
+        elif is_doctor_role(role) and str(role).strip().lower() in ('founder', 'doctor'):
+            accounts['doctor'] = entry
+
+    return {'success': True, 'data': accounts}
 
 @app.post('/api/auth/login')
 def auth_login(data: dict):
     login_id = str(data.get('email') or data.get('user_name') or '').strip().lower()
     password = str(data.get('password') or '')
+    selected_role = str(data.get('selected_role') or '').strip().lower()
     if not login_id or not password:
         raise HTTPException(status_code=400, detail="Email/username and password are required.")
     conn = get_db()
@@ -793,10 +830,18 @@ def auth_login(data: dict):
         (login_id, login_id)
     ).fetchone()
     conn.close()
-    if not user or (user['password'] and user['password'] != password):
+    if not user or not user['password'] or user['password'] != password:
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     u = dict(user)
     role = u.get('user_type') or 'Doctor'
+
+    if selected_role == 'doctor' and not is_doctor_role(role):
+        raise HTTPException(status_code=403, detail="Selected role (Doctor) does not match this account's assigned role.")
+    if selected_role == 'clinician' and not is_clinician_role(role):
+        raise HTTPException(status_code=403, detail="Selected role (Clinician) does not match this account's assigned role.")
+    if selected_role in ('frontdesk', 'front desk', 'front desk assistant') and not is_frontdesk_role(role):
+        raise HTTPException(status_code=403, detail="Selected role (Front Desk Assistant) does not match this account's assigned role.")
+
     full_name = f"{u.get('first_name') or ''} {u.get('last_name') or ''}".strip() or u.get('user_name')
     return {
         "success": True,

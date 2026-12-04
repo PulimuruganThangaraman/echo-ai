@@ -14,7 +14,7 @@ import {
   User,
   Shield,
 } from 'lucide-react'
-import EchoLogo from './EchoLogo'
+import EchoAILogo from './EchoAILogo'
 import { getCurrentUser } from '../api/authService'
 
 function Sidebar() {
@@ -76,7 +76,7 @@ function Sidebar() {
       <div className="space-y-4">
         {/* Logo Section */}
         <div className="px-2 py-2">
-          <EchoLogo compact />
+          <EchoAILogo compact />
         </div>
 
         {/* Role Badge Indicator */}

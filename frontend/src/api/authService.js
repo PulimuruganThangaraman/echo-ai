@@ -1,4 +1,5 @@
 // Authentication and Role-Based Access Control (RBAC) Service
+import api from './axios'
 
 export const ROLES = {
   FOUNDER: 'Founder',
@@ -143,4 +144,86 @@ export function switchRole(targetRole = 'Front desk assistant') {
   window.dispatchEvent(new Event('echoai_user_updated'))
   window.dispatchEvent(new Event('doctor_profile_updated'))
   return userPayload
+}
+
+export function doesUserMatchSelectedRole(userRole, selectedRoleKey) {
+  if (!selectedRoleKey) return true
+  const isFrontDesk = isFrontDeskRole(userRole)
+  const isClinician = isClinicianRole(userRole)
+
+  if (selectedRoleKey === 'frontdesk') return isFrontDesk
+  if (selectedRoleKey === 'clinician') return isClinician
+  if (selectedRoleKey === 'doctor') return !isFrontDesk && !isClinician
+  return false
+}
+
+export async function getRoleAccounts() {
+  const fallback = {
+    doctor: DEMO_USERS.find((u) => doesUserMatchSelectedRole(u.role, 'doctor')) || null,
+    clinician: DEMO_USERS.find((u) => doesUserMatchSelectedRole(u.role, 'clinician')) || null,
+    frontdesk: DEMO_USERS.find((u) => doesUserMatchSelectedRole(u.role, 'frontdesk')) || null,
+  }
+  try {
+    const res = await api.get('/auth/role-accounts')
+    const data = res?.data?.data
+    if (data) {
+      return {
+        doctor: data.doctor || fallback.doctor,
+        clinician: data.clinician || fallback.clinician,
+        frontdesk: data.frontdesk || fallback.frontdesk,
+      }
+    }
+  } catch {
+    // Use DEMO_USERS fallback when backend is unreachable
+  }
+  return fallback
+}
+
+export async function loginWithCredentials({ email, password, selectedRole }) {
+  const login = String(email || '').trim().toLowerCase()
+  try {
+    const res = await api.post('/auth/login', {
+      email: login,
+      password,
+      selected_role: selectedRole || undefined,
+    })
+    const userData = res?.data?.data
+    if (!userData) {
+      throw new Error('Authentication failed. Please try again.')
+    }
+    return userData
+  } catch (err) {
+    if (err?.response) {
+      const detail = err.response.data?.detail || 'Incorrect email or password.'
+      throw new Error(detail)
+    }
+
+    // Fallback only if backend server is unreachable
+    const matchedUser = DEMO_USERS.find(
+      (u) =>
+        (u.email.toLowerCase() === login || u.userName.toLowerCase() === login) &&
+        u.password === password,
+    )
+    if (!matchedUser) {
+      throw new Error('Incorrect email or password. Please verify your credentials and try again.')
+    }
+    if (selectedRole && !doesUserMatchSelectedRole(matchedUser.role, selectedRole)) {
+      const label =
+        selectedRole === 'frontdesk'
+          ? 'Front Desk Assistant'
+          : selectedRole === 'clinician'
+            ? 'Clinician'
+            : 'Doctor'
+      throw new Error(`Selected role (${label}) does not match this account's assigned role.`)
+    }
+    return {
+      id: matchedUser.id,
+      name: matchedUser.name,
+      role: matchedUser.role,
+      email: matchedUser.email,
+      userName: matchedUser.userName,
+      initials: matchedUser.initials,
+      department: matchedUser.department,
+    }
+  }
 }
