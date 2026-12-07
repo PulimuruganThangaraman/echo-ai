@@ -126,6 +126,9 @@ export default function FetalEchoTemplateReport({
   const indicationVal = resolve('indication', 'report.indication') || v.notes
   const indication = isEmptyValue(indicationVal) ? '' : String(indicationVal).trim()
 
+  const headerCommentsVal = resolve('headerComments', 'header_comments', 'report.header_comments')
+  const headerComments = isEmptyValue(headerCommentsVal) ? '' : String(headerCommentsVal).trim()
+
   // Section 1: Echo Details Subsections
   const echoPosition = [
     { label: 'Cardiac Position', val: resolve('cardiacPosition', 'echo_details.general.cardiac_views', 'cardiac_views'), comment: resolve('cardiacPositionComment', 'echo_details.general.cardiac_position_comment') },
@@ -482,6 +485,18 @@ export default function FetalEchoTemplateReport({
             </div>
             <div className="text-xs font-semibold text-slate-900 leading-relaxed">
               {indication}
+            </div>
+          </div>
+        )}
+
+        {/* HEADER COMMENTS */}
+        {headerComments && (
+          <div className="mb-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 avoid-break">
+            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+              Header Comments
+            </div>
+            <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+              {headerComments}
             </div>
           </div>
         )}
