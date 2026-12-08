@@ -71,6 +71,7 @@ function NewPatient() {
   })
 
   const [formErrors, setFormErrors] = useState({})
+  const [hasSubmitted, setHasSubmitted] = useState(false)
   const [visitFormError, setVisitFormError] = useState('')
   const [visits, setVisits] = useState([])
   const [templates, setTemplates] = useState([])
@@ -196,30 +197,52 @@ function NewPatient() {
       .catch(() => setTemplates([]))
   }, [])
 
+  const requiredFieldMessages = {
+    salutation: 'Salutation is required',
+    first_name: 'First Name is required',
+    last_name: 'Parent / Spouse Name is required',
+    dob: 'Date of Birth is required',
+    gender: 'Gender is required',
+    street: 'Street Address is required',
+    country: 'Country is required',
+    state: 'State is required',
+  }
+
+  const syncFieldError = useCallback((field, value, submitted) => {
+    const hasValue = String(value ?? '').trim().length > 0
+    setFormErrors((prev) => {
+      if (hasValue) {
+        if (!prev[field]) return prev
+        const next = { ...prev }
+        delete next[field]
+        return next
+      }
+      if (submitted && requiredFieldMessages[field]) {
+        if (prev[field] === requiredFieldMessages[field]) return prev
+        return { ...prev, [field]: requiredFieldMessages[field] }
+      }
+      return prev
+    })
+  }, [])
+
   const updateFormField = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
-    if (formErrors[field]) {
-      setFormErrors((prev) => {
-        const next = { ...prev }
-        delete next[field]
-        return next
-      })
-    }
+    syncFieldError(field, value, hasSubmitted)
     if (visitFormError) setVisitFormError('')
   }
 
-  const clearFieldError = (field) => {
-    if (formErrors[field]) {
-      setFormErrors((prev) => {
-        const next = { ...prev }
-        delete next[field]
-        return next
-      })
-    }
-    if (visitFormError) setVisitFormError('')
-  }
+  const clearFieldError = useCallback((field) => {
+    setFormErrors((prev) => {
+      if (!prev[field]) return prev
+      const next = { ...prev }
+      delete next[field]
+      return next
+    })
+    setVisitFormError('')
+  }, [])
 
   const validatePatientInfo = () => {
+    setHasSubmitted(true)
     const errors = {}
     if (!formData.salutation?.trim()) errors.salutation = 'Salutation is required'
     if (!formData.patient_id?.trim()) {
@@ -257,19 +280,20 @@ function NewPatient() {
       age: calculated.age,
       age_unit: calculated.unit || prev.age_unit || 'Years'
     }))
-    clearFieldError('dob')
-  }, [])
+    syncFieldError('dob', dob, hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleCountryChange = useCallback((country) => {
     setFormData(prev => ({ ...prev, country, state: '', district_city: '' }))
     setZipLookupStatus('')
-    clearFieldError('country')
-  }, [])
+    syncFieldError('country', country, hasSubmitted)
+    syncFieldError('state', '', hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleStateChange = useCallback((state) => {
     setFormData(prev => ({ ...prev, state, district_city: '' }))
-    clearFieldError('state')
-  }, [])
+    syncFieldError('state', state, hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleZipChange = useCallback((zip) => {
     setFormData(prev => ({ ...prev, zip_code: zip }))

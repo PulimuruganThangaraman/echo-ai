@@ -20,6 +20,7 @@ export default function SearchableSelect({
   searchPlaceholder = 'Search...',
   className = 'w-full',
   disabled = false,
+  clearable = true,
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -104,7 +105,7 @@ export default function SearchableSelect({
           )}
         </span>
         <div className="flex items-center gap-1 shrink-0">
-          {value !== '' && value !== null && value !== undefined && (
+          {clearable && value !== '' && value !== null && value !== undefined && (
             <span
               role="button"
               tabIndex={0}

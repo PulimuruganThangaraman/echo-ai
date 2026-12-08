@@ -378,7 +378,7 @@ export default function FetalEchoTemplateReport({
         {/* Dynamic Generated Date & Time - always visible at top of PDF & preview */}
         <div className="flex justify-between items-center text-xs text-slate-500 mb-3 border-b border-slate-200 pb-1.5">
           <span>Date &amp; Time: {generatedDateTime}</span>
-          <span className="text-[11px] font-sans text-slate-400">Clinical Cardiovascular Evaluation</span>
+          <span className="text-[11px] font-sans text-slate-400 select-none">Clinical Cardiovascular Evaluation</span>
         </div>
 
         {/* REPORT TITLE */}
@@ -386,9 +386,6 @@ export default function FetalEchoTemplateReport({
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 uppercase">
             Fetal Echocardiography Report
           </h1>
-          <p className="text-xs text-slate-500 font-medium tracking-wide mt-1">
-            CLINICAL CARDIOVASCULAR ASSESSMENT &bull; COMPREHENSIVE MULTI-PARAMETRIC EVALUATION
-          </p>
         </div>
 
         {/* PATIENT & PREGNANCY INFORMATION BOX */}
@@ -555,9 +552,6 @@ export default function FetalEchoTemplateReport({
                 <h3 className="text-xs sm:text-sm font-bold text-teal-900 uppercase tracking-wide mb-2">
                   2.1 General Fetal Biometry
                 </h3>
-                <p className="text-xs text-slate-500 mb-3 print:hidden">
-                  Standard fetal biometric parameters without gestational-age Z-scores.
-                </p>
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="print:hidden">
@@ -592,9 +586,6 @@ export default function FetalEchoTemplateReport({
                 <h3 className="text-xs sm:text-sm font-bold text-teal-900 uppercase tracking-wide mb-2">
                   2.2 Cardiac Structures &amp; Z-Score Analysis
                 </h3>
-                <p className="text-xs text-slate-500 mb-3 print:hidden">
-                  Cardiac chamber and vessel dimensions with gestational-age Z-scores and Right/Left ratios.
-                </p>
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="print:hidden">
@@ -660,10 +651,6 @@ export default function FetalEchoTemplateReport({
               </h2>
             </div>
 
-            <p className="text-xs text-slate-500 mb-3 print:hidden">
-              Pulsed-wave and color Doppler hemodynamic flow velocity measurements, E/A ratios and pulsatility indices.
-            </p>
-
             {dopplerList.some((item) => !isEmptyValue(item.val)) && (
               <div className="overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full border-collapse text-left text-xs">
@@ -727,10 +714,6 @@ export default function FetalEchoTemplateReport({
                 4. M Mode
               </h2>
             </div>
-
-            <p className="text-xs text-slate-500 mb-3 print:hidden">
-              M-mode ventricular dimensions, ejection fraction and fractional shortening.
-            </p>
 
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full border-collapse text-left text-xs">

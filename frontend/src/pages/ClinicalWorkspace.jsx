@@ -674,17 +674,18 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
           <div className="field-label">
-            <span>Patient</span>
+            <span className="select-none">Patient</span>
             <SearchableSelect
               options={patientOptions}
               value={patientId}
               onChange={(val) => { setPatientId(val); setVisitId('') }}
               placeholder="Select"
               searchPlaceholder="Search patient ID or name..."
+              clearable={false}
             />
           </div>
           <label className="field-label">
-            <span>Visit</span>
+            <span className="select-none">Visit</span>
             <select
               className="field-control"
               value={visitId}
@@ -747,7 +748,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       </div>
 
       {activeTab === 'Gestation Details' && (
-        <Section title="Pregnancy dating" description="At least one is required: LMP, EDD, or Embryo transfer date">
+        <Section title="Pregnancy dating">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field
               label="LMP *"
@@ -1296,12 +1297,11 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
     <div className="space-y-6">
       <Section
         title="General Fetal Biometry"
-        description="Standard fetal biometric parameters (BPD, HC, AC, FL, EFW, Heart Area, Thorax Area, Cardiothoracic ratio, CC, TC) – without Z-score."
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {generalBiometryFields.map((field) => (
             <div key={field.key} className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1 select-none">
                 {field.label} {field.unit !== 'ratio' ? `(${field.unit})` : ''}
               </label>
               <input
@@ -1320,7 +1320,6 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
 
       <Section
         title="Cardiac Structures & Z-Score Analysis"
-        description="Right and Left cardiac structure dimensions with automated gestational-age Z-scores and calculated Right/Left ratios."
       >
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full text-xs text-left border-collapse">
@@ -1339,7 +1338,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                 <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
                   <td className="py-2.5 px-3 font-semibold text-slate-800">{pair.label}</td>
                   <td className="py-2 px-3">
-                    <span className="block text-[10px] text-slate-500 mb-0.5">{pair.right.label}</span>
+                    <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.right.label}</span>
                     <input
                       type="number"
                       step="any"
@@ -1359,7 +1358,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                     />
                   </td>
                   <td className="py-2 px-3">
-                    <span className="block text-[10px] text-slate-500 mb-0.5">{pair.left.label}</span>
+                    <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.left.label}</span>
                     <input
                       type="number"
                       step="any"
@@ -1402,7 +1401,7 @@ function FetalPulsedDoppler({ data, setData, calculated }) {
 
   return (
     <div className="space-y-6">
-      <Section title="Atrioventricular Inflow & Ratios" description="Mitral and Tricuspid inflow wave velocities and calculated E/A ratios.">
+      <Section title="Atrioventricular Inflow & Ratios">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="Mitral E (cm/s)" type="number" value={data.mvE} onChange={(v) => update('mvE', v)} />
           <Field label="Mitral A (cm/s)" type="number" value={data.mvA} onChange={(v) => update('mvA', v)} />
@@ -1455,7 +1454,7 @@ function FetalMMode({ data, setData, calculated }) {
 
   return (
     <div className="space-y-6">
-      <Section title="M-Mode Ventricular Dimensions & Function" description="Enter diastolic and systolic dimensions; LV Fractional Shortening (LV FS %) and RV Fractional Shortening (RV FS %) are automatically calculated.">
+      <Section title="M-Mode Ventricular Dimensions & Function">
         <div className="grid gap-4 md:grid-cols-2">
           {/* Left Ventricle */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
@@ -1675,14 +1674,14 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           {!isClinician && (
             <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <Field
-                label={isDoctor ? 'Complete (Yes = Completed & enables PDF Printing)' : 'Complete (Doctor role required to complete report)'}
+                label={isDoctor ? 'Complete' : 'Complete (Doctor role required to complete report)'}
                 type="checkbox"
                 value={data.reportCompleted || data.reportDone === 'Completed'}
                 disabled={!isDoctor}
                 onChange={handleReportCompletedToggle}
               />
               {!isDoctor && (
-                <p className="mt-1 text-xs text-amber-700 font-medium">
+                <p className="mt-1 text-xs text-amber-700 font-medium select-none">
                   Note: Non-doctor roles cannot mark a report as Completed.
                 </p>
               )}
