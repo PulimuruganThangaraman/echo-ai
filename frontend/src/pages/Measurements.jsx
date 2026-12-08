@@ -114,7 +114,7 @@ function getScanMeasurements(scan) {
   }
 }
 
-export default function Measurements({ patientId = null, patientRecord = null, embedded = false }) {
+export default function Measurements() {
   const navigate = useNavigate()
   const [scans, setScans] = useState([])
   const [patients, setPatients] = useState([])
@@ -128,20 +128,14 @@ export default function Measurements({ patientId = null, patientRecord = null, e
   const [pageSize, setPageSize] = useState(10)
 
   useEffect(() => {
-    setInspectingScan(null)
-    setCurrentPage(1)
-    setLoading(true)
-    Promise.all([
-      patientRecord ? Promise.resolve({ data: [patientRecord] }) : patientService.getPatients(),
-      scanService.getScans(),
-    ])
+    Promise.all([patientService.getPatients(), scanService.getScans()])
       .then(([p, s]) => {
         setPatients(p.data || [])
         setScans(s.data || [])
       })
       .catch((err) => console.error(err))
       .finally(() => setLoading(false))
-  }, [patientId, patientRecord])
+  }, [])
 
   // Reset to page 1 on filter or search changes
   useEffect(() => {
@@ -151,35 +145,20 @@ export default function Measurements({ patientId = null, patientRecord = null, e
   const patientMap = useMemo(() => {
     const map = new Map()
     patients.forEach((p) => map.set(p.id, p))
-    if (patientRecord && patientId) {
-      map.set(Number(patientId) || patientId, patientRecord)
-      map.set(String(patientId), patientRecord)
-    }
     return map
-  }, [patients, patientRecord, patientId])
+  }, [patients])
 
   const filteredScans = useMemo(() => {
     return scans.filter((scan) => {
-      if (patientId !== null && patientId !== undefined) {
-        const matchesId = String(scan.patient_id) === String(patientId)
-        const matchesDisplayId =
-          patientRecord?.patient_id &&
-          String(scan.patient_display_id || '').trim() === String(patientRecord.patient_id).trim()
-        if (!matchesId && !matchesDisplayId) return false
-      }
-      const p = patientMap.get(scan.patient_id) || patientRecord || {}
+      const p = patientMap.get(scan.patient_id) || {}
       const name = `${p.first_name || ''} ${p.last_name || ''}`.toLowerCase()
       const pid = String(p.patient_id || '').toLowerCase()
       const query = searchQuery.toLowerCase()
-      const matchesSearch =
-        !query ||
-        name.includes(query) ||
-        pid.includes(query) ||
-        String(scan.scan_type || '').toLowerCase().includes(query)
+      const matchesSearch = !query || name.includes(query) || pid.includes(query)
       const matchesType = selectedScanType === 'All' || scan.scan_type === selectedScanType
       return matchesSearch && matchesType
     })
-  }, [scans, patientId, patientRecord, patientMap, searchQuery, selectedScanType])
+  }, [scans, patientMap, searchQuery, selectedScanType])
 
   const totalItems = filteredScans.length
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
@@ -217,43 +196,20 @@ export default function Measurements({ patientId = null, patientRecord = null, e
   }
 
   return (
-    <div className={embedded ? 'space-y-4' : 'space-y-6 p-4'}>
+    <div className="space-y-6 p-4">
       {/* Header card */}
-      {!embedded ? (
-        <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-teal-700 font-semibold text-xs uppercase tracking-wider">
-              <Ruler className="w-4 h-4" /> Echocardiography Clinical Measurements
-            </div>
-            <h1 className="mt-1 text-2xl font-bold text-slate-900">Patient Measurements Explorer</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              View, inspect, and analyze 2D Dimensions, M-Mode & Functional metrics, Z-Scores, and Doppler hemodynamics.
-            </p>
+      <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2 text-teal-700 font-semibold text-xs uppercase tracking-wider">
+            <Ruler className="w-4 h-4" /> Echocardiography Clinical Measurements
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
-              value={selectedScanType}
-              onChange={(e) => setSelectedScanType(e.target.value)}
-            >
-              <option value="All">All Study Types</option>
-              <option value="Adult Echo">Adult Echo</option>
-              <option value="Pediatric Echo">Pediatric Echo</option>
-              <option value="Fetal Echo">Fetal Echo</option>
-            </select>
-          </div>
+          <h1 className="mt-1 text-2xl font-bold text-slate-900">Patient Measurements Explorer</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            View, inspect, and analyze 2D Dimensions, M-Mode & Functional metrics, Z-Scores, and Doppler hemodynamics.
+          </p>
         </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div>
-            <div className="flex items-center gap-2 text-teal-700 font-semibold text-xs uppercase tracking-wider">
-              <Ruler className="w-4 h-4" /> Patient Measurements
-            </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              2D Dimensions, M-Mode &amp; Functional metrics, Z-Scores, and Doppler hemodynamics for this patient.
-            </p>
-          </div>
+
+        <div className="flex flex-wrap items-center gap-3">
           <select
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
             value={selectedScanType}
@@ -265,7 +221,7 @@ export default function Measurements({ patientId = null, patientRecord = null, e
             <option value="Fetal Echo">Fetal Echo</option>
           </select>
         </div>
-      )}
+      </div>
 
       {/* Category Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-2">

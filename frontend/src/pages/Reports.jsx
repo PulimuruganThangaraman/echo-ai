@@ -179,9 +179,7 @@ export default function Reports() {
               {paginatedReports.map((report) => {
                 const p = patientMap.get(report.patient_id) || {}
                 const name = `${p.salutation || ''} ${p.first_name || ''} ${p.last_name || ''}`.trim() || p.patient_id || 'Unknown'
-                const statusNorm = String(report.status || 'Draft').toLowerCase()
-                const isComplete = statusNorm === 'completed'
-                const isInProgress = statusNorm === 'in progress' || statusNorm === 'in-progress'
+                const isComplete = String(report.status || '').toLowerCase() === 'completed'
                 const dateStr = report.created_at ? new Date(report.created_at).toLocaleDateString() : '—'
 
                 return (
@@ -205,11 +203,9 @@ export default function Reports() {
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
                         isComplete
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : isInProgress
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
                       }`}>
-                        {isComplete ? 'Completed' : isInProgress ? 'In Progress' : 'Draft'}
+                        {report.status || 'Draft'}
                       </span>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-700 max-w-xs truncate">

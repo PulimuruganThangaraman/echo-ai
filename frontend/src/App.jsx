@@ -12,6 +12,7 @@ import NewReferralDoctor from './pages/NewReferralDoctor'
 import EditReferralDoctor from './pages/EditReferralDoctor'
 import ClinicalWorkspace from './pages/ClinicalWorkspace'
 import ImagesViewer from './pages/ImagesViewer'
+import Measurements from './pages/Measurements'
 import Reports from './pages/Reports'
 import Analytics from './pages/Analytics'
 import Administration from './pages/Administration'
@@ -137,7 +138,7 @@ function App() {
           <ClinicalPage><ImagesViewer /></ClinicalPage>
         } />
         <Route path="/measurements" element={
-          <ClinicalPage><Navigate to="/patients" replace /></ClinicalPage>
+          <ClinicalPage><Measurements /></ClinicalPage>
         } />
         <Route path="/ai-assistant" element={
           <Navigate to="/dashboard" replace />

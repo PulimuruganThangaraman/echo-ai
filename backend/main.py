@@ -1737,8 +1737,8 @@ def create_report(data: dict, request: Request = None):
         or (data.get('data', {}).get('role') if isinstance(data.get('data'), dict) else '')
         or ''
     )
+    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or 'draft'
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
-    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or ('In Progress' if str(report_done).strip().lower() == 'in progress' else 'draft')
     is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
     if is_completed and not has_clinical_access(caller_role):

@@ -6,6 +6,7 @@ import {
   Users,
   Calendar,
   ImageIcon,
+  Ruler,
   FileText,
   BarChart3,
   Cog,
@@ -47,6 +48,7 @@ function Sidebar() {
         { path: '/patients', icon: Users, label: 'Patients' },
         { path: '/visits', icon: Calendar, label: 'Visits & Appointments' },
         { path: '/images', icon: ImageIcon, label: 'Images' },
+        { path: '/measurements', icon: Ruler, label: 'Measurements' },
         { path: '/reports', icon: FileText, label: 'Reports' },
         // { path: '/analytics', icon: BarChart3, label: 'Analytics' }, // Removed for now per MOM feedback
         { path: '/settings', icon: Cog, label: 'Settings' },
