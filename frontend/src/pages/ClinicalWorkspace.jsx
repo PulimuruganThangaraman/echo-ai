@@ -615,6 +615,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         patientDisplayId: resolvedPatientId,
         indication: data.indication || visits.find((v) => String(v.id) === String(visitId))?.notes || '',
       }
+      const resolvedStatus =
+        fullData.reportCompleted || fullData.reportDone === 'Completed'
+          ? 'Completed'
+          : fullData.reportDone === 'In progress'
+            ? 'In Progress'
+            : fullData.investigationStatus || 'Draft'
+
       const payload = {
         patient_id: patientId,
         patient_display_id: resolvedPatientId,
@@ -624,7 +631,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         report_title: fullData.reportTitle || `${scanType} Report`,
         findings: JSON.stringify(fullData),
         conclusion: fullData.recommendations || fullData.impression || '',
-        status: fullData.investigationStatus || 'Draft',
+        status: resolvedStatus,
         data: fullData,
         role: currentUser?.role || 'Doctor',
         performed_by: currentUser?.name || 'Dr Shanthi',
@@ -1679,12 +1686,23 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
 
   const handleReportCompletedToggle = (val) => {
     if (!isDoctor) return
-    setData((prev) => ({
-      ...prev,
-      reportCompleted: val,
-      reportDone: val ? 'Completed' : (prev.reportDone === 'Completed' ? 'In progress' : prev.reportDone),
-      investigationStatus: val ? 'Completed' : 'Draft',
-    }))
+    setData((prev) => {
+      const nextReportDone = val
+        ? 'Completed'
+        : prev.reportDone === 'Completed'
+          ? 'In progress'
+          : prev.reportDone || 'In progress'
+      return {
+        ...prev,
+        reportCompleted: val,
+        reportDone: nextReportDone,
+        investigationStatus: val
+          ? 'Completed'
+          : nextReportDone === 'In progress'
+            ? 'In Progress'
+            : 'Draft',
+      }
+    })
   }
 
   return (
@@ -1757,7 +1775,20 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             options={['Not completed', 'In progress', 'Completed']}
             value={data.reportDone || 'In progress'}
             disabled={!isDoctor}
-            onChange={(v) => update('reportDone', v)}
+            onChange={(v) => {
+              if (!isDoctor) return
+              setData((prev) => ({
+                ...prev,
+                reportDone: v,
+                reportCompleted: v === 'Completed',
+                investigationStatus:
+                  v === 'Completed'
+                    ? 'Completed'
+                    : v === 'In progress'
+                      ? 'In Progress'
+                      : 'Draft',
+              }))
+            }}
             hasError={Boolean(errors.reportDone)}
             error={errors.reportDone}
           />
