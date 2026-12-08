@@ -122,6 +122,8 @@ export default function FetalEchoTemplateReport({
 
   const fhrVal = resolve('fhr', 'echo_details.general.fhr', 'heartRate', 'fetalHeartRate')
   const fhrDisplay = isEmptyValue(fhrVal) ? '' : `${String(fhrVal).trim()} bpm`
+  const rhythmVal = resolve('rhythm', 'echo_details.general.rhythm')
+  const rhythmCommentsVal = resolve('rhythmComments', 'rhythm_comments', 'echo_details.general.rhythm_comments')
 
   const indicationVal = resolve('indication', 'report.indication') || v.notes
   const indication = isEmptyValue(indicationVal) ? '' : String(indicationVal).trim()
@@ -330,7 +332,7 @@ export default function FetalEchoTemplateReport({
   const isAllCardiacStructuresEmpty = cardiacStructuresList.every((item) => isEmptyValue(item.right?.val) && isEmptyValue(item.left?.val))
   const isAllCardiometryEmpty = isAllGeneralBiometryEmpty && isAllCardiacStructuresEmpty
 
-  const isAllDopplerEmpty = dopplerList.every((item) => isEmptyValue(item.val)) && isEmptyValue(fhrDisplay) && isEmptyValue(dopplerComments)
+  const isAllDopplerEmpty = dopplerList.every((item) => isEmptyValue(item.val)) && isEmptyValue(fhrDisplay) && isEmptyValue(rhythmVal) && isEmptyValue(rhythmCommentsVal) && isEmptyValue(dopplerComments)
   const isAllMModeEmpty = mModeList.every((item) => isEmptyValue(item.val))
 
   const isAllStructuralEmpty = [
@@ -679,17 +681,31 @@ export default function FetalEchoTemplateReport({
               </div>
             )}
 
-            {!isEmptyValue(fhrDisplay) && (
+            {(!isEmptyValue(fhrDisplay) || !isEmptyValue(rhythmVal) || !isEmptyValue(rhythmCommentsVal)) && (
               <div className="mt-3 rounded-lg border border-slate-200 bg-white overflow-hidden avoid-break">
                 <div className="bg-slate-100/70 border-b border-slate-200 px-3.5 py-2">
-                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Rhythm &amp; Rate</h3>
+                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Rate &amp; Rhythm</h3>
                 </div>
                 <table className="w-full border-collapse text-left text-xs">
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    <tr className="bg-white">
-                      <td className="py-2 px-4 font-medium text-slate-900">Fetal Heart Rate</td>
-                      <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
-                    </tr>
+                    {!isEmptyValue(fhrDisplay) && (
+                      <tr className="bg-white">
+                        <td className="py-2 px-4 font-medium text-slate-900">Heart Rate</td>
+                        <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
+                      </tr>
+                    )}
+                    {!isEmptyValue(rhythmVal) && (
+                      <tr className="bg-slate-50/40">
+                        <td className="py-2 px-4 font-medium text-slate-900">Rhythm</td>
+                        <td className="py-2 px-4 w-52">{fmtValue(rhythmVal)}</td>
+                      </tr>
+                    )}
+                    {!isEmptyValue(rhythmCommentsVal) && (
+                      <tr className="bg-white">
+                        <td className="py-2 px-4 font-medium text-slate-900">Rhythm Comments</td>
+                        <td className="py-2 px-4 whitespace-pre-line">{rhythmCommentsVal}</td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

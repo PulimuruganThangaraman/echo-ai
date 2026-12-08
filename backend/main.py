@@ -431,6 +431,17 @@ def init_db():
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+
+    # 8b. Disclaimer templates table
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS disclaimer_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
     
     # 9. Clinical reports table
     c.execute('''
@@ -1541,6 +1552,90 @@ def delete_template(template_id: int):
     conn.commit()
     conn.close()
     return {"success": True, "message": "Template deleted"}
+
+# Disclaimer Templates Endpoints
+@app.get('/api/disclaimer-templates')
+def get_disclaimer_templates():
+    conn = get_db()
+    rows = conn.execute(
+        'SELECT * FROM disclaimer_templates ORDER BY COALESCE(updated_at, created_at) DESC, id DESC'
+    ).fetchall()
+    conn.close()
+    return {"success": True, "data": [dict(r) for r in rows]}
+
+@app.post('/api/disclaimer-templates')
+def create_disclaimer_template(data: dict):
+    name = (data.get('name') or '').strip()
+    content = (data.get('content') or '').strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    if not content:
+        raise HTTPException(status_code=400, detail="Template content is required")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    existing = cursor.execute(
+        'SELECT id FROM disclaimer_templates WHERE LOWER(TRIM(name)) = LOWER(?)',
+        (name,),
+    ).fetchone()
+    if existing:
+        conn.close()
+        raise HTTPException(status_code=400, detail="A disclaimer template with this name already exists")
+
+    now = datetime.now().isoformat()
+    cursor.execute('''
+        INSERT INTO disclaimer_templates (name, content, created_at, updated_at)
+        VALUES (?, ?, ?, ?)
+    ''', (name, content, now, now))
+    template_id = cursor.lastrowid
+    conn.commit()
+    inserted = conn.execute('SELECT * FROM disclaimer_templates WHERE id = ?', (template_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": dict(inserted)}
+
+@app.put('/api/disclaimer-templates/{template_id}')
+def update_disclaimer_template(template_id: int, data: dict):
+    name = (data.get('name') or '').strip()
+    content = (data.get('content') or '').strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    if not content:
+        raise HTTPException(status_code=400, detail="Template content is required")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    target = cursor.execute('SELECT id FROM disclaimer_templates WHERE id = ?', (template_id,)).fetchone()
+    if not target:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Disclaimer template not found")
+
+    duplicate = cursor.execute(
+        'SELECT id FROM disclaimer_templates WHERE LOWER(TRIM(name)) = LOWER(?) AND id != ?',
+        (name, template_id),
+    ).fetchone()
+    if duplicate:
+        conn.close()
+        raise HTTPException(status_code=400, detail="A disclaimer template with this name already exists")
+
+    now = datetime.now().isoformat()
+    cursor.execute('''
+        UPDATE disclaimer_templates SET
+            name = ?, content = ?, updated_at = ?
+        WHERE id = ?
+    ''', (name, content, now, template_id))
+    conn.commit()
+    updated = conn.execute('SELECT * FROM disclaimer_templates WHERE id = ?', (template_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": dict(updated)}
+
+@app.delete('/api/disclaimer-templates/{template_id}')
+def delete_disclaimer_template(template_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM disclaimer_templates WHERE id = ?', (template_id,))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Disclaimer template deleted"}
 
 # Clinical Reports Endpoints
 @app.get('/api/clinical-reports')

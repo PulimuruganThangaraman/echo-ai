@@ -49,12 +49,25 @@ export function Section({ title, description, children, className = '' }) {
   )
 }
 
-export function Field({ label, optionField, addable = false, type = 'text', value, onChange, onBlur, options, placeholder, rows = 3, min, max, hasError = false, error = '', id, disabled = false, checkboxLabel = 'Complete' }) {
+export function Field({ label, optionField, addable = false, type = 'text', value, onChange, onBlur, options, placeholder, rows = 3, min, max, step, hasError = false, error = '', id, disabled = false, checkboxLabel = 'Complete' }) {
+  const isNonNegativeNumber = type === 'number' && min !== undefined && Number(min) >= 0
   const common = {
     id,
     disabled,
     value: value ?? '',
-    onChange: (event) => onChange?.(type === 'checkbox' ? event.target.checked : event.target.value),
+    onChange: (event) => {
+      if (type === 'checkbox') {
+        onChange?.(event.target.checked)
+        return
+      }
+      const nextVal = event.target.value
+      if (isNonNegativeNumber && nextVal !== '') {
+        if (String(nextVal).trim().startsWith('-') || Number(nextVal) < Number(min)) {
+          return
+        }
+      }
+      onChange?.(nextVal)
+    },
     onBlur,
   }
 
@@ -93,7 +106,26 @@ export function Field({ label, optionField, addable = false, type = 'text', valu
           <span className="text-sm font-normal text-slate-700 select-none">{checkboxLabel}</span>
         </span>
       ) : (
-        <input className={controlClass} type={type} placeholder={placeholder} min={min} max={max} {...common} />
+        <input
+          className={controlClass}
+          type={type}
+          placeholder={placeholder}
+          min={min}
+          max={max}
+          step={step}
+          onKeyDown={isNonNegativeNumber ? (e) => {
+            if (e.key === '-' || e.key === 'e' || e.key === 'E') {
+              e.preventDefault()
+            }
+          } : undefined}
+          onPaste={isNonNegativeNumber ? (e) => {
+            const pasted = e.clipboardData?.getData('text') ?? ''
+            if (pasted.trim().startsWith('-') || (pasted.trim() !== '' && Number(pasted) < Number(min))) {
+              e.preventDefault()
+            }
+          } : undefined}
+          {...common}
+        />
       )}
       {error && <span className="text-xs text-red-600 font-medium">{error}</span>}
     </div>
