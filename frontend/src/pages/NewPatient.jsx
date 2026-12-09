@@ -71,6 +71,7 @@ function NewPatient() {
   })
 
   const [formErrors, setFormErrors] = useState({})
+  const [hasSubmitted, setHasSubmitted] = useState(false)
   const [visitFormError, setVisitFormError] = useState('')
   const [visits, setVisits] = useState([])
   const [templates, setTemplates] = useState([])
@@ -176,50 +177,57 @@ function NewPatient() {
   useEffect(() => {
     workspaceService.getTemplates()
       .then((res) => {
-        const tList = res.data || []
-        setTemplates(tList)
-        setNewVisitInput((prev) => {
-          if (!prev.report_template_id && prev.scan_type) {
-            const matched = tList.find(
-              (t) =>
-                (t.scan_type && t.scan_type.toLowerCase() === prev.scan_type.toLowerCase()) ||
-                (t.title && t.title.toLowerCase().includes(prev.scan_type.toLowerCase())) ||
-                (t.name && t.name.toLowerCase().includes(prev.scan_type.toLowerCase()))
-            )
-            if (matched) {
-              return { ...prev, report_template_id: String(matched.id) }
-            }
-          }
-          return prev
-        })
+        setTemplates(res.data || [])
       })
       .catch(() => setTemplates([]))
   }, [])
 
+  const requiredFieldMessages = {
+    salutation: 'Salutation is required',
+    first_name: 'First Name is required',
+    last_name: 'Parent / Spouse Name is required',
+    dob: 'Date of Birth is required',
+    gender: 'Gender is required',
+    street: 'Street Address is required',
+    country: 'Country is required',
+    state: 'State is required',
+  }
+
+  const syncFieldError = useCallback((field, value, submitted) => {
+    const hasValue = String(value ?? '').trim().length > 0
+    setFormErrors((prev) => {
+      if (hasValue) {
+        if (!prev[field]) return prev
+        const next = { ...prev }
+        delete next[field]
+        return next
+      }
+      if (submitted && requiredFieldMessages[field]) {
+        if (prev[field] === requiredFieldMessages[field]) return prev
+        return { ...prev, [field]: requiredFieldMessages[field] }
+      }
+      return prev
+    })
+  }, [])
+
   const updateFormField = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
-    if (formErrors[field]) {
-      setFormErrors((prev) => {
-        const next = { ...prev }
-        delete next[field]
-        return next
-      })
-    }
+    syncFieldError(field, value, hasSubmitted)
     if (visitFormError) setVisitFormError('')
   }
 
-  const clearFieldError = (field) => {
-    if (formErrors[field]) {
-      setFormErrors((prev) => {
-        const next = { ...prev }
-        delete next[field]
-        return next
-      })
-    }
-    if (visitFormError) setVisitFormError('')
-  }
+  const clearFieldError = useCallback((field) => {
+    setFormErrors((prev) => {
+      if (!prev[field]) return prev
+      const next = { ...prev }
+      delete next[field]
+      return next
+    })
+    setVisitFormError('')
+  }, [])
 
   const validatePatientInfo = () => {
+    setHasSubmitted(true)
     const errors = {}
     if (!formData.salutation?.trim()) errors.salutation = 'Salutation is required'
     if (!formData.patient_id?.trim()) {
@@ -257,19 +265,20 @@ function NewPatient() {
       age: calculated.age,
       age_unit: calculated.unit || prev.age_unit || 'Years'
     }))
-    clearFieldError('dob')
-  }, [])
+    syncFieldError('dob', dob, hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleCountryChange = useCallback((country) => {
     setFormData(prev => ({ ...prev, country, state: '', district_city: '' }))
     setZipLookupStatus('')
-    clearFieldError('country')
-  }, [])
+    syncFieldError('country', country, hasSubmitted)
+    syncFieldError('state', '', hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleStateChange = useCallback((state) => {
     setFormData(prev => ({ ...prev, state, district_city: '' }))
-    clearFieldError('state')
-  }, [])
+    syncFieldError('state', state, hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleZipChange = useCallback((zip) => {
     setFormData(prev => ({ ...prev, zip_code: zip }))
@@ -806,16 +815,10 @@ function NewPatient() {
                       value={newVisitInput.scan_type}
                       onChange={(e) => {
                         const nextScanType = e.target.value
-                        const matchingTmpl = templates.find(
-                          (t) =>
-                            (t.scan_type && t.scan_type.toLowerCase() === nextScanType.toLowerCase()) ||
-                            (t.title && t.title.toLowerCase().includes(nextScanType.toLowerCase())) ||
-                            (t.name && t.name.toLowerCase().includes(nextScanType.toLowerCase()))
-                        )
                         setNewVisitInput((prev) => ({
                           ...prev,
                           scan_type: nextScanType,
-                          report_template_id: matchingTmpl ? String(matchingTmpl.id) : prev.report_template_id,
+                          report_template_id: '',
                         }))
                       }}
                     >
@@ -833,21 +836,16 @@ function NewPatient() {
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                       value={newVisitInput.report_template_id}
                       onChange={(e) => {
-                        const tmplId = e.target.value
-                        const tmpl = templates.find((t) => String(t.id) === String(tmplId))
                         setNewVisitInput((prev) => ({
                           ...prev,
-                          report_template_id: tmplId,
-                          scan_type: tmpl?.scan_type || prev.scan_type,
+                          report_template_id: e.target.value,
                         }))
                       }}
                     >
                       <option value="">Select template</option>
-                      {templates.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.title || template.name || template.scan_type}
-                        </option>
-                      ))}
+                      <option value="Adult Echo">Adult Echo</option>
+                      <option value="Fetal Echo">Fetal Echo</option>
+                      <option value="Pediatric Echo">Pediatric Echo</option>
                     </select>
                   </div>
 

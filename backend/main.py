@@ -431,6 +431,28 @@ def init_db():
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+
+    # 8b. Disclaimer templates table
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS disclaimer_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    # 8c. Final impression templates table
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS impression_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
     
     # 9. Clinical reports table
     c.execute('''
@@ -1542,6 +1564,120 @@ def delete_template(template_id: int):
     conn.close()
     return {"success": True, "message": "Template deleted"}
 
+# Shared Narrative Templates Helpers (Disclaimer & Final Impression)
+def _list_narrative_templates(table: str):
+    conn = get_db()
+    rows = conn.execute(
+        f'SELECT * FROM {table} ORDER BY COALESCE(updated_at, created_at) DESC, id DESC'
+    ).fetchall()
+    conn.close()
+    return {"success": True, "data": [dict(r) for r in rows]}
+
+def _create_narrative_template(table: str, data: dict, label: str):
+    name = (data.get('name') or '').strip()
+    content = (data.get('content') or '').strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    if not content:
+        raise HTTPException(status_code=400, detail="Template content is required")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    existing = cursor.execute(
+        f'SELECT id FROM {table} WHERE LOWER(TRIM(name)) = LOWER(?)',
+        (name,),
+    ).fetchone()
+    if existing:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"A {label} template with this name already exists")
+
+    now = datetime.now().isoformat()
+    cursor.execute(f'''
+        INSERT INTO {table} (name, content, created_at, updated_at)
+        VALUES (?, ?, ?, ?)
+    ''', (name, content, now, now))
+    template_id = cursor.lastrowid
+    conn.commit()
+    inserted = conn.execute(f'SELECT * FROM {table} WHERE id = ?', (template_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": dict(inserted)}
+
+def _update_narrative_template(table: str, template_id: int, data: dict, label: str):
+    name = (data.get('name') or '').strip()
+    content = (data.get('content') or '').strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    if not content:
+        raise HTTPException(status_code=400, detail="Template content is required")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    target = cursor.execute(f'SELECT id FROM {table} WHERE id = ?', (template_id,)).fetchone()
+    if not target:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f"{label.capitalize()} template not found")
+
+    duplicate = cursor.execute(
+        f'SELECT id FROM {table} WHERE LOWER(TRIM(name)) = LOWER(?) AND id != ?',
+        (name, template_id),
+    ).fetchone()
+    if duplicate:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"A {label} template with this name already exists")
+
+    now = datetime.now().isoformat()
+    cursor.execute(f'''
+        UPDATE {table} SET
+            name = ?, content = ?, updated_at = ?
+        WHERE id = ?
+    ''', (name, content, now, template_id))
+    conn.commit()
+    updated = conn.execute(f'SELECT * FROM {table} WHERE id = ?', (template_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": dict(updated)}
+
+def _delete_narrative_template(table: str, template_id: int, label: str):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(f'DELETE FROM {table} WHERE id = ?', (template_id,))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": f"{label.capitalize()} template deleted"}
+
+# Disclaimer Templates Endpoints
+@app.get('/api/disclaimer-templates')
+def get_disclaimer_templates():
+    return _list_narrative_templates('disclaimer_templates')
+
+@app.post('/api/disclaimer-templates')
+def create_disclaimer_template(data: dict):
+    return _create_narrative_template('disclaimer_templates', data, 'disclaimer')
+
+@app.put('/api/disclaimer-templates/{template_id}')
+def update_disclaimer_template(template_id: int, data: dict):
+    return _update_narrative_template('disclaimer_templates', template_id, data, 'disclaimer')
+
+@app.delete('/api/disclaimer-templates/{template_id}')
+def delete_disclaimer_template(template_id: int):
+    return _delete_narrative_template('disclaimer_templates', template_id, 'disclaimer')
+
+# Final Impression Templates Endpoints
+@app.get('/api/impression-templates')
+def get_impression_templates():
+    return _list_narrative_templates('impression_templates')
+
+@app.post('/api/impression-templates')
+def create_impression_template(data: dict):
+    return _create_narrative_template('impression_templates', data, 'final impression')
+
+@app.put('/api/impression-templates/{template_id}')
+def update_impression_template(template_id: int, data: dict):
+    return _update_narrative_template('impression_templates', template_id, data, 'final impression')
+
+@app.delete('/api/impression-templates/{template_id}')
+def delete_impression_template(template_id: int):
+    return _delete_narrative_template('impression_templates', template_id, 'final impression')
+
 # Clinical Reports Endpoints
 @app.get('/api/clinical-reports')
 def get_reports(patient_id: Optional[int] = Query(None), scan_type: Optional[str] = Query(None)):
@@ -1642,8 +1778,8 @@ def create_report(data: dict, request: Request = None):
         or (data.get('data', {}).get('role') if isinstance(data.get('data'), dict) else '')
         or ''
     )
-    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or 'draft'
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
+    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or ('In Progress' if str(report_done).strip().lower() == 'in progress' else 'draft')
     is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
     if is_completed and not has_clinical_access(caller_role):

@@ -24,6 +24,33 @@ export default function FetalEchoTemplateReport({
   report = null,
 }) {
   const [zoom, setZoom] = useState(100)
+  const [printSections, setPrintSections] = useState({
+    gestation: true,
+    structural: true,
+    biometry: true,
+    doppler: true,
+    mMode: true,
+    finalImpression: true,
+  })
+
+  const togglePrintSection = (key) => {
+    setPrintSections((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const renderSectionEditIcon = (tab, label) => {
+    if (!onNavigateTab) return null
+    return (
+      <button
+        type="button"
+        onClick={() => onNavigateTab(tab)}
+        title={`Edit ${label}`}
+        aria-label={`Edit ${label}`}
+        className="print:hidden inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-teal-700 transition cursor-pointer"
+      >
+        <Edit className="h-3.5 w-3.5" />
+      </button>
+    )
+  }
 
   // Merge sources: support both ClinicalWorkspace 'data' and FetalEchoReport 'report'
   const p = patient || (patients && patients.find((item) => String(item.id) === String(patientId))) || data.patient || {}
@@ -122,6 +149,8 @@ export default function FetalEchoTemplateReport({
 
   const fhrVal = resolve('fhr', 'echo_details.general.fhr', 'heartRate', 'fetalHeartRate')
   const fhrDisplay = isEmptyValue(fhrVal) ? '' : `${String(fhrVal).trim()} bpm`
+  const rhythmVal = resolve('rhythm', 'echo_details.general.rhythm')
+  const rhythmCommentsVal = resolve('rhythmComments', 'rhythm_comments', 'echo_details.general.rhythm_comments')
 
   const indicationVal = resolve('indication', 'report.indication') || v.notes
   const indication = isEmptyValue(indicationVal) ? '' : String(indicationVal).trim()
@@ -179,6 +208,7 @@ export default function FetalEchoTemplateReport({
 
   const echoArches = [
     { label: 'Aortic Arch', val: resolve('aorticArch', 'echo_details.outflow_tract.aortic_arch'), comment: resolve('aorticArchComment') },
+    { label: 'Aortic Arch Side', val: resolve('aorticArchSide'), comment: resolve('aorticArchSideComment') },
     { label: 'Right Subclavian Artery', val: resolve('rightSubclavianArtery'), comment: resolve('rightSubclavianArteryComment') },
     { label: 'Ductus Arteriosus', val: resolve('ductusArteriosus', 'echo_details.outflow_tract.ductus_arteriosus'), comment: resolve('ductusArteriosusComment') },
   ]
@@ -312,8 +342,18 @@ export default function FetalEchoTemplateReport({
     { label: 'TAPSE (mm)', val: resolve('tapse') },
   ]
 
-  // Completion status (used strictly to gate Print button) & primary consultant for signature
+  // Completion status (used strictly to gate Print button) & primary/secondary consultants for signature
   const primaryConsultant = resolve('primaryConsultant', 'primary_consultant') || 'DR C.SHANTHI'
+  const secondConsultantVal = resolve('secondConsultant', 'second_consultant')
+  const secondConsultant = isEmptyValue(secondConsultantVal) ? '' : String(secondConsultantVal).trim()
+  const matchedSecondDoctor = useMemo(() => {
+    if (!secondConsultant || !Array.isArray(doctors)) return null
+    const target = secondConsultant.toLowerCase()
+    return doctors.find((doc) => {
+      const name = (doc.doctor_type === 'hospital' ? doc.institution_name : `${doc.first_name || ''} ${doc.last_name || ''}`.trim()) || doc.name || ''
+      return name.trim().toLowerCase() === target
+    }) || null
+  }, [secondConsultant, doctors])
   const reportDone = resolve('reportDone', 'report_done') || (d.reportCompleted ? 'Completed' : 'In progress')
   const disclaimer = resolve('disclaimer', 'disclaimerComments') ||
     'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.'
@@ -330,7 +370,7 @@ export default function FetalEchoTemplateReport({
   const isAllCardiacStructuresEmpty = cardiacStructuresList.every((item) => isEmptyValue(item.right?.val) && isEmptyValue(item.left?.val))
   const isAllCardiometryEmpty = isAllGeneralBiometryEmpty && isAllCardiacStructuresEmpty
 
-  const isAllDopplerEmpty = dopplerList.every((item) => isEmptyValue(item.val)) && isEmptyValue(fhrDisplay) && isEmptyValue(dopplerComments)
+  const isAllDopplerEmpty = dopplerList.every((item) => isEmptyValue(item.val)) && isEmptyValue(fhrDisplay) && isEmptyValue(rhythmVal) && isEmptyValue(rhythmCommentsVal) && isEmptyValue(dopplerComments)
   const isAllMModeEmpty = mModeList.every((item) => isEmptyValue(item.val))
 
   const isAllStructuralEmpty = [
@@ -378,7 +418,6 @@ export default function FetalEchoTemplateReport({
         {/* Dynamic Generated Date & Time - always visible at top of PDF & preview */}
         <div className="flex justify-between items-center text-xs text-slate-500 mb-3 border-b border-slate-200 pb-1.5">
           <span>Date &amp; Time: {generatedDateTime}</span>
-          <span className="text-[11px] font-sans text-slate-400">Clinical Cardiovascular Evaluation</span>
         </div>
 
         {/* REPORT TITLE */}
@@ -386,9 +425,6 @@ export default function FetalEchoTemplateReport({
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 uppercase">
             Fetal Echocardiography Report
           </h1>
-          <p className="text-xs text-slate-500 font-medium tracking-wide mt-1">
-            CLINICAL CARDIOVASCULAR ASSESSMENT &bull; COMPREHENSIVE MULTI-PARAMETRIC EVALUATION
-          </p>
         </div>
 
         {/* PATIENT & PREGNANCY INFORMATION BOX */}
@@ -442,9 +478,12 @@ export default function FetalEchoTemplateReport({
 
               {/* Right Column: Pregnancy / LMP */}
               {(lmpDate || edd || ga || fetusInfo || indication) && (
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
-                    Pregnancy & Gestational Information
+                <div className={`space-y-1.5 ${!printSections.gestation ? 'print:hidden' : ''}`}>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider">
+                      Pregnancy & Gestational Information
+                    </div>
+                    {renderSectionEditIcon('Gestation Details', 'Gestation Details')}
                   </div>
                   {lmpDate && (
                     <div className="grid grid-cols-[130px_1fr] items-baseline">
@@ -491,9 +530,12 @@ export default function FetalEchoTemplateReport({
 
         {/* HEADER COMMENTS */}
         {headerComments && (
-          <div className="mb-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 avoid-break">
-            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-              Header Comments
+          <div className={`mb-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                Header Comments
+              </div>
+              {renderSectionEditIcon('Final Impression', 'Final Impression')}
             </div>
             <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
               {headerComments}
@@ -505,11 +547,12 @@ export default function FetalEchoTemplateReport({
         {/* 1. STRUCTURAL DETAILS                                                     */}
         {/* ========================================================================= */}
         {!isAllStructuralEmpty && (
-          <section className="mb-10">
-            <div className="flex items-center gap-2 border-b-2 border-slate-800 pb-2 mb-4">
+          <section className={`mb-10 ${!printSections.structural ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
                 1. Structural Details
               </h2>
+              {renderSectionEditIcon('Structural Details', 'Structural Details')}
             </div>
 
             <div className="space-y-6">
@@ -542,11 +585,12 @@ export default function FetalEchoTemplateReport({
         {/* 2. CARDIAC BIOMETRY                                                       */}
         {/* ========================================================================= */}
         {!isAllCardiometryEmpty && (
-          <section className="mb-10 avoid-break">
-            <div className="flex items-center gap-2 border-b-2 border-slate-800 pb-2 mb-4">
+          <section className={`mb-10 avoid-break ${!printSections.biometry ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
                 2. Cardiac Biometry
               </h2>
+              {renderSectionEditIcon('Cardiac Biometry', 'Cardiac Biometry')}
             </div>
 
             {/* 2.1 General Fetal Biometry (without Z-score) */}
@@ -555,9 +599,6 @@ export default function FetalEchoTemplateReport({
                 <h3 className="text-xs sm:text-sm font-bold text-teal-900 uppercase tracking-wide mb-2">
                   2.1 General Fetal Biometry
                 </h3>
-                <p className="text-xs text-slate-500 mb-3 print:hidden">
-                  Standard fetal biometric parameters without gestational-age Z-scores.
-                </p>
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="print:hidden">
@@ -592,9 +633,6 @@ export default function FetalEchoTemplateReport({
                 <h3 className="text-xs sm:text-sm font-bold text-teal-900 uppercase tracking-wide mb-2">
                   2.2 Cardiac Structures &amp; Z-Score Analysis
                 </h3>
-                <p className="text-xs text-slate-500 mb-3 print:hidden">
-                  Cardiac chamber and vessel dimensions with gestational-age Z-scores and Right/Left ratios.
-                </p>
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="print:hidden">
@@ -653,16 +691,13 @@ export default function FetalEchoTemplateReport({
         {/* 3. PULSED DOPPLER                                                         */}
         {/* ========================================================================= */}
         {!isAllDopplerEmpty && (
-          <section className="mb-10 avoid-break">
-            <div className="flex items-center gap-2 border-b-2 border-slate-800 pb-2 mb-4">
+          <section className={`mb-10 avoid-break ${!printSections.doppler ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
                 3. Pulsed Doppler
               </h2>
+              {renderSectionEditIcon('Pulsed Doppler', 'Pulsed Doppler')}
             </div>
-
-            <p className="text-xs text-slate-500 mb-3 print:hidden">
-              Pulsed-wave and color Doppler hemodynamic flow velocity measurements, E/A ratios and pulsatility indices.
-            </p>
 
             {dopplerList.some((item) => !isEmptyValue(item.val)) && (
               <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -692,17 +727,31 @@ export default function FetalEchoTemplateReport({
               </div>
             )}
 
-            {!isEmptyValue(fhrDisplay) && (
+            {(!isEmptyValue(fhrDisplay) || !isEmptyValue(rhythmVal) || !isEmptyValue(rhythmCommentsVal)) && (
               <div className="mt-3 rounded-lg border border-slate-200 bg-white overflow-hidden avoid-break">
                 <div className="bg-slate-100/70 border-b border-slate-200 px-3.5 py-2">
-                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Rhythm &amp; Rate</h3>
+                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Rate &amp; Rhythm</h3>
                 </div>
                 <table className="w-full border-collapse text-left text-xs">
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    <tr className="bg-white">
-                      <td className="py-2 px-4 font-medium text-slate-900">Fetal Heart Rate</td>
-                      <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
-                    </tr>
+                    {!isEmptyValue(fhrDisplay) && (
+                      <tr className="bg-white">
+                        <td className="py-2 px-4 font-medium text-slate-900">Heart Rate</td>
+                        <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
+                      </tr>
+                    )}
+                    {!isEmptyValue(rhythmVal) && (
+                      <tr className="bg-slate-50/40">
+                        <td className="py-2 px-4 font-medium text-slate-900">Rhythm</td>
+                        <td className="py-2 px-4 w-52">{fmtValue(rhythmVal)}</td>
+                      </tr>
+                    )}
+                    {!isEmptyValue(rhythmCommentsVal) && (
+                      <tr className="bg-white">
+                        <td className="py-2 px-4 font-medium text-slate-900">Rhythm Comments</td>
+                        <td className="py-2 px-4 whitespace-pre-line">{rhythmCommentsVal}</td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -721,16 +770,13 @@ export default function FetalEchoTemplateReport({
         {/* 4. M MODE                                                                 */}
         {/* ========================================================================= */}
         {!isAllMModeEmpty && (
-          <section className="mb-10 avoid-break">
-            <div className="flex items-center gap-2 border-b-2 border-slate-800 pb-2 mb-4">
+          <section className={`mb-10 avoid-break ${!printSections.mMode ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
                 4. M Mode
               </h2>
+              {renderSectionEditIcon('M mode', 'M Mode')}
             </div>
-
-            <p className="text-xs text-slate-500 mb-3 print:hidden">
-              M-mode ventricular dimensions, ejection fraction and fractional shortening.
-            </p>
 
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full border-collapse text-left text-xs">
@@ -763,22 +809,49 @@ export default function FetalEchoTemplateReport({
         {/* ========================================================================= */}
         {/* DISCLAIMER & DOCTOR SIGNATURE                                             */}
         {/* ========================================================================= */}
-        <section className="mb-8 avoid-break">
-          {/* Doctor Signature, Qualifications & Statutory Registration */}
-          <div className="pt-6 border-t border-slate-300 grid grid-cols-1 md:grid-cols-2 gap-6 items-end avoid-break">
-            <div>
-              <p className="text-[10px] sm:text-[11px] text-slate-500 leading-relaxed text-justify">
+        <section className={`mb-8 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+          {/* Disclaimer & Statutory Registration */}
+          <div className="pt-6 border-t border-slate-300 space-y-2 avoid-break">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-[10px] sm:text-[11px] text-slate-500 leading-relaxed text-justify flex-1">
                 {disclaimer}
               </p>
-              {isIndia && (
-                <div className="mt-2 space-y-1 text-[11px] text-slate-800">
-                  <p className="italic">{indiaDeclaration}</p>
-                  <div className="font-bold text-slate-900">{doctorRegistration}</div>
-                </div>
-              )}
+              {renderSectionEditIcon('Final Impression', 'Final Impression')}
             </div>
+            {isIndia && (
+              <div className="space-y-1 text-[11px] text-slate-800">
+                <p className="italic">{indiaDeclaration}</p>
+                <div className="font-bold text-slate-900">{doctorRegistration}</div>
+              </div>
+            )}
+          </div>
 
-            <div className="text-right flex flex-col items-end">
+          {/* Consultant Signatures Row: Secondary Consultant (Left) & Primary Consultant (Right) */}
+          <div className="pt-10 grid grid-cols-2 items-end gap-8 avoid-break">
+            {secondConsultant ? (
+              <div className="text-left">
+                <div className="text-base font-bold text-slate-950 uppercase tracking-wide leading-snug">
+                  {secondConsultant}
+                </div>
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 mt-1">
+                  SECONDARY CONSULTANT
+                </div>
+                {matchedSecondDoctor?.qualification && (
+                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">
+                    {matchedSecondDoctor.qualification}
+                  </div>
+                )}
+                {matchedSecondDoctor?.designation && (
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    {matchedSecondDoctor.designation}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div />
+            )}
+
+            <div className="text-right">
               <div
                 className="font-serif italic text-2xl text-slate-800 tracking-wider mb-1 select-none"
                 style={{ fontFamily: 'Georgia, "Brush Script MT", cursive' }}
@@ -815,50 +888,30 @@ export default function FetalEchoTemplateReport({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onNavigateTab && (
-            <div className="flex items-center gap-1.5 mr-2">
-              <button
-                type="button"
-                onClick={() => onNavigateTab('Structural Details')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white hover:text-teal-700 transition cursor-pointer"
+          <div className="flex flex-wrap items-center gap-1.5 mr-2">
+            {[
+              { key: 'gestation', label: 'Gestation Details' },
+              { key: 'structural', label: 'Structural Details' },
+              { key: 'biometry', label: 'Cardiac Biometry' },
+              { key: 'doppler', label: 'Pulsed Doppler' },
+              { key: 'mMode', label: 'M Mode' },
+              { key: 'finalImpression', label: 'Final Impression' },
+            ].map((sec) => (
+              <label
+                key={sec.key}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white transition cursor-pointer select-none"
               >
-                <Edit className="h-3.5 w-3.5" />
-                Structural Details
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('Cardiac Biometry')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white hover:text-teal-700 transition cursor-pointer"
-              >
-                <Edit className="h-3.5 w-3.5" />
-                Cardiac Biometry
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('Pulsed Doppler')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white hover:text-teal-700 transition cursor-pointer"
-              >
-                <Edit className="h-3.5 w-3.5" />
-                Pulsed Doppler
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('M mode')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white hover:text-teal-700 transition cursor-pointer"
-              >
-                <Edit className="h-3.5 w-3.5" />
-                M mode
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('Final Impression')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white hover:text-teal-700 transition cursor-pointer"
-              >
-                <Edit className="h-3.5 w-3.5" />
-                Final Impression
-              </button>
-            </div>
-          )}
+                <input
+                  type="checkbox"
+                  checked={printSections[sec.key]}
+                  onChange={() => togglePrintSection(sec.key)}
+                  aria-label={`Include ${sec.label} in print/export`}
+                  className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-600 cursor-pointer"
+                />
+                <span>{sec.label}</span>
+              </label>
+            ))}
+          </div>
 
           <button
             type="button"
