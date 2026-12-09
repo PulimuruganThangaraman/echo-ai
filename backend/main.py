@@ -442,6 +442,17 @@ def init_db():
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+
+    # 8c. Final impression templates table
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS impression_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
     
     # 9. Clinical reports table
     c.execute('''
@@ -1553,18 +1564,16 @@ def delete_template(template_id: int):
     conn.close()
     return {"success": True, "message": "Template deleted"}
 
-# Disclaimer Templates Endpoints
-@app.get('/api/disclaimer-templates')
-def get_disclaimer_templates():
+# Shared Narrative Templates Helpers (Disclaimer & Final Impression)
+def _list_narrative_templates(table: str):
     conn = get_db()
     rows = conn.execute(
-        'SELECT * FROM disclaimer_templates ORDER BY COALESCE(updated_at, created_at) DESC, id DESC'
+        f'SELECT * FROM {table} ORDER BY COALESCE(updated_at, created_at) DESC, id DESC'
     ).fetchall()
     conn.close()
     return {"success": True, "data": [dict(r) for r in rows]}
 
-@app.post('/api/disclaimer-templates')
-def create_disclaimer_template(data: dict):
+def _create_narrative_template(table: str, data: dict, label: str):
     name = (data.get('name') or '').strip()
     content = (data.get('content') or '').strip()
     if not name:
@@ -1575,26 +1584,25 @@ def create_disclaimer_template(data: dict):
     conn = get_db()
     cursor = conn.cursor()
     existing = cursor.execute(
-        'SELECT id FROM disclaimer_templates WHERE LOWER(TRIM(name)) = LOWER(?)',
+        f'SELECT id FROM {table} WHERE LOWER(TRIM(name)) = LOWER(?)',
         (name,),
     ).fetchone()
     if existing:
         conn.close()
-        raise HTTPException(status_code=400, detail="A disclaimer template with this name already exists")
+        raise HTTPException(status_code=400, detail=f"A {label} template with this name already exists")
 
     now = datetime.now().isoformat()
-    cursor.execute('''
-        INSERT INTO disclaimer_templates (name, content, created_at, updated_at)
+    cursor.execute(f'''
+        INSERT INTO {table} (name, content, created_at, updated_at)
         VALUES (?, ?, ?, ?)
     ''', (name, content, now, now))
     template_id = cursor.lastrowid
     conn.commit()
-    inserted = conn.execute('SELECT * FROM disclaimer_templates WHERE id = ?', (template_id,)).fetchone()
+    inserted = conn.execute(f'SELECT * FROM {table} WHERE id = ?', (template_id,)).fetchone()
     conn.close()
     return {"success": True, "data": dict(inserted)}
 
-@app.put('/api/disclaimer-templates/{template_id}')
-def update_disclaimer_template(template_id: int, data: dict):
+def _update_narrative_template(table: str, template_id: int, data: dict, label: str):
     name = (data.get('name') or '').strip()
     content = (data.get('content') or '').strip()
     if not name:
@@ -1604,38 +1612,71 @@ def update_disclaimer_template(template_id: int, data: dict):
 
     conn = get_db()
     cursor = conn.cursor()
-    target = cursor.execute('SELECT id FROM disclaimer_templates WHERE id = ?', (template_id,)).fetchone()
+    target = cursor.execute(f'SELECT id FROM {table} WHERE id = ?', (template_id,)).fetchone()
     if not target:
         conn.close()
-        raise HTTPException(status_code=404, detail="Disclaimer template not found")
+        raise HTTPException(status_code=404, detail=f"{label.capitalize()} template not found")
 
     duplicate = cursor.execute(
-        'SELECT id FROM disclaimer_templates WHERE LOWER(TRIM(name)) = LOWER(?) AND id != ?',
+        f'SELECT id FROM {table} WHERE LOWER(TRIM(name)) = LOWER(?) AND id != ?',
         (name, template_id),
     ).fetchone()
     if duplicate:
         conn.close()
-        raise HTTPException(status_code=400, detail="A disclaimer template with this name already exists")
+        raise HTTPException(status_code=400, detail=f"A {label} template with this name already exists")
 
     now = datetime.now().isoformat()
-    cursor.execute('''
-        UPDATE disclaimer_templates SET
+    cursor.execute(f'''
+        UPDATE {table} SET
             name = ?, content = ?, updated_at = ?
         WHERE id = ?
     ''', (name, content, now, template_id))
     conn.commit()
-    updated = conn.execute('SELECT * FROM disclaimer_templates WHERE id = ?', (template_id,)).fetchone()
+    updated = conn.execute(f'SELECT * FROM {table} WHERE id = ?', (template_id,)).fetchone()
     conn.close()
     return {"success": True, "data": dict(updated)}
 
-@app.delete('/api/disclaimer-templates/{template_id}')
-def delete_disclaimer_template(template_id: int):
+def _delete_narrative_template(table: str, template_id: int, label: str):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute('DELETE FROM disclaimer_templates WHERE id = ?', (template_id,))
+    cursor.execute(f'DELETE FROM {table} WHERE id = ?', (template_id,))
     conn.commit()
     conn.close()
-    return {"success": True, "message": "Disclaimer template deleted"}
+    return {"success": True, "message": f"{label.capitalize()} template deleted"}
+
+# Disclaimer Templates Endpoints
+@app.get('/api/disclaimer-templates')
+def get_disclaimer_templates():
+    return _list_narrative_templates('disclaimer_templates')
+
+@app.post('/api/disclaimer-templates')
+def create_disclaimer_template(data: dict):
+    return _create_narrative_template('disclaimer_templates', data, 'disclaimer')
+
+@app.put('/api/disclaimer-templates/{template_id}')
+def update_disclaimer_template(template_id: int, data: dict):
+    return _update_narrative_template('disclaimer_templates', template_id, data, 'disclaimer')
+
+@app.delete('/api/disclaimer-templates/{template_id}')
+def delete_disclaimer_template(template_id: int):
+    return _delete_narrative_template('disclaimer_templates', template_id, 'disclaimer')
+
+# Final Impression Templates Endpoints
+@app.get('/api/impression-templates')
+def get_impression_templates():
+    return _list_narrative_templates('impression_templates')
+
+@app.post('/api/impression-templates')
+def create_impression_template(data: dict):
+    return _create_narrative_template('impression_templates', data, 'final impression')
+
+@app.put('/api/impression-templates/{template_id}')
+def update_impression_template(template_id: int, data: dict):
+    return _update_narrative_template('impression_templates', template_id, data, 'final impression')
+
+@app.delete('/api/impression-templates/{template_id}')
+def delete_impression_template(template_id: int):
+    return _delete_narrative_template('impression_templates', template_id, 'final impression')
 
 # Clinical Reports Endpoints
 @app.get('/api/clinical-reports')

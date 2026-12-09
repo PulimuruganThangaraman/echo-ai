@@ -382,25 +382,6 @@ export default function Visits() {
     return 'Adult Echo'
   }, [scans, patients, selectedPatient])
 
-  // Auto-select template when scan_type changes or templates load
-  useEffect(() => {
-    if (!templates.length) return
-    const curScanType = visitData.scan_type || defaultScanType || 'Adult Echo'
-    const matchingTmpl = templates.find(
-      (t) =>
-        (t.scan_type && t.scan_type.toLowerCase() === curScanType.toLowerCase()) ||
-        (t.title && t.title.toLowerCase().includes(curScanType.toLowerCase())) ||
-        (t.name && t.name.toLowerCase().includes(curScanType.toLowerCase()))
-    )
-    if (matchingTmpl && !visitData.report_template_id) {
-      setVisitData((prev) => ({
-        ...prev,
-        scan_type: curScanType,
-        report_template_id: String(matchingTmpl.id),
-      }))
-    }
-  }, [templates, defaultScanType])
-
   // Determine which scan types a visit belongs to
   const getVisitScanTypes = useCallback(
     (visit) => {
@@ -416,8 +397,12 @@ export default function Visits() {
 
       // 2. Match via chosen template
       if (visit.report_template_id) {
-        const tmpl = templates.find((t) => String(t.id) === String(visit.report_template_id))
-        if (tmpl?.scan_type) types.add(tmpl.scan_type)
+        if (['Adult Echo', 'Fetal Echo', 'Pediatric Echo'].includes(visit.report_template_id)) {
+          types.add(visit.report_template_id)
+        } else {
+          const tmpl = templates.find((t) => String(t.id) === String(visit.report_template_id))
+          if (tmpl?.scan_type) types.add(tmpl.scan_type)
+        }
       }
 
       // 3. Match via visit_type, notes, diagnosis, or ob text
@@ -1020,16 +1005,9 @@ export default function Visits() {
                       value={visitData.scan_type || defaultScanType}
                       onChange={(e) => {
                         const nextScanType = e.target.value
-                        const matchingTmpl = templates.find(
-                          (t) =>
-                            (t.scan_type && t.scan_type.toLowerCase() === nextScanType.toLowerCase()) ||
-                            (t.title && t.title.toLowerCase().includes(nextScanType.toLowerCase())) ||
-                            (t.name && t.name.toLowerCase().includes(nextScanType.toLowerCase()))
-                        )
                         setVisitData((prev) => ({
                           ...prev,
                           scan_type: nextScanType,
-                          report_template_id: matchingTmpl ? String(matchingTmpl.id) : prev.report_template_id,
                         }))
                       }}
                     >
@@ -1047,21 +1025,16 @@ export default function Visits() {
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                       value={visitData.report_template_id}
                       onChange={(e) => {
-                        const tmplId = e.target.value
-                        const tmpl = templates.find((t) => String(t.id) === String(tmplId))
                         setVisitData((prev) => ({
                           ...prev,
-                          report_template_id: tmplId,
-                          scan_type: tmpl?.scan_type || prev.scan_type || defaultScanType,
+                          report_template_id: e.target.value,
                         }))
                       }}
                     >
                       <option value="">Select template</option>
-                      {templates.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.title || template.name || template.scan_type}
-                        </option>
-                      ))}
+                      <option value="Adult Echo">Adult Echo</option>
+                      <option value="Fetal Echo">Fetal Echo</option>
+                      <option value="Pediatric Echo">Pediatric Echo</option>
                     </select>
                   </div>
                 </>

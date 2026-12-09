@@ -64,6 +64,7 @@ export const echoSections = [
     title: 'Aortic & Ductal Arches',
     fields: [
       s('aorticArch', 'Aortic arch'),
+      s('aorticArchSide', 'Aortic arch side', ['Right', 'Left']),
       s('rightSubclavianArtery', 'Right subclavian artery'),
       s('ductusArteriosus', 'Ductus arteriosus'),
     ],

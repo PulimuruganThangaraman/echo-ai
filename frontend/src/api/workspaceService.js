@@ -29,6 +29,11 @@ export const workspaceService = {
   updateDisclaimerTemplate: async (id, data) => (await api.put(`/disclaimer-templates/${id}`, data)).data,
   deleteDisclaimerTemplate: async (id) => (await api.delete(`/disclaimer-templates/${id}`)).data,
 
+  getImpressionTemplates: async () => (await api.get('/impression-templates')).data,
+  createImpressionTemplate: async (data) => (await api.post('/impression-templates', data)).data,
+  updateImpressionTemplate: async (id, data) => (await api.put(`/impression-templates/${id}`, data)).data,
+  deleteImpressionTemplate: async (id) => (await api.delete(`/impression-templates/${id}`)).data,
+
   list: async (resource) => (await api.get(`/resources/${resource}`)).data,
   create: async (resource, data) => (await api.post(`/resources/${resource}`, data)).data,
   update: async (resource, id, data) => (await api.put(`/resources/${resource}/${id}`, data)).data,
