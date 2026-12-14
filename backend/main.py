@@ -8,6 +8,7 @@ import sqlite3
 import json
 from datetime import datetime, date
 import os
+import re
 import shutil
 
 app = FastAPI(title="Echo AI Backend", version="1.0.0")
@@ -699,22 +700,49 @@ def get_patient(patient_id: str):
         raise HTTPException(status_code=404, detail="Patient not found")
     return {"success": True, "data": _map_patient_row(patient)}
 
+def _compute_next_patient_id(conn):
+    settings_row = conn.execute(
+        'SELECT id_mode, next_number, prefix, pad_length FROM settings WHERE id = 1'
+    ).fetchone()
+    id_mode = (settings_row['id_mode'] if settings_row and settings_row['id_mode'] else 'Manual ID')
+    raw_prefix = (settings_row['prefix'] if settings_row and settings_row['prefix'] is not None else 'TM')
+    prefix = str(raw_prefix).strip() or 'TM'
+    pad_len = int(settings_row['pad_length'] if settings_row and settings_row['pad_length'] is not None else 6)
+    configured_next = int(settings_row['next_number'] if settings_row and settings_row['next_number'] is not None else 1)
+
+    pattern = re.compile(rf'^{re.escape(prefix)}(\d+)$', re.IGNORECASE)
+    rows = conn.execute('SELECT patient_id FROM patients WHERE patient_id IS NOT NULL').fetchall()
+    max_seq = 0
+    for r in rows:
+        pid_val = str(r['patient_id'] or '').strip()
+        m = pattern.match(pid_val)
+        if m:
+            try:
+                num = int(m.group(1))
+                if num > max_seq:
+                    max_seq = num
+            except ValueError:
+                pass
+
+    next_seq = max(configured_next, max_seq + 1)
+    while True:
+        candidate = f"{prefix}{str(next_seq).zfill(pad_len)}"
+        exists = conn.execute(
+            'SELECT 1 FROM patients WHERE UPPER(patient_id) = UPPER(?)',
+            (candidate,),
+        ).fetchone()
+        if not exists:
+            return candidate, next_seq, id_mode, prefix, pad_len
+        next_seq += 1
+
+
 @app.post('/api/patients')
 def create_patient(data: dict):
     conn = get_db()
     cursor = conn.cursor()
     
-    patient_id = data.get('patient_id')
-    if not patient_id:
-        settings_row = conn.execute('SELECT next_number, prefix, pad_length FROM settings WHERE id = 1').fetchone()
-        if settings_row:
-            next_num = settings_row['next_number'] or 1
-            prefix = settings_row['prefix'] if settings_row['prefix'] else 'TM'
-            pad_len = settings_row['pad_length'] if settings_row['pad_length'] is not None else 6
-            patient_id = f"{prefix}{str(next_num).zfill(pad_len)}"
-        else:
-            count = conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0]
-            patient_id = f"TM{str(count + 1).zfill(6)}"
+    auto_generate_id = bool(data.get('auto_generate_id'))
+    requested_patient_id = str(data.get('patient_id') or '').strip()
     
     salutation = data.get('salutation', '')
     first_name = data.get('first_name', '')
@@ -753,40 +781,63 @@ def create_patient(data: dict):
     registration_date = data.get('registration_date') or datetime.now().strftime("%Y-%m-%d")
     referred_by_doctor_id = data.get('referred_by_doctor_id')
     
-    try:
-        cursor.execute('''
-            INSERT INTO patients (
+    max_attempts = 5
+    for attempt in range(max_attempts):
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            candidate_id, seq_num, id_mode, prefix, _ = _compute_next_patient_id(conn)
+            use_auto = auto_generate_id or not requested_patient_id or (id_mode != 'Manual ID' and attempt > 0)
+            patient_id = candidate_id if use_auto else requested_patient_id
+
+            if not use_auto:
+                dup = conn.execute(
+                    'SELECT 1 FROM patients WHERE UPPER(patient_id) = UPPER(?)',
+                    (patient_id,),
+                ).fetchone()
+                if dup:
+                    if id_mode != 'Manual ID':
+                        patient_id = candidate_id
+                    else:
+                        conn.rollback()
+                        conn.close()
+                        raise HTTPException(status_code=400, detail="Patient ID already exists")
+
+            cursor.execute('''
+                INSERT INTO patients (
+                    patient_id, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
+                    mobile, phone1, phone2, email, address, street, area, area_po, taluk,
+                    city, district_city, state, pincode, zip_code, country, ethnic_origin,
+                    aadhar_number, abha_number, blood_group, marital_status, occupation,
+                    religion, nationality, emergency_contact_name, emergency_contact_phone,
+                    emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
                 patient_id, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
-                mobile, phone1, phone2, email, address, street, area, area_po, taluk,
-                city, district_city, state, pincode, zip_code, country, ethnic_origin,
+                mobile, phone1, phone2, email, street, street, area, area_po, taluk,
+                city, city, state, pincode, pincode, country, ethnic_origin,
                 aadhar_number, abha_number, blood_group, marital_status, occupation,
                 religion, nationality, emergency_contact_name, emergency_contact_phone,
                 emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            patient_id, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
-            mobile, phone1, phone2, email, street, street, area, area_po, taluk,
-            city, city, state, pincode, pincode, country, ethnic_origin,
-            aadhar_number, abha_number, blood_group, marital_status, occupation,
-            religion, nationality, emergency_contact_name, emergency_contact_phone,
-            emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id
-        ))
-        
-        new_id = cursor.lastrowid
-        conn.commit()
-        
-        # Increment settings next_number if setting exists
-        setting = conn.execute('SELECT next_number FROM settings WHERE id = 1').fetchone()
-        if setting:
-            conn.execute('UPDATE settings SET next_number = next_number + 1 WHERE id = 1')
+            ))
+            new_id = cursor.lastrowid
+
+            # Advance settings next_number based on the assigned sequence
+            setting = conn.execute('SELECT next_number FROM settings WHERE id = 1').fetchone()
+            if setting:
+                m = re.match(rf'^{re.escape(prefix)}(\d+)$', str(patient_id).strip(), re.IGNORECASE)
+                assigned_seq = int(m.group(1)) if m else seq_num
+                next_val = max(int(setting['next_number'] or 1) + 1, assigned_seq + 1)
+                conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
+
             conn.commit()
-            
-        inserted = conn.execute('SELECT * FROM patients WHERE id = ?', (new_id,)).fetchone()
-        conn.close()
-        return {"success": True, "data": _map_patient_row(inserted)}
-    except sqlite3.IntegrityError as e:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Patient ID already exists")
+            inserted = conn.execute('SELECT * FROM patients WHERE id = ?', (new_id,)).fetchone()
+            conn.close()
+            return {"success": True, "data": _map_patient_row(inserted)}
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            if not (auto_generate_id or not requested_patient_id or id_mode != 'Manual ID') or attempt == max_attempts - 1:
+                conn.close()
+                raise HTTPException(status_code=400, detail="Patient ID already exists")
 
 # Role Authorization Helpers (Doctor and Clinician maintained as separate role identities)
 def is_doctor_role(role: Optional[str]) -> bool:
@@ -1455,19 +1506,18 @@ def get_settings():
 @app.get('/api/settings/next-patient-id')
 def get_next_patient_id():
     conn = get_db()
-    settings = conn.execute('SELECT next_number, prefix, pad_length FROM settings WHERE id = 1').fetchone()
-    if settings:
-        next_num = settings['next_number']
-        prefix = settings['prefix'] if settings['prefix'] is not None else 'TM'
-        pad_len = settings['pad_length'] if settings['pad_length'] is not None else 6
-        patient_id = f"{prefix}{str(next_num).zfill(pad_len)}"
-        conn.close()
-        return {"success": True, "data": {"patient_id": patient_id}}
-    
-    count = conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0]
-    patient_id = f"TM{str(count + 1).zfill(6)}"
+    patient_id, next_seq, id_mode, prefix, pad_len = _compute_next_patient_id(conn)
     conn.close()
-    return {"success": True, "data": {"patient_id": patient_id}}
+    return {
+        "success": True,
+        "data": {
+            "patient_id": patient_id,
+            "id_mode": id_mode,
+            "prefix": prefix,
+            "next_number": next_seq,
+            "pad_length": pad_len,
+        },
+    }
 
 @app.put('/api/settings')
 def save_settings(data: dict):

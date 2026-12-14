@@ -212,9 +212,11 @@ export default function FetalEchoTemplateReport({
 
   const echoArches = [
     { label: 'Aortic Arch', val: resolve('aorticArch', 'echo_details.outflow_tract.aortic_arch'), comment: resolve('aorticArchComment') },
+    { label: 'Aortic Side', val: resolve('aorticSide'), comment: '' },
     { label: 'Aortic Arch Side', val: resolve('aorticArchSide'), comment: resolve('aorticArchSideComment') },
     { label: 'Right Subclavian Artery', val: resolve('rightSubclavianArtery'), comment: resolve('rightSubclavianArteryComment') },
     { label: 'Ductus Arteriosus', val: resolve('ductusArteriosus', 'echo_details.outflow_tract.ductus_arteriosus'), comment: resolve('ductusArteriosusComment') },
+    { label: 'Ductus Arteriosus Side', val: resolve('ductusArteriosusSide'), comment: '' },
   ]
 
   const echoPericardium = [

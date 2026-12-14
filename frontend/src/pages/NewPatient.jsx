@@ -93,7 +93,7 @@ function NewPatient() {
         const rawPrefix = s.prefix !== undefined && s.prefix !== null ? String(s.prefix).trim() : ''
         const prefix = (idMode === 'Manual ID' ? (rawPrefix || 'TM') : rawPrefix).toUpperCase()
         setPatientIdConfig({ idMode, prefix: prefix || 'TM' })
-        if (idMode !== 'Manual ID') {
+        if (currentUser?.isFrontDesk || idMode !== 'Manual ID') {
           workspaceService.getNextPatientId()
             .then((nextRes) => {
               const generatedId = nextRes?.data?.patient_id
@@ -104,8 +104,19 @@ function NewPatient() {
             .catch(() => {})
         }
       })
-      .catch(() => {})
-  }, [])
+      .catch(() => {
+        if (currentUser?.isFrontDesk) {
+          workspaceService.getNextPatientId()
+            .then((nextRes) => {
+              const generatedId = nextRes?.data?.patient_id
+              if (generatedId) {
+                setFormData((prev) => (prev.patient_id ? prev : { ...prev, patient_id: generatedId }))
+              }
+            })
+            .catch(() => {})
+        }
+      })
+  }, [currentUser?.isFrontDesk])
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -153,7 +164,7 @@ function NewPatient() {
   const availableCities = getCitiesForState(formData.state)
   const ethnicOrigins = ['Indian', 'Asian', 'African', 'European', 'Other']
   const salutations = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Baby', 'Master']
-  const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed']
+  const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed', 'Separated']
   const [referralOptions, setReferralOptions] = useState([
     'Self',
     'Dr. Arvind Swamy',
@@ -271,8 +282,11 @@ function NewPatient() {
     setHasSubmitted(true)
     const errors = {}
     if (!formData.salutation?.trim()) errors.salutation = 'Salutation is required'
+    const isAutoIdMode = currentUser.isFrontDesk || patientIdConfig.idMode !== 'Manual ID'
     if (!formData.patient_id?.trim()) {
-      errors.patient_id = 'Patient ID is required'
+      if (!isAutoIdMode) {
+        errors.patient_id = 'Patient ID is required'
+      }
     } else {
       const pid = formData.patient_id.trim()
       const isAlphanumeric = /^[a-zA-Z0-9]+$/.test(pid)
@@ -280,7 +294,7 @@ function NewPatient() {
       const manualPrefix = (patientIdConfig.prefix || 'TM').toUpperCase()
       if (!isAlphanumeric) {
         errors.patient_id = 'Patient ID must be strictly alphanumeric (letters and numbers only, no special characters)'
-      } else if (patientIdConfig.idMode === 'Manual ID' && !pid.toUpperCase().startsWith(manualPrefix)) {
+      } else if (!isAutoIdMode && !pid.toUpperCase().startsWith(manualPrefix)) {
         errors.patient_id = `Patient ID must start with "${manualPrefix}" (e.g. ${manualPrefix}1001234)`
       } else if (!hasDigit) {
         errors.patient_id = `Patient ID cannot be alphabets only. It must contain numbers (e.g. ${manualPrefix}1001234)`
@@ -359,6 +373,7 @@ function NewPatient() {
         ...formData,
         aadhar_number: formData.aadhaar_no,
         abha_number: formData.abha_no,
+        auto_generate_id: currentUser.isFrontDesk || patientIdConfig.idMode !== 'Manual ID',
       }
       const patientResult = await patientService.createPatient(payload)
       const patient = patientResult.data
@@ -491,6 +506,7 @@ function NewPatient() {
                       <input
                         id="field-patient_id"
                         type="text"
+                        autoComplete="off"
                         className={getInputClass('patient_id')}
                         value={formData.patient_id}
                         onChange={(e) => {
@@ -559,16 +575,13 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Date of Birth *</label>
-                      <div className="relative">
-                        <input
-                          id="field-dob"
-                          type="date"
-                          className={`${getInputClass('dob')} pr-10`}
-                          value={formData.dob}
-                          onChange={(e) => handleDobChange(e.target.value)}
-                        />
-                        <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                      </div>
+                      <input
+                        id="field-dob"
+                        type="date"
+                        className={getInputClass('dob')}
+                        value={formData.dob}
+                        onChange={(e) => handleDobChange(e.target.value)}
+                      />
                       {formErrors.dob && (
                         <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.dob}</p>
                       )}
@@ -624,7 +637,21 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Marital Status</label>
-                      <AddableSelect field="patient_marital_status" className={selectClass} options={maritalStatuses} value={formData.marital_status} onChange={(value) => updateFormField('marital_status', value)} />
+                      <select
+                        className={selectClass}
+                        value={formData.marital_status}
+                        onChange={(e) => updateFormField('marital_status', e.target.value)}
+                      >
+                        <option value="">Select</option>
+                        {maritalStatuses.map((status) => (
+                          <option key={status} value={status}>
+                            {status}
+                          </option>
+                        ))}
+                        {formData.marital_status && !maritalStatuses.includes(formData.marital_status) && (
+                          <option value={formData.marital_status}>{formData.marital_status}</option>
+                        )}
+                      </select>
                     </div>
                     <div>
                       <label className={labelClass}>Ethnic Origin</label>
@@ -1028,20 +1055,22 @@ function NewPatient() {
                 <span>Cancel</span>
               </button>
 
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-teal-600 bg-teal-50/70 text-teal-800 text-sm font-semibold shadow-xs hover:bg-teal-100 hover:border-teal-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
-              >
-                {isSubmitting ? (
-                  <div className="w-4 h-4 border-2 border-teal-600/30 border-t-teal-600 rounded-full animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4 text-teal-700" />
-                )}
-                <span>Save Patient</span>
-              </button>
+              {!currentUser.isFrontDesk && (
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-teal-600 bg-teal-50/70 text-teal-800 text-sm font-semibold shadow-xs hover:bg-teal-100 hover:border-teal-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <div className="w-4 h-4 border-2 border-teal-600/30 border-t-teal-600 rounded-full animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4 text-teal-700" />
+                  )}
+                  <span>Save Patient</span>
+                </button>
+              )}
 
-              {currentUser.isFrontDesk ? (
+              {currentUser.isFrontDesk && (
                 <button
                   id="btn-submit-schedule"
                   type="submit"
@@ -1056,22 +1085,6 @@ function NewPatient() {
                     <CalendarCheck className="w-4 h-4 text-white" />
                   )}
                   <span>Save & Schedule Appointment</span>
-                  <ArrowRight className="w-4 h-4 text-white" />
-                </button>
-              ) : (
-                <button
-                  id="btn-submit-reporting"
-                  type="submit"
-                  value="reporting"
-                  disabled={isSubmitting}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white text-sm font-semibold shadow-xs hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-1 cursor-pointer"
-                >
-                  {isSubmitting ? (
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4 text-white" />
-                  )}
-                  <span>Save & Report</span>
                   <ArrowRight className="w-4 h-4 text-white" />
                 </button>
               )}

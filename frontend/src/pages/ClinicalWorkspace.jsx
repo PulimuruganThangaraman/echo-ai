@@ -1070,7 +1070,9 @@ function FindingGrid({ fields, data, setData, errors = {}, setErrors }) {
         return (
           <div
             key={field.key}
-            className="grid gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 sm:grid-cols-2"
+            className={`grid gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 ${
+              field.sideKey ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+            }`}
           >
             <Field
               label={field.label}
@@ -1098,6 +1100,16 @@ function FindingGrid({ fields, data, setData, errors = {}, setErrors }) {
                 }
               }}
             />
+            {field.sideKey && (
+              <Field
+                label={field.sideLabel}
+                type="select"
+                options={field.sideOptions || ['Left', 'Right']}
+                addable={false}
+                value={data[field.sideKey]}
+                onChange={(value) => setData((prev) => ({ ...prev, [field.sideKey]: value }))}
+              />
+            )}
             <Field
               id={`comment-input-${field.key}`}
               label={`${field.label} comments${isAbnormal ? ' *' : ''}`}

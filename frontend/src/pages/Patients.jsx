@@ -304,14 +304,16 @@ export default function Patients() {
                           <Calendar className="h-3 w-3 text-teal-600" />
                           <span>Schedule</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/patients/${patient.id}/edit`)}
-                          className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
-                          title="Edit Phone, Email & Address"
-                        >
-                          <Edit className="h-3.5 w-3.5" />
-                        </button>
+                        {!currentUser.isFrontDesk && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/patients/${patient.id}/edit`)}
+                            className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                            title="Edit Phone, Email & Address"
+                          >
+                            <Edit className="h-3.5 w-3.5" />
+                          </button>
+                        )}
 
                       </div>
                     </td>
