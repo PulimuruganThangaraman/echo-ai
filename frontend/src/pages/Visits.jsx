@@ -26,9 +26,9 @@ import {
   RefreshCw,
   ArrowRight,
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { patientService } from '../api/patientService'
+import { formatPatientAge } from '../data/locationData'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
@@ -649,7 +649,7 @@ export default function Visits() {
         patientName,
         patientDisplayId,
         patientInitials: patientInitials || 'PT',
-        patientAge: p?.age ? `${p.age} ${p.age_unit || 'Years'}` : '—',
+        patientAge: formatPatientAge(p, v.visit_date) || '—',
         patientGender: p?.gender === 'M' ? 'Male' : p?.gender === 'F' ? 'Female' : p?.gender || '—',
         patientMobile: p?.mobile || p?.phone1 || p?.phone2 || '—',
         patientCity: p?.district_city || p?.city || '—',
@@ -884,7 +884,7 @@ export default function Visits() {
                 <span>Edit Contact & Address</span>
               </button>
             </div>
-            <div className="grid gap-4 p-4 xl:grid-cols-[1fr_180px]">
+            <div className="p-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <PatientField label="Patient ID" value={patient?.patient_id} />
                 <PatientField label="First name" value={patient?.first_name} />
@@ -893,7 +893,7 @@ export default function Visits() {
                 <PatientField label="Gender" value={patient?.gender === 'M' ? 'Male' : patient?.gender === 'F' ? 'Female' : patient?.gender} />
                 <PatientField
                   label="Age"
-                  value={patient?.age ? `${patient.age} ${patient.age_unit || 'Years'}` : ''}
+                  value={formatPatientAge(patient)}
                 />
                 <PatientField label="Date of birth" value={patient?.dob} />
                 <PatientField label="Ethnic origin" value={patient?.ethnic_origin} />
@@ -911,21 +911,6 @@ export default function Visits() {
                 <PatientField label="Fax" value={patient?.fax} />
                 <PatientField label="Email" value={patient?.email} wide />
                 <PatientField label="Family doctor" value={patient?.family_doctor || patient?.referred_by} wide />
-              </div>
-              <div className="flex min-h-40 flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-2">
-                <QRCodeSVG
-                  value={JSON.stringify({
-                    id: patient.id,
-                    patient_id: patient.patient_id,
-                    name: `${patient.first_name || ''} ${patient.last_name || ''}`.trim(),
-                  })}
-                  size={112}
-                  level="M"
-                  includeMargin
-                />
-                <span className="mt-2 text-xs font-semibold text-slate-700">
-                  {patient.patient_id}
-                </span>
               </div>
             </div>
           </section>

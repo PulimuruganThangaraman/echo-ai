@@ -36,13 +36,13 @@ function Sidebar() {
   // Front desk assistant has minimal access strictly limited to intake, search, and scheduling
   const navItems = currentUser.isFrontDesk
     ? [
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Home' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient Intake' },
         { path: '/patients', icon: Users, label: 'Patients Directory' },
         { path: '/visits', icon: Calendar, label: 'Appointments & Visits' },
       ]
     : [
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Home' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
         { path: '/visits', icon: Calendar, label: 'Visits & Appointments' },

@@ -392,7 +392,7 @@ def init_db():
             fax TEXT,
             email TEXT,
             id_mode TEXT DEFAULT 'Manual ID',
-            prefix TEXT DEFAULT 'PAT',
+            prefix TEXT DEFAULT 'TM',
             next_number INTEGER DEFAULT 1,
             pad_length INTEGER DEFAULT 6,
             auto_start BOOLEAN DEFAULT 0,
@@ -706,8 +706,15 @@ def create_patient(data: dict):
     
     patient_id = data.get('patient_id')
     if not patient_id:
-        count = conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0]
-        patient_id = f"PAT{str(count + 1).zfill(6)}"
+        settings_row = conn.execute('SELECT next_number, prefix, pad_length FROM settings WHERE id = 1').fetchone()
+        if settings_row:
+            next_num = settings_row['next_number'] or 1
+            prefix = settings_row['prefix'] if settings_row['prefix'] else 'TM'
+            pad_len = settings_row['pad_length'] if settings_row['pad_length'] is not None else 6
+            patient_id = f"{prefix}{str(next_num).zfill(pad_len)}"
+        else:
+            count = conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0]
+            patient_id = f"TM{str(count + 1).zfill(6)}"
     
     salutation = data.get('salutation', '')
     first_name = data.get('first_name', '')

@@ -11,7 +11,6 @@ const tabs = [
   'Patient ID',
   'Preferences',
   'Report configuration',
-  'Rule of Three',
   'Z-Score References',
 ]
 
@@ -34,7 +33,7 @@ const defaults = {
   fax: '',
   email: '',
   idMode: 'Manual ID',
-  prefix: '',
+  prefix: 'TM',
   nextNumber: 1,
   padLength: 6,
   autoStart: false,
@@ -72,7 +71,22 @@ export default function Settings() {
       workspaceService.list('users'),
       workspaceService.getTemplates(),
     ]).then(([settings, userResult, templateResult]) => {
-      setData({ ...defaults, ...(settings.data || {}) })
+      const s = settings.data || {}
+      const resolvedIdMode = s.idMode ?? s.id_mode ?? defaults.idMode
+      const resolvedPrefix =
+        s.prefix !== undefined && s.prefix !== null && String(s.prefix).trim() !== ''
+          ? s.prefix
+          : resolvedIdMode === 'Manual ID'
+            ? 'TM'
+            : defaults.prefix
+      setData({
+        ...defaults,
+        ...s,
+        idMode: resolvedIdMode,
+        prefix: resolvedPrefix,
+        nextNumber: s.nextNumber ?? s.next_number ?? defaults.nextNumber,
+        padLength: s.padLength ?? s.pad_length ?? defaults.padLength,
+      })
       setUsers(userResult.data || [])
       setTemplates(templateResult.data || [])
     })
@@ -84,7 +98,16 @@ export default function Settings() {
   }
 
   const save = async () => {
-    await workspaceService.saveSettings(data)
+    const resolvedPrefix = data.idMode === 'Manual ID' ? (String(data.prefix || '').trim() || 'TM') : data.prefix
+    const payload = {
+      ...data,
+      prefix: resolvedPrefix,
+      id_mode: data.idMode,
+      next_number: data.nextNumber,
+      pad_length: data.padLength,
+    }
+    await workspaceService.saveSettings(payload)
+    setData((prev) => ({ ...prev, prefix: resolvedPrefix }))
     setSaved(true)
     setTimeout(() => setSaved(false), 1800)
   }
@@ -109,7 +132,7 @@ export default function Settings() {
       {tab === 'Patient ID' && <PatientId data={data} setData={setData} />}
       {tab === 'Preferences' && <Preferences data={data} setData={setData} />}
       {tab === 'Report configuration' && <ReportConfig data={data} setData={setData} />}
-      {tab === 'Rule of Three' && <RuleOfThree templates={templates} setTemplates={setTemplates} />}
+
       {tab === 'Z-Score References' && <ZScoreReferences />}
     </Workspace>
   )
@@ -366,9 +389,10 @@ function Sonographers({ users, setUsers }) {
 }
 
 function PatientId({ data, setData }) {
+  const manualPrefix = String(data.prefix || 'TM').trim() || 'TM'
   const preview =
     data.idMode === 'Manual ID'
-      ? 'User should enter manually'
+      ? `Manual entry with prefix "${manualPrefix}" (e.g. ${manualPrefix}1001234)`
       : `${data.prefix || ''}${String(data.nextNumber || 1).padStart(Number(data.padLength) || 1, '0')}`
 
   return (
@@ -386,7 +410,13 @@ function PatientId({ data, setData }) {
               <input
                 type="radio"
                 checked={data.idMode === mode}
-                onChange={() => setData({ ...data, idMode: mode })}
+                onChange={() =>
+                  setData({
+                    ...data,
+                    idMode: mode,
+                    ...(mode === 'Manual ID' ? { prefix: 'TM' } : {}),
+                  })
+                }
               />
               {mode}
             </label>

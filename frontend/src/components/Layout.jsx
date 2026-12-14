@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { ArrowLeftRight, Check, ChevronDown, Mail, Shield, Stethoscope, ClipboardList } from 'lucide-react'
 import Sidebar from './Sidebar'
-import GlobalSearch from './GlobalSearch'
 import NotificationDropdown from './NotificationDropdown'
 import { getCurrentUser, switchRole } from '../api/authService'
 
@@ -163,11 +162,6 @@ function Layout({ children }) {
                   })}
                 </div>
               )}
-            </div>
-
-            {/* Global Search Component */}
-            <div className="w-56 sm:w-72 md:w-80">
-              <GlobalSearch />
             </div>
 
             {/* Interactive Notification Bell Dropdown */}

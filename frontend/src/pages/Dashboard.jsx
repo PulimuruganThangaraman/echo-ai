@@ -23,6 +23,7 @@ import {
 import { scanService } from '../api/scanService'
 import { patientService } from '../api/patientService'
 import { getCurrentUser } from '../api/authService'
+import { formatPatientAge } from '../data/locationData'
 
 const scanRoutes = {
   'Adult Echo': '/adult-echo-report',
@@ -78,9 +79,10 @@ const formatPatientName = (patient) => {
 
 const formatDemographics = (patient) => {
   if (!patient) return '—'
-  const age = patient.age ?? ''
+  const age = formatPatientAge(patient)
   const gender = String(patient.gender || '').trim().charAt(0).toUpperCase()
-  return `${age}${gender}` || '—'
+  if (age && gender) return `${age} · ${gender}`
+  return age || gender || '—'
 }
 
 const formatScanDate = (value) => {

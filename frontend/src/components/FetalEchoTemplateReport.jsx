@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react'
 import { Printer, Edit, Eye, CheckCircle2, ArrowLeft } from 'lucide-react'
+import { formatPatientAge } from '../data/locationData'
 
 // Value empty check helper: distinguishes actual values (0, '0', false, 'No') from missing values
 function isEmptyValue(val) {
@@ -102,8 +103,12 @@ export default function FetalEchoTemplateReport({
   const patientIdVal = p.patient_id || d.patientDisplayId || d.patient_id || patientId
   const resolvedPatientId = isEmptyValue(patientIdVal) ? '' : String(patientIdVal).trim()
 
-  const rawAge = p.age ?? d.age
-  const age = isEmptyValue(rawAge) ? '' : `${rawAge} ${p.age_unit || 'Years'}`
+  const rawDate = v.visit_date || d.visitDate || d.visit_date || d.created_at
+  const computedAge = formatPatientAge(
+    { dob: p.dob || d.dob, age: p.age ?? d.age, age_unit: p.age_unit || d.age_unit },
+    rawDate
+  )
+  const age = isEmptyValue(computedAge) ? '' : computedAge
   const gender = isEmptyValue(p.gender || d.gender) ? '' : String(p.gender || d.gender).trim()
   const ageSex = (age && gender) ? `${age} / ${gender}` : (age || gender || '')
 
@@ -111,7 +116,6 @@ export default function FetalEchoTemplateReport({
   const visitNo = isEmptyValue(visitNoVal) ? '' : String(visitNoVal).trim()
 
   let visitDate = ''
-  const rawDate = v.visit_date || d.visitDate || d.visit_date || d.created_at
   if (!isEmptyValue(rawDate)) {
     try {
       const parsed = new Date(rawDate)
@@ -732,28 +736,41 @@ export default function FetalEchoTemplateReport({
                 <div className="bg-slate-100/70 border-b border-slate-200 px-3.5 py-2">
                   <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Rate &amp; Rhythm</h3>
                 </div>
-                <table className="w-full border-collapse text-left text-xs">
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {!isEmptyValue(fhrDisplay) && (
-                      <tr className="bg-white">
-                        <td className="py-2 px-4 font-medium text-slate-900">Heart Rate</td>
-                        <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
-                      </tr>
-                    )}
-                    {!isEmptyValue(rhythmVal) && (
-                      <tr className="bg-slate-50/40">
-                        <td className="py-2 px-4 font-medium text-slate-900">Rhythm</td>
-                        <td className="py-2 px-4 w-52">{fmtValue(rhythmVal)}</td>
-                      </tr>
-                    )}
-                    {!isEmptyValue(rhythmCommentsVal) && (
-                      <tr className="bg-white">
-                        <td className="py-2 px-4 font-medium text-slate-900">Rhythm Comments</td>
-                        <td className="py-2 px-4 whitespace-pre-line">{rhythmCommentsVal}</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                {isEmptyValue(rhythmCommentsVal) && !isEmptyValue(fhrDisplay) && !isEmptyValue(rhythmVal) ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 text-xs">
+                    <div className="flex items-center justify-between gap-3 px-4 py-2 bg-white sm:border-r print:border-r border-slate-100">
+                      <span className="font-medium text-slate-900">Heart Rate</span>
+                      <span>{fmtValue(fhrDisplay)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-4 py-2 bg-white border-t sm:border-t-0 print:border-t-0 border-slate-100">
+                      <span className="font-medium text-slate-900">Rhythm</span>
+                      <span>{fmtValue(rhythmVal)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <table className="w-full border-collapse text-left text-xs">
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {!isEmptyValue(fhrDisplay) && (
+                        <tr className="bg-white">
+                          <td className="py-2 px-4 font-medium text-slate-900">Heart Rate</td>
+                          <td className="py-2 px-4 w-52">{fmtValue(fhrDisplay)}</td>
+                        </tr>
+                      )}
+                      {!isEmptyValue(rhythmVal) && (
+                        <tr className="bg-slate-50/40">
+                          <td className="py-2 px-4 font-medium text-slate-900">Rhythm</td>
+                          <td className="py-2 px-4 w-52">{fmtValue(rhythmVal)}</td>
+                        </tr>
+                      )}
+                      {!isEmptyValue(rhythmCommentsVal) && (
+                        <tr className="bg-white">
+                          <td className="py-2 px-4 font-medium text-slate-900">Rhythm Comments</td>
+                          <td className="py-2 px-4 whitespace-pre-line">{rhythmCommentsVal}</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
               </div>
             )}
 
@@ -986,34 +1003,67 @@ function EchoSubsection({ title, items }) {
       <div className="bg-slate-100/70 border-b border-slate-200 px-3.5 py-2">
         <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">{title}</h3>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full table-fixed border-collapse text-left text-xs">
-          <colgroup>
-            <col style={{ width: '36%' }} />
-            <col style={{ width: '22%' }} />
-            <col style={{ width: '42%' }} />
-          </colgroup>
-          <thead className="print:hidden">
-            <tr className="border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase bg-slate-50/50">
-              <th className="py-1.5 px-3.5 align-top">Parameter</th>
-              <th className="py-1.5 px-3.5 align-top">Finding</th>
-              <th className="py-1.5 px-3.5 align-top">{hasAnyComment ? 'Comments' : ''}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {populatedItems.map((item, idx) => (
-              <tr
+      {!hasAnyComment ? (
+        <div
+          className={`grid text-xs ${
+            populatedItems.length >= 2
+              ? 'grid-cols-1 sm:grid-cols-2 print:grid-cols-2'
+              : 'grid-cols-1'
+          }`}
+        >
+          {populatedItems.map((item, idx) => {
+            const pairRowIndex = Math.floor(idx / 2)
+            const isOddPair = populatedItems.length >= 2 ? pairRowIndex % 2 === 1 : idx % 2 === 1
+            return (
+              <div
                 key={idx}
-                className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}
+                className={`flex items-center justify-between gap-3 px-3.5 py-2 border-b border-slate-100 ${
+                  populatedItems.length >= 2 ? 'sm:odd:border-r print:odd:border-r sm:odd:border-slate-100 print:odd:border-slate-100' : ''
+                } ${isOddPair ? 'bg-slate-50/30' : 'bg-white'}`}
               >
-                <td className="py-2 px-3.5 align-top font-medium text-slate-900 break-words">{item.label}</td>
-                <td className="py-2 px-3.5 align-top">{fmtEchoVal(item.val)}</td>
-                <td className="py-2 px-3.5 align-top break-words">{hasAnyComment ? fmtEchoComment(item.comment) : null}</td>
+                <span className="font-medium text-slate-900 break-words">{item.label}</span>
+                <span className="shrink-0 text-right">{fmtEchoVal(item.val)}</span>
+              </div>
+            )
+          })}
+          {populatedItems.length >= 2 && populatedItems.length % 2 === 1 && (
+            <div
+              className={`hidden sm:block print:block px-3.5 py-2 border-b border-slate-100 ${
+                Math.floor((populatedItems.length - 1) / 2) % 2 === 1 ? 'bg-slate-50/30' : 'bg-white'
+              }`}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full table-fixed border-collapse text-left text-xs">
+            <colgroup>
+              <col style={{ width: '36%' }} />
+              <col style={{ width: '22%' }} />
+              <col style={{ width: '42%' }} />
+            </colgroup>
+            <thead className="print:hidden">
+              <tr className="border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase bg-slate-50/50">
+                <th className="py-1.5 px-3.5 align-top">Parameter</th>
+                <th className="py-1.5 px-3.5 align-top">Finding</th>
+                <th className="py-1.5 px-3.5 align-top">Comments</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {populatedItems.map((item, idx) => (
+                <tr
+                  key={idx}
+                  className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}
+                >
+                  <td className="py-2 px-3.5 align-top font-medium text-slate-900 break-words">{item.label}</td>
+                  <td className="py-2 px-3.5 align-top">{fmtEchoVal(item.val)}</td>
+                  <td className="py-2 px-3.5 align-top break-words">{fmtEchoComment(item.comment)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

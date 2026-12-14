@@ -15,6 +15,7 @@ import {
   Building,
 } from 'lucide-react'
 import { referralDoctorService } from '../api/referralDoctorService'
+import { formatPatientAge } from '../data/locationData'
 
 /**
  * Modal to view, generate, edit, and print Referral Letters for a patient.
@@ -69,7 +70,7 @@ export default function ReferralLetterModal({
       day: 'numeric',
     })
 
-    const ageStr = patient?.age ? `${patient.age} ${patient.age_unit || 'Years'}` : ''
+    const ageStr = formatPatientAge(patient)
     const genderStr = patient?.gender || ''
     const ind = report.indication || report.diagnosis || 'Cardiovascular assessment'
     const imp =
