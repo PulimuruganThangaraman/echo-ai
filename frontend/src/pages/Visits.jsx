@@ -1002,26 +1002,28 @@ export default function Visits() {
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Report template
-                    </label>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-                      value={visitData.report_template_id}
-                      onChange={(e) => {
-                        setVisitData((prev) => ({
-                          ...prev,
-                          report_template_id: e.target.value,
-                        }))
-                      }}
-                    >
-                      <option value="">Select template</option>
-                      <option value="Adult Echo">Adult Echo</option>
-                      <option value="Fetal Echo">Fetal Echo</option>
-                      <option value="Pediatric Echo">Pediatric Echo</option>
-                    </select>
-                  </div>
+                  {!currentUser.isFrontDesk && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Report template
+                      </label>
+                      <select
+                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                        value={visitData.report_template_id}
+                        onChange={(e) => {
+                          setVisitData((prev) => ({
+                            ...prev,
+                            report_template_id: e.target.value,
+                          }))
+                        }}
+                      >
+                        <option value="">Select template</option>
+                        <option value="Adult Echo">Adult Echo</option>
+                        <option value="Fetal Echo">Fetal Echo</option>
+                        <option value="Pediatric Echo">Pediatric Echo</option>
+                      </select>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="md:col-span-2">
@@ -1271,12 +1273,9 @@ export default function Visits() {
             <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
               <tr>
                 <th className="py-3 px-3 w-12 text-center">#</th>
-                <th className="py-3 px-4 min-w-[200px]">Patient Details</th>
-                <th className="py-3 px-4 min-w-[170px]">Appointment Date & Time</th>
-                <th className="py-3 px-4 min-w-[160px]">Scan / Appointment Type</th>
-                <th className="py-3 px-4 min-w-[180px]">Referral Doctor / Hospital</th>
-                <th className="py-3 px-4 min-w-[200px]">Clinical Notes / Indication</th>
-                <th className="py-3 px-4 text-right min-w-[140px]">Actions</th>
+                <th className="py-3 px-4 min-w-[260px]">Patient Details</th>
+                <th className="py-3 px-4 min-w-[200px]">Scan / Appointment Type</th>
+                <th className="py-3 px-4 text-right min-w-[160px]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1314,38 +1313,9 @@ export default function Visits() {
                       </div>
                     </td>
 
-                    {/* Appointment Date & Time */}
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-slate-800">
-                        {visit.dateInfo.text}
-                      </div>
-                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                        <Clock className="h-3 w-3 text-slate-400" />
-                        <span>{visit.dateInfo.time}</span>
-                        {getTimingBadge(visit.dateInfo)}
-                      </div>
-                    </td>
-
                     {/* Scan / Appointment Type */}
                     <td className="py-3.5 px-4">
                       {getScanBadge(visit.scanType, visit.isConsultation)}
-                    </td>
-
-                    {/* Referral Doctor */}
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-slate-800 flex items-center gap-1.5">
-                        <Users className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate max-w-[200px]" title={visit.referral_doctor || 'Self'}>
-                          {visit.referral_doctor || 'Self'}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* Notes */}
-                    <td className="py-3.5 px-4">
-                      <p className="text-slate-600 line-clamp-2 max-w-[240px]" title={visit.notes || visit.diagnosis || '—'}>
-                        {visit.notes || visit.diagnosis || '—'}
-                      </p>
                     </td>
 
                     {/* Actions */}

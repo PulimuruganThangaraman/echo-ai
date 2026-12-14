@@ -7,7 +7,6 @@ import {
   Filter,
   Search,
   Trash2,
-  ArrowUpDown,
   Calendar,
   UserPlus,
 } from 'lucide-react'
@@ -217,42 +216,12 @@ export default function Patients() {
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/50 text-slate-400 font-bold uppercase tracking-wider text-[11px]">
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>PATIENT ID</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>NAME</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>DISCIPLINE</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>GENDER</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>AGE</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>PHONE</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
+                <th className="py-3 px-4">PATIENT ID</th>
+                <th className="py-3 px-4">NAME</th>
+                <th className="py-3 px-4">DISCIPLINE</th>
+                <th className="py-3 px-4">GENDER</th>
+                <th className="py-3 px-4">AGE</th>
+                <th className="py-3 px-4">PHONE</th>
                 <th className="py-3 px-4 text-center">ACTIONS</th>
               </tr>
             </thead>

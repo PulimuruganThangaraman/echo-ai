@@ -804,8 +804,8 @@ function NewPatient() {
                   </div>
                 )}
 
-                {/* Form Row: Visit date and time, Scan type, Report template, Referral Doctor / Institute, Visit notes, Add visit button */}
-                <div className="grid gap-3 border-b border-slate-200 bg-slate-50 p-4 xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end">
+                {/* Form Row: Visit date and time, Scan type, Report template (non-FrontDesk), Referral Doctor / Institute, Visit notes, Add visit button */}
+                <div className={`grid gap-3 border-b border-slate-200 bg-slate-50 p-4 ${currentUser.isFrontDesk ? 'xl:grid-cols-[180px_170px_1.4fr_1fr_auto]' : 'xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto]'} md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end`}>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       Visit date and time *
@@ -849,26 +849,28 @@ function NewPatient() {
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Report template
-                    </label>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-                      value={newVisitInput.report_template_id}
-                      onChange={(e) => {
-                        setNewVisitInput((prev) => ({
-                          ...prev,
-                          report_template_id: e.target.value,
-                        }))
-                      }}
-                    >
-                      <option value="">Select template</option>
-                      <option value="Adult Echo">Adult Echo</option>
-                      <option value="Fetal Echo">Fetal Echo</option>
-                      <option value="Pediatric Echo">Pediatric Echo</option>
-                    </select>
-                  </div>
+                  {!currentUser.isFrontDesk && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Report template
+                      </label>
+                      <select
+                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                        value={newVisitInput.report_template_id}
+                        onChange={(e) => {
+                          setNewVisitInput((prev) => ({
+                            ...prev,
+                            report_template_id: e.target.value,
+                          }))
+                        }}
+                      >
+                        <option value="">Select template</option>
+                        <option value="Adult Echo">Adult Echo</option>
+                        <option value="Fetal Echo">Fetal Echo</option>
+                        <option value="Pediatric Echo">Pediatric Echo</option>
+                      </select>
+                    </div>
+                  )}
 
                   <div className="min-w-[220px]">
                     <div className="flex items-center justify-between mb-1">

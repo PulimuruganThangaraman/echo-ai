@@ -136,6 +136,20 @@ function Sidebar() {
               <span>Sign out</span>
             </button>
           </form>
+
+          {!currentUser.isFrontDesk && (
+            <NavLink
+              to="/profile"
+              className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ${
+                isItemActive('/profile')
+                  ? 'bg-[#e6f4f1] text-[#0f5449] font-bold shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+              }`}
+            >
+              <User className="h-4 w-4" />
+              <span>Doctor Profile</span>
+            </NavLink>
+          )}
         </nav>
       </div>
     </aside>

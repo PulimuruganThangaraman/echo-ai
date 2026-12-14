@@ -499,3 +499,38 @@ export function formatPatientAge(patientOrAge, referenceDate = null) {
   return str ? `${str} Years` : ''
 }
 
+/**
+ * Format patient age for Preview Reports and PDFs using both years and months:
+ * e.g. "2 Years 5 Months", "0 Years 4 Months", "2 Years 0 Months".
+ * Calculated from DOB and the actual visit/report date when DOB is available.
+ */
+export function formatPatientAgeYearsAndMonths(patientOrAge, referenceDate = null) {
+  if (!patientOrAge) return ''
+  if (typeof patientOrAge === 'object') {
+    if (patientOrAge.dob) {
+      const parts = computeAgeParts(patientOrAge.dob, referenceDate || new Date())
+      if (parts) {
+        return `${parts.years} Years ${parts.months} Months`
+      }
+    }
+    const rawAge = patientOrAge.age
+    if (rawAge === undefined || rawAge === null || String(rawAge).trim() === '') return ''
+    const numericAge = Number(rawAge)
+    const unit = String(patientOrAge.age_unit || 'Years').trim().toLowerCase()
+    if (Number.isFinite(numericAge) && numericAge >= 0) {
+      if (unit === 'months' || unit === 'month' || unit === 'm') {
+        const yrs = Math.floor(numericAge / 12)
+        const mos = Math.floor(numericAge % 12)
+        return `${yrs} Years ${mos} Months`
+      }
+      if (unit === 'days' || unit === 'day' || unit === 'd') {
+        return '0 Years 0 Months'
+      }
+      return `${Math.floor(numericAge)} Years 0 Months`
+    }
+    return `${String(rawAge).trim()} Years 0 Months`
+  }
+  const str = String(patientOrAge).trim()
+  return str ? `${str} Years 0 Months` : ''
+}
+

@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react'
 import { Printer, Edit, Eye, CheckCircle2, ArrowLeft } from 'lucide-react'
-import { formatPatientAge } from '../data/locationData'
+import { formatPatientAgeYearsAndMonths } from '../data/locationData'
 
 // Value empty check helper: distinguishes actual values (0, '0', false, 'No') from missing values
 function isEmptyValue(val) {
@@ -104,7 +104,7 @@ export default function FetalEchoTemplateReport({
   const resolvedPatientId = isEmptyValue(patientIdVal) ? '' : String(patientIdVal).trim()
 
   const rawDate = v.visit_date || d.visitDate || d.visit_date || d.created_at
-  const computedAge = formatPatientAge(
+  const computedAge = formatPatientAgeYearsAndMonths(
     { dob: p.dob || d.dob, age: p.age ?? d.age, age_unit: p.age_unit || d.age_unit },
     rawDate
   )

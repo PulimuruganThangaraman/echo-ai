@@ -21,7 +21,7 @@ import ReportConfigModal from '../components/ReportConfigModal'
 import SearchableSelect from '../components/SearchableSelect'
 import ExistingScansModal from '../components/ExistingScansModal'
 import ReferralLetterModal from '../components/ReferralLetterModal'
-import { formatPatientAge } from '../data/locationData'
+import { formatPatientAgeYearsAndMonths } from '../data/locationData'
 
 const mainTabs = [
   { id: 'scan', label: 'Scan' },
@@ -1116,7 +1116,7 @@ function getDoctorProfile(consultantName) {
 
 function PatientHeaderTable({ patient, visitId, visitDate }) {
   const patientName = getPatientName(patient) || 'Master Reyansh Hegde'
-  const ageStr = formatPatientAge(patient, visitDate || patient?.visit_date) || '16 Years'
+  const ageStr = formatPatientAgeYearsAndMonths(patient, visitDate || patient?.visit_date) || '16 Years 0 Months'
   const ageSex = `${ageStr} / ${patient?.gender || 'M'}`
   const patientId = patient?.patient_id || 'TM000099'
   const visitNo = visitId || '1'
@@ -1157,7 +1157,7 @@ function ReportPreviewModal({ report, updateReport, patient, visitId, onClose })
   const ed = report.echo_details || {}
 
   const patientName = getPatientName(patient) || 'Master Reyansh Hegde'
-  const ageStr = formatPatientAge(patient, patient?.visit_date) || '16 Years'
+  const ageStr = formatPatientAgeYearsAndMonths(patient, report?.visit_date || patient?.visit_date) || '16 Years 0 Months'
   const ageSex = `${ageStr} / ${patient?.gender || 'M'}`
   const patientId = patient?.patient_id || 'TM000099'
   const visitNo = visitId || '1'
