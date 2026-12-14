@@ -37,6 +37,7 @@ import {
   calculateAgeForUnit,
   COUNTRY_DIAL_CODES,
 } from '../data/locationData'
+import { suggestScanTypeFromAge } from '../utils/scanTypeSuggestion'
 
 function NewPatient() {
   const navigate = useNavigate()
@@ -71,6 +72,7 @@ function NewPatient() {
   })
 
   const [formErrors, setFormErrors] = useState({})
+  const [hasSubmitted, setHasSubmitted] = useState(false)
   const [visitFormError, setVisitFormError] = useState('')
   const [visits, setVisits] = useState([])
   const [templates, setTemplates] = useState([])
@@ -80,7 +82,30 @@ function NewPatient() {
   const [zipLookupStatus, setZipLookupStatus] = useState('')
   const [showVisitLinkedMsg, setShowVisitLinkedMsg] = useState(false)
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
+  const [patientIdConfig, setPatientIdConfig] = useState({ idMode: 'Manual ID', prefix: 'TM' })
   const visitLinkedMsgTimerRef = useRef(null)
+
+  useEffect(() => {
+    workspaceService.getSettings()
+      .then((res) => {
+        const s = res?.data || {}
+        const idMode = s.id_mode || s.idMode || 'Manual ID'
+        const rawPrefix = s.prefix !== undefined && s.prefix !== null ? String(s.prefix).trim() : ''
+        const prefix = (idMode === 'Manual ID' ? (rawPrefix || 'TM') : rawPrefix).toUpperCase()
+        setPatientIdConfig({ idMode, prefix: prefix || 'TM' })
+        if (idMode !== 'Manual ID') {
+          workspaceService.getNextPatientId()
+            .then((nextRes) => {
+              const generatedId = nextRes?.data?.patient_id
+              if (generatedId) {
+                setFormData((prev) => (prev.patient_id ? prev : { ...prev, patient_id: generatedId }))
+              }
+            })
+            .catch(() => {})
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -108,6 +133,20 @@ function NewPatient() {
     referral_doctor: '',
     notes: '',
   })
+  const [scanTypeManuallySelected, setScanTypeManuallySelected] = useState(false)
+
+  const applyAgeBasedScanTypeSuggestion = useCallback((nextAge, nextUnit) => {
+    const suggested = suggestScanTypeFromAge(nextAge, nextUnit)
+    if (!suggested || scanTypeManuallySelected) return
+    setNewVisitInput((prev) => {
+      if (prev.scan_type === 'Fetal Echo' || prev.scan_type === suggested) return prev
+      return {
+        ...prev,
+        scan_type: suggested,
+        report_template_id: '',
+      }
+    })
+  }, [scanTypeManuallySelected])
 
   const countries = Object.keys(COUNTRY_DIAL_CODES)
   const availableStates = getStatesForCountry(formData.country)
@@ -176,50 +215,60 @@ function NewPatient() {
   useEffect(() => {
     workspaceService.getTemplates()
       .then((res) => {
-        const tList = res.data || []
-        setTemplates(tList)
-        setNewVisitInput((prev) => {
-          if (!prev.report_template_id && prev.scan_type) {
-            const matched = tList.find(
-              (t) =>
-                (t.scan_type && t.scan_type.toLowerCase() === prev.scan_type.toLowerCase()) ||
-                (t.title && t.title.toLowerCase().includes(prev.scan_type.toLowerCase())) ||
-                (t.name && t.name.toLowerCase().includes(prev.scan_type.toLowerCase()))
-            )
-            if (matched) {
-              return { ...prev, report_template_id: String(matched.id) }
-            }
-          }
-          return prev
-        })
+        setTemplates(res.data || [])
       })
       .catch(() => setTemplates([]))
   }, [])
 
+  const requiredFieldMessages = {
+    salutation: 'Salutation is required',
+    first_name: 'First Name is required',
+    last_name: 'Parent / Spouse Name is required',
+    dob: 'Date of Birth is required',
+    gender: 'Gender is required',
+    street: 'Street Address is required',
+    country: 'Country is required',
+    state: 'State is required',
+  }
+
+  const syncFieldError = useCallback((field, value, submitted) => {
+    const hasValue = String(value ?? '').trim().length > 0
+    setFormErrors((prev) => {
+      if (hasValue) {
+        if (!prev[field]) return prev
+        const next = { ...prev }
+        delete next[field]
+        return next
+      }
+      if (submitted && requiredFieldMessages[field]) {
+        if (prev[field] === requiredFieldMessages[field]) return prev
+        return { ...prev, [field]: requiredFieldMessages[field] }
+      }
+      return prev
+    })
+  }, [])
+
   const updateFormField = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
-    if (formErrors[field]) {
-      setFormErrors((prev) => {
-        const next = { ...prev }
-        delete next[field]
-        return next
-      })
+    syncFieldError(field, value, hasSubmitted)
+    if (field === 'age') {
+      applyAgeBasedScanTypeSuggestion(value, formData.age_unit)
     }
     if (visitFormError) setVisitFormError('')
   }
 
-  const clearFieldError = (field) => {
-    if (formErrors[field]) {
-      setFormErrors((prev) => {
-        const next = { ...prev }
-        delete next[field]
-        return next
-      })
-    }
-    if (visitFormError) setVisitFormError('')
-  }
+  const clearFieldError = useCallback((field) => {
+    setFormErrors((prev) => {
+      if (!prev[field]) return prev
+      const next = { ...prev }
+      delete next[field]
+      return next
+    })
+    setVisitFormError('')
+  }, [])
 
   const validatePatientInfo = () => {
+    setHasSubmitted(true)
     const errors = {}
     if (!formData.salutation?.trim()) errors.salutation = 'Salutation is required'
     if (!formData.patient_id?.trim()) {
@@ -228,10 +277,13 @@ function NewPatient() {
       const pid = formData.patient_id.trim()
       const isAlphanumeric = /^[a-zA-Z0-9]+$/.test(pid)
       const hasDigit = /\d/.test(pid)
+      const manualPrefix = (patientIdConfig.prefix || 'TM').toUpperCase()
       if (!isAlphanumeric) {
         errors.patient_id = 'Patient ID must be strictly alphanumeric (letters and numbers only, no special characters)'
+      } else if (patientIdConfig.idMode === 'Manual ID' && !pid.toUpperCase().startsWith(manualPrefix)) {
+        errors.patient_id = `Patient ID must start with "${manualPrefix}" (e.g. ${manualPrefix}1001234)`
       } else if (!hasDigit) {
-        errors.patient_id = 'Patient ID cannot be alphabets only. It must contain numbers (e.g. 1001234 or PAT1001234)'
+        errors.patient_id = `Patient ID cannot be alphabets only. It must contain numbers (e.g. ${manualPrefix}1001234)`
       }
     }
     if (!formData.first_name?.trim()) errors.first_name = 'First Name is required'
@@ -242,7 +294,7 @@ function NewPatient() {
     if (!formData.country?.trim()) errors.country = 'Country is required'
     if (!formData.state?.trim()) errors.state = 'State is required'
     if (!formData.mobile?.trim() && !formData.phone1?.trim()) {
-      errors.mobile = 'Mobile number (Primary phone) is required'
+      errors.mobile = 'Primary Number is required'
     }
 
     setFormErrors(errors)
@@ -251,25 +303,28 @@ function NewPatient() {
 
   const handleDobChange = useCallback((dob) => {
     const calculated = calculateAgeWithUnit(dob)
+    const nextUnit = calculated.unit || formData.age_unit || 'Years'
     setFormData(prev => ({
       ...prev,
       dob,
       age: calculated.age,
       age_unit: calculated.unit || prev.age_unit || 'Years'
     }))
-    clearFieldError('dob')
-  }, [])
+    applyAgeBasedScanTypeSuggestion(calculated.age, nextUnit)
+    syncFieldError('dob', dob, hasSubmitted)
+  }, [applyAgeBasedScanTypeSuggestion, formData.age_unit, hasSubmitted, syncFieldError])
 
   const handleCountryChange = useCallback((country) => {
     setFormData(prev => ({ ...prev, country, state: '', district_city: '' }))
     setZipLookupStatus('')
-    clearFieldError('country')
-  }, [])
+    syncFieldError('country', country, hasSubmitted)
+    syncFieldError('state', '', hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleStateChange = useCallback((state) => {
     setFormData(prev => ({ ...prev, state, district_city: '' }))
-    clearFieldError('state')
-  }, [])
+    syncFieldError('state', state, hasSubmitted)
+  }, [hasSubmitted, syncFieldError])
 
   const handleZipChange = useCallback((zip) => {
     setFormData(prev => ({ ...prev, zip_code: zip }))
@@ -439,10 +494,17 @@ function NewPatient() {
                         className={getInputClass('patient_id')}
                         value={formData.patient_id}
                         onChange={(e) => {
-                          const sanitized = e.target.value.replace(/[^a-zA-Z0-9]/g, '')
+                          let sanitized = e.target.value.replace(/[^a-zA-Z0-9]/g, '')
+                          const manualPrefix = (patientIdConfig.prefix || 'TM').toUpperCase()
+                          if (
+                            patientIdConfig.idMode === 'Manual ID' &&
+                            sanitized.toUpperCase().startsWith(manualPrefix)
+                          ) {
+                            sanitized = manualPrefix + sanitized.slice(manualPrefix.length)
+                          }
                           updateFormField('patient_id', sanitized)
                         }}
-                        placeholder="e.g. PAT1001234 or 1001234"
+                        placeholder={`e.g. ${(patientIdConfig.prefix || 'TM').toUpperCase()}1001234`}
                       />
                       {formErrors.patient_id && (
                         <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.patient_id}</p>
@@ -525,6 +587,7 @@ function NewPatient() {
                             const newUnit = e.target.value;
                             const newAge = formData.dob ? calculateAgeForUnit(formData.dob, newUnit) : formData.age;
                             setFormData({ ...formData, age_unit: newUnit, age: newAge });
+                            applyAgeBasedScanTypeSuggestion(newAge, newUnit);
                           }}
                         >
                           <option value="Years">Years</option>
@@ -662,9 +725,9 @@ function NewPatient() {
                   </h2>
                 </div>
                 <div className="p-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
-                      <label className={labelClass}>Mobile * <span className="text-xs text-slate-500 font-normal">(Primary phone)</span></label>
+                      <label className={labelClass}>Primary Number *</label>
                       <div className="flex gap-1" id="field-mobile">
                         {dialCode && <span className="flex items-center px-2.5 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-700 whitespace-nowrap select-none">{dialCode}</span>}
                         <input
@@ -672,7 +735,7 @@ function NewPatient() {
                           className={`${getInputClass('mobile')} flex-1`}
                           value={formData.mobile}
                           onChange={(e) => updateFormField('mobile', e.target.value)}
-                          placeholder="Mobile number"
+                          placeholder="Primary number"
                         />
                       </div>
                       {formErrors.mobile && (
@@ -680,56 +743,15 @@ function NewPatient() {
                       )}
                     </div>
                     <div>
-                      <label className={labelClass}>Phone 1</label>
-                      <input type="tel" className={inputClass} value={formData.phone1} onChange={(e) => updateFormField('phone1', e.target.value)} placeholder="Phone 1" />
+                      <label className={labelClass}>Alternate Number</label>
+                      <input type="tel" className={inputClass} value={formData.phone1} onChange={(e) => updateFormField('phone1', e.target.value)} placeholder="Alternate number" />
                     </div>
                     <div>
-                      <label className={labelClass}>Phone 2</label>
-                      <input type="tel" className={inputClass} value={formData.phone2} onChange={(e) => setFormData({ ...formData, phone2: e.target.value })} placeholder="Phone 2" />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Fax</label>
-                      <input type="text" className={inputClass} value={formData.fax} onChange={(e) => setFormData({ ...formData, fax: e.target.value })} placeholder="Fax" />
-                    </div>
-                    <div className="md:col-span-2">
                       <label className={labelClass}>Email</label>
                       <div className="relative">
                         <input type="email" className={`${inputClass} pl-10`} value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} placeholder="Email address" />
                         <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                       </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Additional Information */}
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
-                  <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                    <Building className="w-4 h-4 text-teal-600" /> Additional Information
-                  </h2>
-                </div>
-                <div className="p-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className={labelClass}>Aadhaar No</label>
-                      <input
-                        type="text"
-                        className={inputClass}
-                        value={formData.aadhaar_no}
-                        onChange={(e) => setFormData({ ...formData, aadhaar_no: e.target.value })}
-                        placeholder="XXXX XXXX XXXX"
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>ABHA No</label>
-                      <input
-                        type="text"
-                        className={inputClass}
-                        value={formData.abha_no}
-                        onChange={(e) => setFormData({ ...formData, abha_no: e.target.value })}
-                        placeholder="14-digit ABHA Number"
-                      />
                     </div>
                   </div>
                 </div>
@@ -782,8 +804,8 @@ function NewPatient() {
                   </div>
                 )}
 
-                {/* Form Row: Visit date and time, Scan type, Report template, Referral Doctor / Institute, Visit notes, Add visit button */}
-                <div className="grid gap-3 border-b border-slate-200 bg-slate-50 p-4 xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end">
+                {/* Form Row: Visit date and time, Scan type, Report template (non-FrontDesk), Referral Doctor / Institute, Visit notes, Add visit button */}
+                <div className={`grid gap-3 border-b border-slate-200 bg-slate-50 p-4 ${currentUser.isFrontDesk ? 'xl:grid-cols-[180px_170px_1.4fr_1fr_auto]' : 'xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto]'} md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end`}>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       Visit date and time *
@@ -798,24 +820,26 @@ function NewPatient() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Scan type
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-slate-600">
+                        Scan type
+                      </label>
+                      {suggestScanTypeFromAge(formData.age, formData.age_unit) && newVisitInput.scan_type !== 'Fetal Echo' && (
+                        <span className="text-[11px] font-medium text-teal-700">
+                          Suggested: {suggestScanTypeFromAge(formData.age, formData.age_unit)}
+                        </span>
+                      )}
+                    </div>
                     <select
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                       value={newVisitInput.scan_type}
                       onChange={(e) => {
                         const nextScanType = e.target.value
-                        const matchingTmpl = templates.find(
-                          (t) =>
-                            (t.scan_type && t.scan_type.toLowerCase() === nextScanType.toLowerCase()) ||
-                            (t.title && t.title.toLowerCase().includes(nextScanType.toLowerCase())) ||
-                            (t.name && t.name.toLowerCase().includes(nextScanType.toLowerCase()))
-                        )
+                        setScanTypeManuallySelected(true)
                         setNewVisitInput((prev) => ({
                           ...prev,
                           scan_type: nextScanType,
-                          report_template_id: matchingTmpl ? String(matchingTmpl.id) : prev.report_template_id,
+                          report_template_id: '',
                         }))
                       }}
                     >
@@ -825,31 +849,28 @@ function NewPatient() {
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Report template
-                    </label>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-                      value={newVisitInput.report_template_id}
-                      onChange={(e) => {
-                        const tmplId = e.target.value
-                        const tmpl = templates.find((t) => String(t.id) === String(tmplId))
-                        setNewVisitInput((prev) => ({
-                          ...prev,
-                          report_template_id: tmplId,
-                          scan_type: tmpl?.scan_type || prev.scan_type,
-                        }))
-                      }}
-                    >
-                      <option value="">Select template</option>
-                      {templates.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.title || template.name || template.scan_type}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!currentUser.isFrontDesk && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Report template
+                      </label>
+                      <select
+                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                        value={newVisitInput.report_template_id}
+                        onChange={(e) => {
+                          setNewVisitInput((prev) => ({
+                            ...prev,
+                            report_template_id: e.target.value,
+                          }))
+                        }}
+                      >
+                        <option value="">Select template</option>
+                        <option value="Adult Echo">Adult Echo</option>
+                        <option value="Fetal Echo">Fetal Echo</option>
+                        <option value="Pediatric Echo">Pediatric Echo</option>
+                      </select>
+                    </div>
+                  )}
 
                   <div className="min-w-[220px]">
                     <div className="flex items-center justify-between mb-1">

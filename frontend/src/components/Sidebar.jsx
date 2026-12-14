@@ -6,7 +6,6 @@ import {
   Users,
   Calendar,
   ImageIcon,
-  Ruler,
   FileText,
   BarChart3,
   Cog,
@@ -37,18 +36,17 @@ function Sidebar() {
   // Front desk assistant has minimal access strictly limited to intake, search, and scheduling
   const navItems = currentUser.isFrontDesk
     ? [
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Home' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient Intake' },
         { path: '/patients', icon: Users, label: 'Patients Directory' },
         { path: '/visits', icon: Calendar, label: 'Appointments & Visits' },
       ]
     : [
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Home' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
         { path: '/visits', icon: Calendar, label: 'Visits & Appointments' },
         { path: '/images', icon: ImageIcon, label: 'Images' },
-        { path: '/measurements', icon: Ruler, label: 'Measurements' },
         { path: '/reports', icon: FileText, label: 'Reports' },
         // { path: '/analytics', icon: BarChart3, label: 'Analytics' }, // Removed for now per MOM feedback
         { path: '/settings', icon: Cog, label: 'Settings' },
@@ -138,6 +136,20 @@ function Sidebar() {
               <span>Sign out</span>
             </button>
           </form>
+
+          {!currentUser.isFrontDesk && (
+            <NavLink
+              to="/profile"
+              className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ${
+                isItemActive('/profile')
+                  ? 'bg-[#e6f4f1] text-[#0f5449] font-bold shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+              }`}
+            >
+              <User className="h-4 w-4" />
+              <span>Doctor Profile</span>
+            </NavLink>
+          )}
         </nav>
       </div>
     </aside>

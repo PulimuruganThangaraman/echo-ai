@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, FileDown, FileText, Mail, Plus, Printer, Save, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, CheckCircle2, FileDown, FileText, Mail, Pencil, Plus, Printer, Save, Sparkles, Trash2, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import SearchableSelect from '../components/SearchableSelect'
@@ -46,6 +46,7 @@ const emptyData = (type = 'Adult Echo') => ({
   disclaimer: 'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.',
   auditorComments: '',
   rhythm: 'Normal',
+  rhythmComments: '',
   imageColumns: '1',
   imageWidth: '600',
   imageHeight: '450',
@@ -116,6 +117,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [activeTab, setActiveTab] = useState(() => normalizeTabName(tabsByType[initialScanType]?.[0] || 'Echo details', initialScanType))
   const [data, setData] = useState(() => emptyData(initialScanType))
   const [errors, setErrors] = useState({})
+  const [saveError, setSaveError] = useState('')
+  const savingRef = useRef(false)
   const [reportId, setReportId] = useState('')
   const [patients, setPatients] = useState([])
   const [visits, setVisits] = useState([])
@@ -504,7 +507,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }))
   }
 
-  const validateReport = (checkImpression = false) => {
+  const validateReport = (checkImpression = false, scopeTab = null) => {
     const newErrors = {}
     if (!data.reportTitle || !String(data.reportTitle).trim()) {
       newErrors.reportTitle = 'Report title is required'
@@ -512,34 +515,83 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     if (!data.indication || !String(data.indication).trim()) {
       newErrors.indication = 'Indication is required'
     }
+    const validateNonNegativeKeys = (keys) => {
+      keys.forEach((fieldKey) => {
+        const raw = data[fieldKey]
+        if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+          const trimmed = String(raw).trim()
+          const num = Number(trimmed)
+          if (!Number.isNaN(num) && (num < 0 || trimmed.startsWith('-'))) {
+            newErrors[fieldKey] = 'Value must be 0 or greater'
+          }
+        }
+      })
+    }
+
     if (scanType === 'Fetal Echo') {
-      const hasLmp = Boolean(data.lmp && String(data.lmp).trim())
-      const hasEdd = Boolean(data.edd && String(data.edd).trim())
-      const hasEt = Boolean(data.etDate && String(data.etDate).trim())
-      if (!hasLmp && !hasEdd && !hasEt) {
-        const msg = 'At least one: LMP, EDD, or Embryo transfer date is required'
-        newErrors.lmp = msg
-        newErrors.edd = msg
-        newErrors.etDate = msg
+      if (!scopeTab || scopeTab === 'Gestation Details') {
+        const hasLmp = Boolean(data.lmp && String(data.lmp).trim())
+        const hasEdd = Boolean(data.edd && String(data.edd).trim())
+        const hasEt = Boolean(data.etDate && String(data.etDate).trim())
+        if (!hasLmp && !hasEdd && !hasEt) {
+          const msg = 'At least one: LMP, EDD, or Embryo transfer date is required'
+          newErrors.lmp = msg
+          newErrors.edd = msg
+          newErrors.etDate = msg
+        }
+        if (!data.fetuses || !String(data.fetuses).trim() || String(data.fetuses).trim().toLowerCase() === 'select') {
+          newErrors.fetuses = 'Number of fetuses is required'
+        }
+        validateNonNegativeKeys(['gaWeeks', 'gaDays'])
+      }
+
+      if (!scopeTab || scopeTab === 'Cardiac Biometry' || scopeTab === 'Cardiometry' || scopeTab === 'Biometry') {
+        validateNonNegativeKeys([
+          'bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference',
+          'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength',
+          'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus',
+          'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag',
+        ])
+      }
+
+      if (!scopeTab || scopeTab === 'Pulsed Doppler' || scopeTab === 'Doppler') {
+        validateNonNegativeKeys([
+          'mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax',
+          'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr',
+        ])
+        if (String(data.rhythm || 'Normal').toLowerCase() === 'abnormal') {
+          if (!data.rhythmComments || !String(data.rhythmComments).trim()) {
+            newErrors.rhythmComments = 'Rhythm comment is required when marked abnormal'
+          }
+        }
+      }
+
+      if (!scopeTab || scopeTab === 'M mode' || scopeTab === 'M-Mode') {
+        validateNonNegativeKeys(['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'])
       }
     }
 
     // Check all echo finding fields: if marked 'Abnormal', the comment is mandatory!
-    echoSections.forEach((section) => {
-      section.fields.forEach((field) => {
-        const val = data[field.key]
-        if (val && String(val).toLowerCase() === 'abnormal') {
-          const commentKey = `${field.key}Comment`
-          const commentVal = data[commentKey]
-          if (!commentVal || !String(commentVal).trim()) {
-            newErrors[commentKey] = `${field.label} comment is required when marked abnormal`
+    if (!scopeTab || scopeTab === 'Structural Details' || scopeTab === 'Echo details') {
+      echoSections.forEach((section) => {
+        section.fields.forEach((field) => {
+          const val = data[field.key]
+          if (val && String(val).toLowerCase() === 'abnormal') {
+            const commentKey = `${field.key}Comment`
+            const commentVal = data[commentKey]
+            if (!commentVal || !String(commentVal).trim()) {
+              newErrors[commentKey] = `${field.label} comment is required when marked abnormal`
+            }
           }
-        }
+        })
       })
-    })
+    }
 
     const isCompleted = data.reportDone === 'Completed' || data.reportCompleted
-    if (checkImpression || activeTab === 'Impression' || activeTab === 'Final Impression' || activeTab === 'Preview' || isCompleted) {
+    if (
+      (!scopeTab || scopeTab === 'Final Impression' || scopeTab === 'Impression') &&
+      (checkImpression || activeTab === 'Impression' || activeTab === 'Final Impression' || activeTab === 'Preview' || isCompleted)
+    ) {
       if (!data.primaryConsultant || !String(data.primaryConsultant).trim()) {
         newErrors.primaryConsultant = 'Primary consultant is required'
       }
@@ -567,21 +619,47 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   }
 
   const save = async (options = {}) => {
-    const { checkImpression = false } = options
-    const { isValid, errors: validationErrors } = validateReport(checkImpression)
+    if (savingRef.current) return false
+    const { checkImpression = false, scopeTab = null } = options
+    setSaveError('')
+    const { isValid, errors: validationErrors } = validateReport(checkImpression, scopeTab)
     if (!isValid) {
-      if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate) && scanType === 'Fetal Echo' && activeTab !== 'Gestation Details') {
-        setActiveTab('Gestation Details')
-      } else {
-        const hasEchoCommentError = Object.keys(validationErrors).some((k) => k.endsWith('Comment'))
-        if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
-          setActiveTab(scanType === 'Fetal Echo' ? 'Structural Details' : 'Echo details')
-        } else if ((validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
-          setActiveTab(scanType === 'Fetal Echo' ? 'Final Impression' : 'Impression')
+      const errorKeys = Object.keys(validationErrors)
+      const firstErrorMsg = validationErrors[errorKeys[0]] || 'Please resolve the highlighted validation errors.'
+      setSaveError(firstErrorMsg)
+      if (!scopeTab) {
+        if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate || validationErrors.fetuses) && scanType === 'Fetal Echo' && activeTab !== 'Gestation Details') {
+          setActiveTab('Gestation Details')
+        } else if (
+          scanType === 'Fetal Echo' &&
+          ['bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference', 'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength', 'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus', 'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag'].some((k) => validationErrors[k]) &&
+          activeTab !== 'Cardiac Biometry'
+        ) {
+          setActiveTab('Cardiac Biometry')
+        } else if (
+          scanType === 'Fetal Echo' &&
+          ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr', 'rhythmComments'].some((k) => validationErrors[k]) &&
+          activeTab !== 'Pulsed Doppler'
+        ) {
+          setActiveTab('Pulsed Doppler')
+        } else if (
+          scanType === 'Fetal Echo' &&
+          ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'].some((k) => validationErrors[k]) &&
+          activeTab !== 'M mode'
+        ) {
+          setActiveTab('M mode')
+        } else {
+          const hasEchoCommentError = errorKeys.some((k) => k.endsWith('Comment'))
+          if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
+            setActiveTab(scanType === 'Fetal Echo' ? 'Structural Details' : 'Echo details')
+          } else if ((validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft || validationErrors.disclaimer || validationErrors.reportDone) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
+            setActiveTab(scanType === 'Fetal Echo' ? 'Final Impression' : 'Impression')
+          }
         }
       }
       return false
     }
+    savingRef.current = true
     setSaving(true); setSaved(false)
     try {
       const resolvedPatientName = patient
@@ -595,6 +673,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         patientDisplayId: resolvedPatientId,
         indication: data.indication || visits.find((v) => String(v.id) === String(visitId))?.notes || '',
       }
+      const resolvedStatus =
+        fullData.reportCompleted || fullData.reportDone === 'Completed'
+          ? 'Completed'
+          : fullData.reportDone === 'In progress'
+            ? 'In Progress'
+            : fullData.investigationStatus || 'Draft'
+
       const payload = {
         patient_id: patientId,
         patient_display_id: resolvedPatientId,
@@ -604,36 +689,46 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         report_title: fullData.reportTitle || `${scanType} Report`,
         findings: JSON.stringify(fullData),
         conclusion: fullData.recommendations || fullData.impression || '',
-        status: fullData.investigationStatus || 'Draft',
+        status: resolvedStatus,
         data: fullData,
         role: currentUser?.role || 'Doctor',
         performed_by: currentUser?.name || 'Dr Shanthi',
       }
       const result = reportId ? await workspaceService.updateReport(reportId, payload) : await workspaceService.createReport(payload)
-      setReportId(result.data.id); setData(fullData); setSaved(true)
+      const savedId = result?.data?.id ?? result?.id ?? reportId
+      if (savedId) setReportId(savedId)
+      setData(fullData)
+      setSaved(true)
       return true
     } catch (err) {
       console.error('Failed to save report', err)
+      setSaveError(err?.response?.data?.detail || err?.message || 'Failed to save report. Please try again.')
       return false
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const currentTabs = tabsByType[scanType] || []
-  const currentIndex = currentTabs.indexOf(activeTab)
+  const currentIndex = currentTabs.indexOf(normalizeTabName(activeTab, scanType))
 
   const handlePrevious = () => {
+    setSaveError('')
     if (currentIndex > 0) {
       setActiveTab(currentTabs[currentIndex - 1])
     }
   }
 
   const handleSaveAndNext = async () => {
-    const ok = await save()
+    if (savingRef.current) return
+    const tabs = tabsByType[scanType] || []
+    const current = normalizeTabName(activeTab, scanType)
+    const idx = tabs.indexOf(current)
+    const ok = await save({ scopeTab: current })
     if (!ok) return
-    if (currentIndex >= 0 && currentIndex < currentTabs.length - 1) {
-      setActiveTab(currentTabs[currentIndex + 1])
+    if (idx >= 0 && idx < tabs.length - 1) {
+      setActiveTab(tabs[idx + 1])
     }
   }
 
@@ -674,17 +769,18 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
           <div className="field-label">
-            <span>Patient</span>
+            <span className="select-none">Patient</span>
             <SearchableSelect
               options={patientOptions}
               value={patientId}
               onChange={(val) => { setPatientId(val); setVisitId('') }}
               placeholder="Select"
               searchPlaceholder="Search patient ID or name..."
+              clearable={false}
             />
           </div>
           <label className="field-label">
-            <span>Visit</span>
+            <span className="select-none">Visit</span>
             <select
               className="field-control"
               value={visitId}
@@ -747,7 +843,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       </div>
 
       {activeTab === 'Gestation Details' && (
-        <Section title="Pregnancy dating" description="At least one is required: LMP, EDD, or Embryo transfer date">
+        <Section title="Pregnancy dating">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field
               label="LMP *"
@@ -768,14 +864,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             <Field
               label="Gestational age – weeks"
               type="number"
+              min={0}
               value={data.gaWeeks}
               onChange={(val) => setData((prev) => ({ ...prev, gaWeeks: val }))}
+              hasError={Boolean(errors.gaWeeks)}
+              error={errors.gaWeeks}
             />
             <Field
               label="Days"
               type="number"
+              min={0}
               value={data.gaDays}
               onChange={(val) => setData((prev) => ({ ...prev, gaDays: val }))}
+              hasError={Boolean(errors.gaDays)}
+              error={errors.gaDays}
             />
             <Field
               label="Dating method"
@@ -801,13 +903,18 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               onChange={handleBtDateChange}
             />
             <Field
-              label="Number of fetuses"
+              label="Number of fetuses *"
               type="select"
               options={['Single', 'Twins', 'Triplets', 'Four']}
               addable
               optionField="fetuses"
               value={data.fetuses}
-              onChange={(val) => setData((prev) => ({ ...prev, fetuses: val }))}
+              onChange={(val) => {
+                setData((prev) => ({ ...prev, fetuses: val }))
+                if (val && String(val).trim()) setErrors((prev) => ({ ...prev, fetuses: '' }))
+              }}
+              hasError={Boolean(errors.fetuses)}
+              error={errors.fetuses}
             />
           </div>
         </Section>
@@ -851,6 +958,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           data={{ ...data, ...calculated }}
           setData={setData}
           calculated={calculated}
+          errors={errors}
+          setErrors={setErrors}
         />
       )}
 
@@ -860,6 +969,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           data={{ ...data, ...calculated }}
           setData={setData}
           calculated={calculated}
+          errors={errors}
         />
       )}
 
@@ -916,26 +1026,33 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {activeTab !== 'Preview' && (
-        <div className="no-print mt-6 flex items-center justify-between gap-3 print:hidden">
-          {currentIndex > 0 && (
+        <div className="no-print mt-6 space-y-2 print:hidden">
+          {saveError && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+              {saveError}
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-3">
+            {currentIndex > 0 && (
+              <button
+                type="button"
+                onClick={handlePrevious}
+                className="secondary-button inline-flex items-center gap-2"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Previous
+              </button>
+            )}
             <button
               type="button"
-              onClick={handlePrevious}
-              className="secondary-button inline-flex items-center gap-2"
+              onClick={handleSaveAndNext}
+              disabled={saving}
+              className="primary-button inline-flex items-center gap-2 ml-auto"
             >
-              <ArrowLeft className="h-4 w-4" />
-              Previous
+              {saving ? 'Saving…' : 'Save & Next'}
+              <ArrowRight className="h-4 w-4" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleSaveAndNext}
-            disabled={saving}
-            className="primary-button inline-flex items-center gap-2 ml-auto"
-          >
-            {saving ? 'Saving…' : 'Save & Next'}
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          </div>
         </div>
       )}
     </Workspace>
@@ -1292,26 +1409,44 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
 
   const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
 
+  const updateNonNegative = (key, val) => {
+    if (val !== '' && (String(val).trim().startsWith('-') || Number(val) < 0)) return
+    update(key, val)
+  }
+
+  const blockNegativeKeyDown = (e) => {
+    if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault()
+  }
+
+  const blockNegativePaste = (e) => {
+    const pasted = e.clipboardData?.getData('text') ?? ''
+    if (pasted.trim().startsWith('-') || (pasted.trim() !== '' && Number(pasted) < 0)) {
+      e.preventDefault()
+    }
+  }
+
   return (
     <div className="space-y-6">
       <Section
         title="General Fetal Biometry"
-        description="Standard fetal biometric parameters (BPD, HC, AC, FL, EFW, Heart Area, Thorax Area, Cardiothoracic ratio, CC, TC) – without Z-score."
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {generalBiometryFields.map((field) => (
             <div key={field.key} className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1 select-none">
                 {field.label} {field.unit !== 'ratio' ? `(${field.unit})` : ''}
               </label>
               <input
                 type={field.readOnly ? 'text' : 'number'}
+                min={field.readOnly ? undefined : '0'}
                 step="any"
                 readOnly={field.readOnly}
                 className={`field-control ${field.readOnly ? 'bg-slate-100 text-teal-800 font-bold' : ''}`}
                 value={data[field.key] ?? ''}
                 placeholder={field.readOnly ? 'Auto-calculated' : `Enter ${field.label}`}
-                onChange={(e) => update(field.key, e.target.value)}
+                onKeyDown={field.readOnly ? undefined : blockNegativeKeyDown}
+                onPaste={field.readOnly ? undefined : blockNegativePaste}
+                onChange={(e) => (field.readOnly ? update(field.key, e.target.value) : updateNonNegative(field.key, e.target.value))}
               />
             </div>
           ))}
@@ -1320,7 +1455,6 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
 
       <Section
         title="Cardiac Structures & Z-Score Analysis"
-        description="Right and Left cardiac structure dimensions with automated gestational-age Z-scores and calculated Right/Left ratios."
       >
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full text-xs text-left border-collapse">
@@ -1339,14 +1473,17 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                 <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
                   <td className="py-2.5 px-3 font-semibold text-slate-800">{pair.label}</td>
                   <td className="py-2 px-3">
-                    <span className="block text-[10px] text-slate-500 mb-0.5">{pair.right.label}</span>
+                    <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.right.label}</span>
                     <input
                       type="number"
+                      min="0"
                       step="any"
                       className="field-control text-xs py-1"
                       placeholder="mm"
                       value={data[pair.right.key] ?? ''}
-                      onChange={(e) => update(pair.right.key, e.target.value)}
+                      onKeyDown={blockNegativeKeyDown}
+                      onPaste={blockNegativePaste}
+                      onChange={(e) => updateNonNegative(pair.right.key, e.target.value)}
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -1359,14 +1496,17 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                     />
                   </td>
                   <td className="py-2 px-3">
-                    <span className="block text-[10px] text-slate-500 mb-0.5">{pair.left.label}</span>
+                    <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.left.label}</span>
                     <input
                       type="number"
+                      min="0"
                       step="any"
                       className="field-control text-xs py-1"
                       placeholder="mm"
                       value={data[pair.left.key] ?? ''}
-                      onChange={(e) => update(pair.left.key, e.target.value)}
+                      onKeyDown={blockNegativeKeyDown}
+                      onPaste={blockNegativePaste}
+                      onChange={(e) => updateNonNegative(pair.left.key, e.target.value)}
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -1397,45 +1537,102 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
   )
 }
 
-function FetalPulsedDoppler({ data, setData, calculated }) {
+function FetalPulsedDoppler({ data, setData, calculated, errors = {}, setErrors }) {
   const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
+  const isRhythmAbnormal = String(data.rhythm || 'Normal').toLowerCase() === 'abnormal'
 
   return (
     <div className="space-y-6">
-      <Section title="Atrioventricular Inflow & Ratios" description="Mitral and Tricuspid inflow wave velocities and calculated E/A ratios.">
+      <Section title="Atrioventricular Inflow & Ratios">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="Mitral E (cm/s)" type="number" value={data.mvE} onChange={(v) => update('mvE', v)} />
-          <Field label="Mitral A (cm/s)" type="number" value={data.mvA} onChange={(v) => update('mvA', v)} />
+          <Field label="Mitral E (cm/s)" type="number" min={0} step="any" value={data.mvE} onChange={(v) => update('mvE', v)} hasError={Boolean(errors.mvE)} error={errors.mvE} />
+          <Field label="Mitral A (cm/s)" type="number" min={0} step="any" value={data.mvA} onChange={(v) => update('mvA', v)} hasError={Boolean(errors.mvA)} error={errors.mvA} />
           <Field label="Mitral E/A ratio" value={data.mvEaRatio || calculated.mvEaRatio || ''} placeholder="Calculated" onChange={(v) => update('mvEaRatio', v)} />
-          <Field label="Tricuspid E (cm/s)" type="number" value={data.tvE} onChange={(v) => update('tvE', v)} />
-          <Field label="Tricuspid A (cm/s)" type="number" value={data.tvA} onChange={(v) => update('tvA', v)} />
+          <Field label="Tricuspid E (cm/s)" type="number" min={0} step="any" value={data.tvE} onChange={(v) => update('tvE', v)} hasError={Boolean(errors.tvE)} error={errors.tvE} />
+          <Field label="Tricuspid A (cm/s)" type="number" min={0} step="any" value={data.tvA} onChange={(v) => update('tvA', v)} hasError={Boolean(errors.tvA)} error={errors.tvA} />
           <Field label="Tricuspid E/A ratio" value={data.tvEaRatio || calculated.tvEaRatio || ''} placeholder="Calculated" onChange={(v) => update('tvEaRatio', v)} />
         </div>
       </Section>
 
       <Section title="Ventricular Outflow & Regurgitant Velocities">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Aortic valve Vmax (cm/s)" type="number" value={data.avVmax} onChange={(v) => update('avVmax', v)} />
-          <Field label="Pulmonary valve Vmax (cm/s)" type="number" value={data.pvVmax} onChange={(v) => update('pvVmax', v)} />
-          <Field label="Ductus arteriosus Vmax (cm/s)" type="number" value={data.ductusVmax} onChange={(v) => update('ductusVmax', v)} />
-          <Field label="TR Vmax (cm/s)" type="number" value={data.trVmax} onChange={(v) => update('trVmax', v)} />
+          <Field label="Aortic valve Vmax (cm/s)" type="number" min={0} step="any" value={data.avVmax} onChange={(v) => update('avVmax', v)} hasError={Boolean(errors.avVmax)} error={errors.avVmax} />
+          <Field label="Pulmonary valve Vmax (cm/s)" type="number" min={0} step="any" value={data.pvVmax} onChange={(v) => update('pvVmax', v)} hasError={Boolean(errors.pvVmax)} error={errors.pvVmax} />
+          <Field label="Ductus arteriosus Vmax (cm/s)" type="number" min={0} step="any" value={data.ductusVmax} onChange={(v) => update('ductusVmax', v)} hasError={Boolean(errors.ductusVmax)} error={errors.ductusVmax} />
+          <Field label="TR Vmax (cm/s)" type="number" min={0} step="any" value={data.trVmax} onChange={(v) => update('trVmax', v)} hasError={Boolean(errors.trVmax)} error={errors.trVmax} />
         </div>
       </Section>
 
       <Section title="Vascular Flow & Waveform Indices">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="Umbilical artery PI" type="number" step="0.01" value={data.umbilicalPi} onChange={(v) => update('umbilicalPi', v)} />
-          <Field label="Umbilical artery RI" type="number" step="0.01" value={data.umbilicalRi} onChange={(v) => update('umbilicalRi', v)} />
-          <Field label="Middle cerebral artery PI" type="number" step="0.01" value={data.mcaPi} onChange={(v) => update('mcaPi', v)} />
-          <Field label="Middle cerebral artery RI" type="number" step="0.01" value={data.mcaRi} onChange={(v) => update('mcaRi', v)} />
-          <Field label="Ductus venosus PI" type="number" step="0.01" value={data.dvPi} onChange={(v) => update('dvPi', v)} />
+          <Field label="Umbilical artery PI" type="number" min={0} step="0.01" value={data.umbilicalPi} onChange={(v) => update('umbilicalPi', v)} hasError={Boolean(errors.umbilicalPi)} error={errors.umbilicalPi} />
+          <Field label="Umbilical artery RI" type="number" min={0} step="0.01" value={data.umbilicalRi} onChange={(v) => update('umbilicalRi', v)} hasError={Boolean(errors.umbilicalRi)} error={errors.umbilicalRi} />
+          <Field label="Middle cerebral artery PI" type="number" min={0} step="0.01" value={data.mcaPi} onChange={(v) => update('mcaPi', v)} hasError={Boolean(errors.mcaPi)} error={errors.mcaPi} />
+          <Field label="Middle cerebral artery RI" type="number" min={0} step="0.01" value={data.mcaRi} onChange={(v) => update('mcaRi', v)} hasError={Boolean(errors.mcaRi)} error={errors.mcaRi} />
+          <Field label="Ductus venosus PI" type="number" min={0} step="0.01" value={data.dvPi} onChange={(v) => update('dvPi', v)} hasError={Boolean(errors.dvPi)} error={errors.dvPi} />
         </div>
       </Section>
 
-      <Section title="Rhythm & Rate">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Fetal Heart Rate (bpm)" type="number" value={data.fhr} onChange={(v) => update('fhr', v)} />
-          <Field label="Rhythm" type="select" options={['Normal', 'Abnormal']} value={data.rhythm || 'Normal'} onChange={(v) => update('rhythm', v)} />
+      <Section title="Rate & Rhythm">
+        <div className="grid gap-3 md:grid-cols-3 items-start">
+          <Field
+            label="Heart Rate (bpm)"
+            type="number"
+            min={0}
+            step="any"
+            placeholder="e.g. 140"
+            value={data.fhr}
+            onChange={(v) => update('fhr', v)}
+            hasError={Boolean(errors.fhr)}
+            error={errors.fhr}
+          />
+          <Field
+            label="Rhythm"
+            type="select"
+            options={['Normal', 'Abnormal']}
+            value={data.rhythm || 'Normal'}
+            onChange={(v) => {
+              update('rhythm', v)
+              if (String(v || '').toLowerCase() === 'abnormal') {
+                if (!data.rhythmComments?.trim()) {
+                  setErrors?.((prev) => ({
+                    ...prev,
+                    rhythmComments: 'Rhythm comment is required when marked abnormal',
+                  }))
+                }
+              } else {
+                setErrors?.((prev) => {
+                  if (!prev.rhythmComments) return prev
+                  const next = { ...prev }
+                  delete next.rhythmComments
+                  return next
+                })
+              }
+            }}
+          />
+          <Field
+            label={`Rhythm Comments${isRhythmAbnormal ? ' *' : ''}`}
+            placeholder={isRhythmAbnormal ? 'Describe abnormal rhythm (required)...' : 'Rhythm comments'}
+            value={data.rhythmComments || ''}
+            onChange={(v) => {
+              update('rhythmComments', v)
+              if (v?.trim()) {
+                setErrors?.((prev) => {
+                  if (!prev.rhythmComments) return prev
+                  const next = { ...prev }
+                  delete next.rhythmComments
+                  return next
+                })
+              } else if (isRhythmAbnormal) {
+                setErrors?.((prev) => ({
+                  ...prev,
+                  rhythmComments: 'Rhythm comment is required when marked abnormal',
+                }))
+              }
+            }}
+            hasError={Boolean(errors.rhythmComments)}
+            error={errors.rhythmComments}
+          />
         </div>
       </Section>
 
@@ -1446,7 +1643,7 @@ function FetalPulsedDoppler({ data, setData, calculated }) {
   )
 }
 
-function FetalMMode({ data, setData, calculated }) {
+function FetalMMode({ data, setData, calculated, errors = {} }) {
   const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
   const updateLvDimension = (key, val) =>
     setData((prev) => ({ ...prev, [key]: val, lvFs: '' }))
@@ -1455,15 +1652,15 @@ function FetalMMode({ data, setData, calculated }) {
 
   return (
     <div className="space-y-6">
-      <Section title="M-Mode Ventricular Dimensions & Function" description="Enter diastolic and systolic dimensions; LV Fractional Shortening (LV FS %) and RV Fractional Shortening (RV FS %) are automatically calculated.">
+      <Section title="M-Mode Ventricular Dimensions & Function">
         <div className="grid gap-4 md:grid-cols-2">
           {/* Left Ventricle */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
             <h4 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2">Left Ventricular Measurements</h4>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="LVID-d (mm)" type="number" step="any" value={data.lvidD} onChange={(v) => updateLvDimension('lvidD', v)} />
-              <Field label="LVID-s (mm)" type="number" step="any" value={data.lvidS} onChange={(v) => updateLvDimension('lvidS', v)} />
-              <Field label="LV EF (%)" type="number" step="any" value={data.lvEf} onChange={(v) => update('lvEf', v)} />
+              <Field label="LVID-d (mm)" type="number" min={0} step="any" value={data.lvidD} onChange={(v) => updateLvDimension('lvidD', v)} hasError={Boolean(errors.lvidD)} error={errors.lvidD} />
+              <Field label="LVID-s (mm)" type="number" min={0} step="any" value={data.lvidS} onChange={(v) => updateLvDimension('lvidS', v)} hasError={Boolean(errors.lvidS)} error={errors.lvidS} />
+              <Field label="LV EF (%)" type="number" min={0} step="any" value={data.lvEf} onChange={(v) => update('lvEf', v)} hasError={Boolean(errors.lvEf)} error={errors.lvEf} />
               <Field label="LV FS (%)" value={calculated.lvFs || data.lvFs || ''} placeholder="Calculated" onChange={(v) => update('lvFs', v)} />
             </div>
           </div>
@@ -1472,12 +1669,12 @@ function FetalMMode({ data, setData, calculated }) {
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
             <h4 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2">Right Ventricular Measurements</h4>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="RVID-d (mm)" type="number" step="any" value={data.rvidD} onChange={(v) => updateRvDimension('rvidD', v)} />
-              <Field label="RVID-s (mm)" type="number" step="any" value={data.rvidS} onChange={(v) => updateRvDimension('rvidS', v)} />
-              <Field label="RV EF (%)" type="number" step="any" value={data.rvEf} onChange={(v) => update('rvEf', v)} />
+              <Field label="RVID-d (mm)" type="number" min={0} step="any" value={data.rvidD} onChange={(v) => updateRvDimension('rvidD', v)} hasError={Boolean(errors.rvidD)} error={errors.rvidD} />
+              <Field label="RVID-s (mm)" type="number" min={0} step="any" value={data.rvidS} onChange={(v) => updateRvDimension('rvidS', v)} hasError={Boolean(errors.rvidS)} error={errors.rvidS} />
+              <Field label="RV EF (%)" type="number" min={0} step="any" value={data.rvEf} onChange={(v) => update('rvEf', v)} hasError={Boolean(errors.rvEf)} error={errors.rvEf} />
               <Field label="RV FS (%)" value={calculated.rvFs || data.rvFs || ''} placeholder="Calculated" onChange={(v) => update('rvFs', v)} />
               <div className="sm:col-span-2">
-                <Field label="TAPSE (mm)" type="number" step="any" value={data.tapse} onChange={(v) => update('tapse', v)} />
+                <Field label="TAPSE (mm)" type="number" min={0} step="any" value={data.tapse} onChange={(v) => update('tapse', v)} hasError={Boolean(errors.tapse)} error={errors.tapse} />
               </div>
             </div>
           </div>
@@ -1489,6 +1686,114 @@ function FetalMMode({ data, setData, calculated }) {
 
 function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
+
+  const [disclaimerTemplates, setDisclaimerTemplates] = useState([])
+  const [impressionTemplates, setImpressionTemplates] = useState([])
+  const [templateModalOpen, setTemplateModalOpen] = useState(false)
+  const [templateModalType, setTemplateModalType] = useState('disclaimer')
+  const [editingTemplateId, setEditingTemplateId] = useState(null)
+  const [templateName, setTemplateName] = useState('')
+  const [templateContent, setTemplateContent] = useState('')
+  const [templateError, setTemplateError] = useState('')
+  const [savingTemplate, setSavingTemplate] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      workspaceService.getDisclaimerTemplates().catch(() => null),
+      workspaceService.getImpressionTemplates().catch(() => null),
+    ]).then(([disclaimerRes, impressionRes]) => {
+      if (!active) return
+      if (disclaimerRes?.data) setDisclaimerTemplates(disclaimerRes.data)
+      if (impressionRes?.data) setImpressionTemplates(impressionRes.data)
+    })
+    return () => { active = false }
+  }, [])
+
+  const openCreateTemplateModal = (type = 'disclaimer') => {
+    setTemplateModalType(type)
+    setEditingTemplateId(null)
+    setTemplateName('')
+    setTemplateContent(type === 'impression' ? (data.impression || '') : (data.disclaimer || ''))
+    setTemplateError('')
+    setTemplateModalOpen(true)
+  }
+
+  const openEditTemplateModal = (type, tpl, e) => {
+    e.stopPropagation()
+    setTemplateModalType(type)
+    setEditingTemplateId(tpl.id)
+    setTemplateName(tpl.name || '')
+    setTemplateContent(tpl.content || '')
+    setTemplateError('')
+    setTemplateModalOpen(true)
+  }
+
+  const handleSaveTemplate = async () => {
+    const isImpressionModal = templateModalType === 'impression'
+    const trimmedName = templateName.trim()
+    const trimmedContent = templateContent.trim()
+    if (!trimmedName) {
+      setTemplateError('Template name is required')
+      return
+    }
+    if (!trimmedContent) {
+      setTemplateError(isImpressionModal ? 'Final impression text is required' : 'Disclaimer comment text is required')
+      return
+    }
+    const existingList = isImpressionModal ? impressionTemplates : disclaimerTemplates
+    const duplicate = existingList.some(
+      (t) => t.name.trim().toLowerCase() === trimmedName.toLowerCase() && t.id !== editingTemplateId
+    )
+    if (duplicate) {
+      setTemplateError('A template with this name already exists')
+      return
+    }
+
+    setSavingTemplate(true)
+    setTemplateError('')
+    try {
+      if (editingTemplateId) {
+        const res = isImpressionModal
+          ? await workspaceService.updateImpressionTemplate(editingTemplateId, { name: trimmedName, content: trimmedContent })
+          : await workspaceService.updateDisclaimerTemplate(editingTemplateId, { name: trimmedName, content: trimmedContent })
+        if (res?.data) {
+          const updater = (prev) => prev.map((t) => (t.id === editingTemplateId ? res.data : t))
+          if (isImpressionModal) setImpressionTemplates(updater)
+          else setDisclaimerTemplates(updater)
+        }
+      } else {
+        const res = isImpressionModal
+          ? await workspaceService.createImpressionTemplate({ name: trimmedName, content: trimmedContent })
+          : await workspaceService.createDisclaimerTemplate({ name: trimmedName, content: trimmedContent })
+        if (res?.data) {
+          const prepender = (prev) => [res.data, ...prev]
+          if (isImpressionModal) setImpressionTemplates(prepender)
+          else setDisclaimerTemplates(prepender)
+        }
+      }
+      setTemplateModalOpen(false)
+    } catch (err) {
+      setTemplateError(err?.response?.data?.detail || 'Unable to save template')
+    } finally {
+      setSavingTemplate(false)
+    }
+  }
+
+  const handleDeleteTemplate = async (type, id, e) => {
+    e.stopPropagation()
+    try {
+      if (type === 'impression') {
+        await workspaceService.deleteImpressionTemplate(id)
+        setImpressionTemplates((prev) => prev.filter((t) => t.id !== id))
+      } else {
+        await workspaceService.deleteDisclaimerTemplate(id)
+        setDisclaimerTemplates((prev) => prev.filter((t) => t.id !== id))
+      }
+    } catch {
+      // keep list intact on error
+    }
+  }
 
   const update = (key, val) => {
     setData((prev) => {
@@ -1509,12 +1814,23 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
 
   const handleReportCompletedToggle = (val) => {
     if (!isDoctor) return
-    setData((prev) => ({
-      ...prev,
-      reportCompleted: val,
-      reportDone: val ? 'Completed' : (prev.reportDone === 'Completed' ? 'In progress' : prev.reportDone),
-      investigationStatus: val ? 'Completed' : 'Draft',
-    }))
+    setData((prev) => {
+      const nextReportDone = val
+        ? 'Completed'
+        : prev.reportDone === 'Completed'
+          ? 'In progress'
+          : prev.reportDone || 'In progress'
+      return {
+        ...prev,
+        reportCompleted: val,
+        reportDone: nextReportDone,
+        investigationStatus: val
+          ? 'Completed'
+          : nextReportDone === 'In progress'
+            ? 'In Progress'
+            : 'Draft',
+      }
+    })
   }
 
   return (
@@ -1587,7 +1903,20 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             options={['Not completed', 'In progress', 'Completed']}
             value={data.reportDone || 'In progress'}
             disabled={!isDoctor}
-            onChange={(v) => update('reportDone', v)}
+            onChange={(v) => {
+              if (!isDoctor) return
+              setData((prev) => ({
+                ...prev,
+                reportDone: v,
+                reportCompleted: v === 'Completed',
+                investigationStatus:
+                  v === 'Completed'
+                    ? 'Completed'
+                    : v === 'In progress'
+                      ? 'In Progress'
+                      : 'Draft',
+              }))
+            }}
             hasError={Boolean(errors.reportDone)}
             error={errors.reportDone}
           />
@@ -1635,28 +1964,234 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
         </Section>
 
         <Section title="Final Impression & Sign-Off">
-          <Field
-            type="textarea"
-            rows={5}
-            label="Final impression *"
-            value={data.impression}
-            placeholder="Comprehensive clinical impression..."
-            onChange={(v) => update('impression', v)}
-            hasError={Boolean(errors.impression)}
-            error={errors.impression}
-          />
+          <div>
+            <div className="field-label">
+              <div className="flex items-center justify-between gap-2">
+                <span className="select-none">
+                  Final impression <span className="text-red-500 font-bold">*</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openCreateTemplateModal('impression')}
+                  title="Save current final impression as reusable template"
+                  aria-label="Add final impression template"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <textarea
+                rows={5}
+                className={`field-control h-auto py-2 ${errors.impression ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
+                placeholder="Comprehensive clinical impression..."
+                value={data.impression ?? ''}
+                onChange={(e) => update('impression', e.target.value)}
+              />
+              {errors.impression && <span className="text-xs text-red-600 font-medium">{errors.impression}</span>}
+            </div>
+
+            {impressionTemplates.length > 0 && (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
+                    Saved Final Impression Templates ({impressionTemplates.length})
+                  </span>
+                </div>
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                  {impressionTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => update('impression', tpl.content)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          update('impression', tpl.content)
+                        }
+                      }}
+                      className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => openEditTemplateModal('impression', tpl, e)}
+                          title="Edit template"
+                          aria-label={`Edit ${tpl.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteTemplate('impression', tpl.id, e)}
+                          title="Delete template"
+                          aria-label={`Delete ${tpl.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="mt-4">
-            <Field
-              type="textarea"
-              rows={3}
-              label="Disclaimer comments *"
-              value={data.disclaimer}
-              onChange={(v) => update('disclaimer', v)}
-              hasError={Boolean(errors.disclaimer)}
-              error={errors.disclaimer}
-            />
+            <div className="field-label">
+              <div className="flex items-center justify-between gap-2">
+                <span className="select-none">
+                  Disclaimer comments <span className="text-red-500 font-bold">*</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openCreateTemplateModal('disclaimer')}
+                  title="Save current disclaimer as reusable template"
+                  aria-label="Add disclaimer template"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                className={`field-control h-auto py-2 ${errors.disclaimer ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
+                value={data.disclaimer ?? ''}
+                onChange={(e) => update('disclaimer', e.target.value)}
+              />
+              {errors.disclaimer && <span className="text-xs text-red-600 font-medium">{errors.disclaimer}</span>}
+            </div>
+
+            {disclaimerTemplates.length > 0 && (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
+                    Saved Disclaimer Templates ({disclaimerTemplates.length})
+                  </span>
+                </div>
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                  {disclaimerTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => update('disclaimer', tpl.content)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          update('disclaimer', tpl.content)
+                        }
+                      }}
+                      className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => openEditTemplateModal('disclaimer', tpl, e)}
+                          title="Edit template"
+                          aria-label={`Edit ${tpl.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteTemplate('disclaimer', tpl.id, e)}
+                          title="Delete template"
+                          aria-label={`Delete ${tpl.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
+
+          {templateModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+              <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+                <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h4 className="text-sm font-semibold text-slate-900">
+                    {templateModalType === 'impression'
+                      ? (editingTemplateId ? 'Edit Final Impression Template' : 'Save Final Impression Template')
+                      : (editingTemplateId ? 'Edit Disclaimer Template' : 'Save Disclaimer Template')}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(false)}
+                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    aria-label="Close modal"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">Template Name *</label>
+                    <input
+                      type="text"
+                      value={templateName}
+                      onChange={(e) => setTemplateName(e.target.value)}
+                      placeholder={
+                        templateModalType === 'impression'
+                          ? 'e.g. Normal Fetal Echo Impression'
+                          : 'e.g. Standard Fetal Echo Disclaimer'
+                      }
+                      className="field-control"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      {templateModalType === 'impression' ? 'Final Impression Text *' : 'Disclaimer Text *'}
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={templateContent}
+                      onChange={(e) => setTemplateContent(e.target.value)}
+                      placeholder={
+                        templateModalType === 'impression'
+                          ? 'Enter final impression text...'
+                          : 'Enter disclaimer text...'
+                      }
+                      className="field-control h-auto py-2"
+                    />
+                  </div>
+                  {templateError && <p className="text-xs font-medium text-red-600">{templateError}</p>}
+                </div>
+                <div className="mt-4 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(false)}
+                    className="secondary-button"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveTemplate}
+                    disabled={savingTemplate}
+                    className="primary-button"
+                  >
+                    {savingTemplate ? 'Saving...' : editingTemplateId ? 'Update Template' : 'Save Template'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="mt-4">
             <Field
@@ -1675,14 +2210,14 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           {!isClinician && (
             <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <Field
-                label={isDoctor ? 'Complete (Yes = Completed & enables PDF Printing)' : 'Complete (Doctor role required to complete report)'}
+                label={isDoctor ? 'Complete' : 'Complete (Doctor role required to complete report)'}
                 type="checkbox"
                 value={data.reportCompleted || data.reportDone === 'Completed'}
                 disabled={!isDoctor}
                 onChange={handleReportCompletedToggle}
               />
               {!isDoctor && (
-                <p className="mt-1 text-xs text-amber-700 font-medium">
+                <p className="mt-1 text-xs text-amber-700 font-medium select-none">
                   Note: Non-doctor roles cannot mark a report as Completed.
                 </p>
               )}

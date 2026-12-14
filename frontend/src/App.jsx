@@ -12,7 +12,6 @@ import NewReferralDoctor from './pages/NewReferralDoctor'
 import EditReferralDoctor from './pages/EditReferralDoctor'
 import ClinicalWorkspace from './pages/ClinicalWorkspace'
 import ImagesViewer from './pages/ImagesViewer'
-import Measurements from './pages/Measurements'
 import Reports from './pages/Reports'
 import Analytics from './pages/Analytics'
 import Administration from './pages/Administration'
@@ -22,7 +21,7 @@ import FetalEchoReport from './pages/FetalEchoReport'
 import AdultEchoReport from './pages/AdultEchoReport'
 import PediatricEchoReport from './pages/PediatricEchoReport'
 import EchoScan from './pages/EchoScan'
-// import Profile from './pages/Profile' // Temporarily disabled Doctor Profile
+import Profile from './pages/Profile'
 import { getCurrentUser } from './api/authService'
 
 function isSignedIn() {
@@ -138,7 +137,7 @@ function App() {
           <ClinicalPage><ImagesViewer /></ClinicalPage>
         } />
         <Route path="/measurements" element={
-          <ClinicalPage><Measurements /></ClinicalPage>
+          <ClinicalPage><Navigate to="/patients" replace /></ClinicalPage>
         } />
         <Route path="/ai-assistant" element={
           <Navigate to="/dashboard" replace />
@@ -158,14 +157,8 @@ function App() {
         <Route path="/settings" element={
           <ClinicalPage><Settings /></ClinicalPage>
         } />
-        {/* Temporarily disabled Doctor Profile route */}
-        {/*
         <Route path="/profile" element={
           <ClinicalPage><Profile /></ClinicalPage>
-        } />
-        */}
-        <Route path="/profile" element={
-          <Navigate to="/dashboard" replace />
         } />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

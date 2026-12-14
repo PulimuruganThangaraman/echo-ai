@@ -388,38 +388,40 @@ export function lookupPincode(pincode) {
   return PINCODE_DATA[cleaned] || null
 }
 
-/**
- * Calculate age in years from a DOB string (YYYY-MM-DD).
- * Returns '' if invalid.
- */
-export function calculateAge(dob) {
-  if (!dob) return ''
-  const today = new Date()
-  const birth = new Date(dob)
-  if (isNaN(birth.getTime())) return ''
-  let age = today.getFullYear() - birth.getFullYear()
-  const m = today.getMonth() - birth.getMonth()
-  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age -= 1
-  return age >= 0 ? String(age) : ''
+function parseCalendarDate(dateInput) {
+  if (!dateInput) return null
+  if (dateInput instanceof Date) {
+    return isNaN(dateInput.getTime()) ? null : new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate())
+  }
+  const str = String(dateInput).trim()
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
+  if (isoMatch) {
+    const year = Number(isoMatch[1])
+    const month = Number(isoMatch[2]) - 1
+    const day = Number(isoMatch[3])
+    const d = new Date(year, month, day)
+    return isNaN(d.getTime()) ? null : d
+  }
+  const parsed = new Date(str)
+  if (isNaN(parsed.getTime())) return null
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
 }
 
-/**
- * Calculate age and unit (Years, Months, Days) from a DOB string (YYYY-MM-DD).
- * Returns { age: '', unit: 'Years' } if invalid.
- */
-export function calculateAgeWithUnit(dob) {
-  if (!dob) return { age: '', unit: 'Years' }
-  const today = new Date()
-  const birth = new Date(dob)
-  if (isNaN(birth.getTime())) return { age: '', unit: 'Years' }
+function computeAgeParts(dob, referenceDate = new Date()) {
+  const birth = parseCalendarDate(dob)
+  const ref = parseCalendarDate(referenceDate) || parseCalendarDate(new Date())
+  if (!birth || !ref) return null
+  if (ref.getTime() <= birth.getTime()) {
+    return { years: 0, months: 0, days: 0 }
+  }
 
-  let years = today.getFullYear() - birth.getFullYear()
-  let months = today.getMonth() - birth.getMonth()
-  let days = today.getDate() - birth.getDate()
+  let years = ref.getFullYear() - birth.getFullYear()
+  let months = ref.getMonth() - birth.getMonth()
+  let days = ref.getDate() - birth.getDate()
 
   if (days < 0) {
     months -= 1
-    const prevMonthLastDay = new Date(today.getFullYear(), today.getMonth(), 0).getDate()
+    const prevMonthLastDay = new Date(ref.getFullYear(), ref.getMonth(), 0).getDate()
     days += prevMonthLastDay
   }
   if (months < 0) {
@@ -427,50 +429,108 @@ export function calculateAgeWithUnit(dob) {
     months += 12
   }
 
-  if (years >= 1) {
-    return { age: String(years), unit: 'Years' }
-  } else if (months >= 1) {
-    return { age: String(months), unit: 'Months' }
-  } else {
-    const diffTime = Math.max(0, today.getTime() - birth.getTime())
-    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24))
-    return { age: String(diffDays), unit: 'Days' }
+  const diffDays = Math.max(0, Math.floor((ref.getTime() - birth.getTime()) / (1000 * 60 * 60 * 24)))
+  return { years: Math.max(0, years), months: Math.max(0, months), days: diffDays }
+}
+
+/**
+ * Calculate age in years from a DOB string (YYYY-MM-DD).
+ * Returns '' if invalid.
+ */
+export function calculateAge(dob, referenceDate = new Date()) {
+  const parts = computeAgeParts(dob, referenceDate)
+  if (!parts) return ''
+  return String(parts.years)
+}
+
+/**
+ * Calculate age and unit (Years for >= 1 year, Months for < 1 year) from a DOB string (YYYY-MM-DD).
+ * Returns { age: '', unit: 'Years' } if invalid.
+ */
+export function calculateAgeWithUnit(dob, referenceDate = new Date()) {
+  const parts = computeAgeParts(dob, referenceDate)
+  if (!parts) return { age: '', unit: 'Years' }
+
+  if (parts.years >= 1) {
+    return { age: String(parts.years), unit: 'Years' }
   }
+  return { age: String(parts.months), unit: 'Months' }
 }
 
 /**
  * Calculate age for a specific unit (Years, Months, Days) from a DOB string (YYYY-MM-DD).
  * Returns string representing age in that unit.
  */
-export function calculateAgeForUnit(dob, unit) {
-  if (!dob) return ''
-  const today = new Date()
-  const birth = new Date(dob)
-  if (isNaN(birth.getTime())) return ''
-
-  let years = today.getFullYear() - birth.getFullYear()
-  let months = today.getMonth() - birth.getMonth()
-  let days = today.getDate() - birth.getDate()
-
-  if (days < 0) {
-    months -= 1
-    const prevMonthLastDay = new Date(today.getFullYear(), today.getMonth(), 0).getDate()
-    days += prevMonthLastDay
-  }
-  if (months < 0) {
-    years -= 1
-    months += 12
-  }
+export function calculateAgeForUnit(dob, unit, referenceDate = new Date()) {
+  const parts = computeAgeParts(dob, referenceDate)
+  if (!parts) return ''
 
   if (unit === 'Years') {
-    return String(years)
+    return String(parts.years)
   } else if (unit === 'Months') {
-    return String(years * 12 + months)
+    return String(parts.years * 12 + parts.months)
   } else if (unit === 'Days') {
-    const diffTime = Math.max(0, today.getTime() - birth.getTime())
-    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24))
-    return String(diffDays)
+    return String(parts.days)
   }
   return ''
+}
+
+/**
+ * Format patient age consistently across lists, details, previews, and PDFs:
+ * - Below 1 year: "<N> Months"
+ * - 1 year and above: "<N> Years"
+ * Dynamically computed from DOB + referenceDate (visit/report date or today) when DOB is available.
+ */
+export function formatPatientAge(patientOrAge, referenceDate = null) {
+  if (!patientOrAge) return ''
+  if (typeof patientOrAge === 'object') {
+    if (patientOrAge.dob) {
+      const calculated = calculateAgeWithUnit(patientOrAge.dob, referenceDate || new Date())
+      if (calculated.age !== '') {
+        return `${calculated.age} ${calculated.unit}`
+      }
+    }
+    const rawAge = patientOrAge.age
+    if (rawAge === undefined || rawAge === null || String(rawAge).trim() === '') return ''
+    const unit = patientOrAge.age_unit || 'Years'
+    return `${String(rawAge).trim()} ${unit}`
+  }
+  const str = String(patientOrAge).trim()
+  return str ? `${str} Years` : ''
+}
+
+/**
+ * Format patient age for Preview Reports and PDFs using both years and months:
+ * e.g. "2 Years 5 Months", "0 Years 4 Months", "2 Years 0 Months".
+ * Calculated from DOB and the actual visit/report date when DOB is available.
+ */
+export function formatPatientAgeYearsAndMonths(patientOrAge, referenceDate = null) {
+  if (!patientOrAge) return ''
+  if (typeof patientOrAge === 'object') {
+    if (patientOrAge.dob) {
+      const parts = computeAgeParts(patientOrAge.dob, referenceDate || new Date())
+      if (parts) {
+        return `${parts.years} Years ${parts.months} Months`
+      }
+    }
+    const rawAge = patientOrAge.age
+    if (rawAge === undefined || rawAge === null || String(rawAge).trim() === '') return ''
+    const numericAge = Number(rawAge)
+    const unit = String(patientOrAge.age_unit || 'Years').trim().toLowerCase()
+    if (Number.isFinite(numericAge) && numericAge >= 0) {
+      if (unit === 'months' || unit === 'month' || unit === 'm') {
+        const yrs = Math.floor(numericAge / 12)
+        const mos = Math.floor(numericAge % 12)
+        return `${yrs} Years ${mos} Months`
+      }
+      if (unit === 'days' || unit === 'day' || unit === 'd') {
+        return '0 Years 0 Months'
+      }
+      return `${Math.floor(numericAge)} Years 0 Months`
+    }
+    return `${String(rawAge).trim()} Years 0 Months`
+  }
+  const str = String(patientOrAge).trim()
+  return str ? `${str} Years 0 Months` : ''
 }
 

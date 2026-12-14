@@ -32,6 +32,7 @@ import { workspaceService } from '../api/workspaceService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import AddableSelect from '../components/AddableSelect'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
+import Measurements from './Measurements'
 import { getCurrentUser } from '../api/authService'
 import {
   getStatesForCountry,
@@ -89,7 +90,12 @@ function EditPatient() {
   const [isReferralModalOpen, setIsReferralModalOpen] = useState(false)
   const [zipLookupStatus, setZipLookupStatus] = useState('')
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
-  const [activePatientTab, setActivePatientTab] = useState('Patient Details')
+  const [activePatientTab, setActivePatientTab] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('tab') === 'measurements' && !getCurrentUser().isFrontDesk
+      ? 'Measurements'
+      : 'Patient Details'
+  })
 
   const isDoctor = !currentUser?.isFrontDesk && (
     currentUser?.isClinician ||
@@ -581,21 +587,23 @@ function EditPatient() {
               <User className="h-4 w-4" />
               Patient Details
             </button>
-            <button
-              type="button"
-              onClick={() => setActivePatientTab('Measurements')}
-              className={`px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition flex items-center gap-2 cursor-pointer ${
-                activePatientTab === 'Measurements'
-                  ? 'border-teal-600 text-teal-800'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Activity className="h-4 w-4" />
-              Measurements &amp; History
-            </button>
+            {!currentUser.isFrontDesk && (
+              <button
+                type="button"
+                onClick={() => setActivePatientTab('Measurements')}
+                className={`px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition flex items-center gap-2 cursor-pointer ${
+                  activePatientTab === 'Measurements'
+                    ? 'border-teal-600 text-teal-800'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Activity className="h-4 w-4" />
+                Measurements
+              </button>
+            )}
           </div>
 
-          {activePatientTab === 'Measurements' ? (
+          {activePatientTab === 'Measurements' && !currentUser.isFrontDesk ? (
             <PatientMeasurementsView
               id={id}
               formData={formData}
@@ -1359,6 +1367,8 @@ function EditPatient() {
 function PatientMeasurementsView({ id, formData, visits, existingScans, navigate }) {
   return (
     <div className="space-y-6">
+      <Measurements patientId={id} patientRecord={formData} embedded />
+
       {/* Patient Clinical History & Visited Scans */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">

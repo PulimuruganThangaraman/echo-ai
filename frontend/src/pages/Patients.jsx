@@ -7,13 +7,13 @@ import {
   Filter,
   Search,
   Trash2,
-  ArrowUpDown,
   Calendar,
   UserPlus,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
+import { formatPatientAge } from '../data/locationData'
 
 const PAGE_SIZE = 10
 const standardDisciplines = ['Adult Echo', 'Fetal Echo', 'Pediatric Echo']
@@ -216,48 +216,12 @@ export default function Patients() {
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/50 text-slate-400 font-bold uppercase tracking-wider text-[11px]">
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>PATIENT ID</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>NAME</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>DISCIPLINE</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>GENDER</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>AGE</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>PHONE</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
-                <th className="py-3 px-4">
-                  <div className="flex items-center gap-1">
-                    <span>EMAIL</span>
-                    <ArrowUpDown className="h-3 w-3 text-slate-300" />
-                  </div>
-                </th>
+                <th className="py-3 px-4">PATIENT ID</th>
+                <th className="py-3 px-4">NAME</th>
+                <th className="py-3 px-4">DISCIPLINE</th>
+                <th className="py-3 px-4">GENDER</th>
+                <th className="py-3 px-4">AGE</th>
+                <th className="py-3 px-4">PHONE</th>
                 <th className="py-3 px-4 text-center">ACTIONS</th>
               </tr>
             </thead>
@@ -319,18 +283,13 @@ export default function Patients() {
                     </td>
 
                     {/* Age */}
-                    <td className="py-3.5 px-4 font-medium text-slate-700">
-                      {patient.age ?? '10'}
+                    <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
+                      {formatPatientAge(patient) || '—'}
                     </td>
 
                     {/* Phone */}
                     <td className="py-3.5 px-4 font-medium text-slate-600 whitespace-nowrap">
                       {patient.mobile || patient.phone1 || '+91 98765 43210'}
-                    </td>
-
-                    {/* Email */}
-                    <td className="py-3.5 px-4 font-medium text-slate-500 max-w-xs truncate">
-                      {patient.email || 'N/A'}
                     </td>
 
                     {/* Actions */}
@@ -353,16 +312,7 @@ export default function Patients() {
                         >
                           <Edit className="h-3.5 w-3.5" />
                         </button>
-                        {!currentUser.isFrontDesk && (
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(patient.id)}
-                            className="rounded-lg border border-red-200/80 bg-red-50/50 p-1 text-red-600 hover:bg-red-100 transition cursor-pointer"
-                            title="Delete Patient"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+
                       </div>
                     </td>
                   </tr>

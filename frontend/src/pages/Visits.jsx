@@ -26,9 +26,9 @@ import {
   RefreshCw,
   ArrowRight,
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { patientService } from '../api/patientService'
+import { formatPatientAge } from '../data/locationData'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
@@ -382,25 +382,6 @@ export default function Visits() {
     return 'Adult Echo'
   }, [scans, patients, selectedPatient])
 
-  // Auto-select template when scan_type changes or templates load
-  useEffect(() => {
-    if (!templates.length) return
-    const curScanType = visitData.scan_type || defaultScanType || 'Adult Echo'
-    const matchingTmpl = templates.find(
-      (t) =>
-        (t.scan_type && t.scan_type.toLowerCase() === curScanType.toLowerCase()) ||
-        (t.title && t.title.toLowerCase().includes(curScanType.toLowerCase())) ||
-        (t.name && t.name.toLowerCase().includes(curScanType.toLowerCase()))
-    )
-    if (matchingTmpl && !visitData.report_template_id) {
-      setVisitData((prev) => ({
-        ...prev,
-        scan_type: curScanType,
-        report_template_id: String(matchingTmpl.id),
-      }))
-    }
-  }, [templates, defaultScanType])
-
   // Determine which scan types a visit belongs to
   const getVisitScanTypes = useCallback(
     (visit) => {
@@ -416,8 +397,12 @@ export default function Visits() {
 
       // 2. Match via chosen template
       if (visit.report_template_id) {
-        const tmpl = templates.find((t) => String(t.id) === String(visit.report_template_id))
-        if (tmpl?.scan_type) types.add(tmpl.scan_type)
+        if (['Adult Echo', 'Fetal Echo', 'Pediatric Echo'].includes(visit.report_template_id)) {
+          types.add(visit.report_template_id)
+        } else {
+          const tmpl = templates.find((t) => String(t.id) === String(visit.report_template_id))
+          if (tmpl?.scan_type) types.add(tmpl.scan_type)
+        }
       }
 
       // 3. Match via visit_type, notes, diagnosis, or ob text
@@ -664,7 +649,7 @@ export default function Visits() {
         patientName,
         patientDisplayId,
         patientInitials: patientInitials || 'PT',
-        patientAge: p?.age ? `${p.age} ${p.age_unit || 'Years'}` : '—',
+        patientAge: formatPatientAge(p, v.visit_date) || '—',
         patientGender: p?.gender === 'M' ? 'Male' : p?.gender === 'F' ? 'Female' : p?.gender || '—',
         patientMobile: p?.mobile || p?.phone1 || p?.phone2 || '—',
         patientCity: p?.district_city || p?.city || '—',
@@ -899,7 +884,7 @@ export default function Visits() {
                 <span>Edit Contact & Address</span>
               </button>
             </div>
-            <div className="grid gap-4 p-4 xl:grid-cols-[1fr_180px]">
+            <div className="p-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <PatientField label="Patient ID" value={patient?.patient_id} />
                 <PatientField label="First name" value={patient?.first_name} />
@@ -908,7 +893,7 @@ export default function Visits() {
                 <PatientField label="Gender" value={patient?.gender === 'M' ? 'Male' : patient?.gender === 'F' ? 'Female' : patient?.gender} />
                 <PatientField
                   label="Age"
-                  value={patient?.age ? `${patient.age} ${patient.age_unit || 'Years'}` : ''}
+                  value={formatPatientAge(patient)}
                 />
                 <PatientField label="Date of birth" value={patient?.dob} />
                 <PatientField label="Ethnic origin" value={patient?.ethnic_origin} />
@@ -926,21 +911,6 @@ export default function Visits() {
                 <PatientField label="Fax" value={patient?.fax} />
                 <PatientField label="Email" value={patient?.email} wide />
                 <PatientField label="Family doctor" value={patient?.family_doctor || patient?.referred_by} wide />
-              </div>
-              <div className="flex min-h-40 flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-2">
-                <QRCodeSVG
-                  value={JSON.stringify({
-                    id: patient.id,
-                    patient_id: patient.patient_id,
-                    name: `${patient.first_name || ''} ${patient.last_name || ''}`.trim(),
-                  })}
-                  size={112}
-                  level="M"
-                  includeMargin
-                />
-                <span className="mt-2 text-xs font-semibold text-slate-700">
-                  {patient.patient_id}
-                </span>
               </div>
             </div>
           </section>
@@ -1020,16 +990,9 @@ export default function Visits() {
                       value={visitData.scan_type || defaultScanType}
                       onChange={(e) => {
                         const nextScanType = e.target.value
-                        const matchingTmpl = templates.find(
-                          (t) =>
-                            (t.scan_type && t.scan_type.toLowerCase() === nextScanType.toLowerCase()) ||
-                            (t.title && t.title.toLowerCase().includes(nextScanType.toLowerCase())) ||
-                            (t.name && t.name.toLowerCase().includes(nextScanType.toLowerCase()))
-                        )
                         setVisitData((prev) => ({
                           ...prev,
                           scan_type: nextScanType,
-                          report_template_id: matchingTmpl ? String(matchingTmpl.id) : prev.report_template_id,
                         }))
                       }}
                     >
@@ -1039,31 +1002,28 @@ export default function Visits() {
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Report template
-                    </label>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-                      value={visitData.report_template_id}
-                      onChange={(e) => {
-                        const tmplId = e.target.value
-                        const tmpl = templates.find((t) => String(t.id) === String(tmplId))
-                        setVisitData((prev) => ({
-                          ...prev,
-                          report_template_id: tmplId,
-                          scan_type: tmpl?.scan_type || prev.scan_type || defaultScanType,
-                        }))
-                      }}
-                    >
-                      <option value="">Select template</option>
-                      {templates.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.title || template.name || template.scan_type}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!currentUser.isFrontDesk && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Report template
+                      </label>
+                      <select
+                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                        value={visitData.report_template_id}
+                        onChange={(e) => {
+                          setVisitData((prev) => ({
+                            ...prev,
+                            report_template_id: e.target.value,
+                          }))
+                        }}
+                      >
+                        <option value="">Select template</option>
+                        <option value="Adult Echo">Adult Echo</option>
+                        <option value="Fetal Echo">Fetal Echo</option>
+                        <option value="Pediatric Echo">Pediatric Echo</option>
+                      </select>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="md:col-span-2">
@@ -1313,12 +1273,9 @@ export default function Visits() {
             <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
               <tr>
                 <th className="py-3 px-3 w-12 text-center">#</th>
-                <th className="py-3 px-4 min-w-[200px]">Patient Details</th>
-                <th className="py-3 px-4 min-w-[170px]">Appointment Date & Time</th>
-                <th className="py-3 px-4 min-w-[160px]">Scan / Appointment Type</th>
-                <th className="py-3 px-4 min-w-[180px]">Referral Doctor / Hospital</th>
-                <th className="py-3 px-4 min-w-[200px]">Clinical Notes / Indication</th>
-                <th className="py-3 px-4 text-right min-w-[140px]">Actions</th>
+                <th className="py-3 px-4 min-w-[260px]">Patient Details</th>
+                <th className="py-3 px-4 min-w-[200px]">Scan / Appointment Type</th>
+                <th className="py-3 px-4 text-right min-w-[160px]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1356,38 +1313,9 @@ export default function Visits() {
                       </div>
                     </td>
 
-                    {/* Appointment Date & Time */}
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-slate-800">
-                        {visit.dateInfo.text}
-                      </div>
-                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                        <Clock className="h-3 w-3 text-slate-400" />
-                        <span>{visit.dateInfo.time}</span>
-                        {getTimingBadge(visit.dateInfo)}
-                      </div>
-                    </td>
-
                     {/* Scan / Appointment Type */}
                     <td className="py-3.5 px-4">
                       {getScanBadge(visit.scanType, visit.isConsultation)}
-                    </td>
-
-                    {/* Referral Doctor */}
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-slate-800 flex items-center gap-1.5">
-                        <Users className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate max-w-[200px]" title={visit.referral_doctor || 'Self'}>
-                          {visit.referral_doctor || 'Self'}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* Notes */}
-                    <td className="py-3.5 px-4">
-                      <p className="text-slate-600 line-clamp-2 max-w-[240px]" title={visit.notes || visit.diagnosis || '—'}>
-                        {visit.notes || visit.diagnosis || '—'}
-                      </p>
                     </td>
 
                     {/* Actions */}

@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react'
 import { scanService } from '../api/scanService'
+import { formatPatientAge } from '../data/locationData'
 
 /**
  * Modal to view and open past / existing scans for a given patient.
@@ -135,10 +136,10 @@ export default function ExistingScansModal({
                     <span className="font-semibold text-slate-700">{patient.patient_id}</span>
                   </>
                 )}
-                {patient?.age && (
+                {formatPatientAge(patient) && (
                   <>
                     <span>•</span>
-                    <span>Age: {patient.age} {patient.age_unit || 'Years'}</span>
+                    <span>Age: {formatPatientAge(patient)}</span>
                   </>
                 )}
               </p>
