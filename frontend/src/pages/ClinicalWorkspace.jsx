@@ -1485,11 +1485,11 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
     },
     {
       label: 'Sagittal Arches',
-      right: null,
-      leftList: [
+      rightList: [
         { key: 'aorticArchSag', label: 'Aortic arch-sag', unit: 'mm', zKey: 'aorticArchSagZScore' },
         { key: 'aorticArchIsthmusSag', label: 'Aortic arch isthmus-sag', unit: 'mm', zKey: 'aorticArchIsthmusSagZScore' },
       ],
+      left: null,
     },
   ]
 
@@ -1561,7 +1561,26 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                     {pair.label}
                   </td>
                   <td className="py-2 px-3">
-                    {pair.right ? (
+                    {pair.rightList ? (
+                      <div className="space-y-2">
+                        {pair.rightList.map((item) => (
+                          <div key={item.key}>
+                            <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{item.label}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className="field-control text-xs py-1"
+                              placeholder="mm"
+                              value={data[item.key] ?? ''}
+                              onKeyDown={blockNegativeKeyDown}
+                              onPaste={blockNegativePaste}
+                              onChange={(e) => updateNonNegative(item.key, e.target.value)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : pair.right ? (
                       <>
                         <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.right.label}</span>
                         <input
@@ -1581,7 +1600,22 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                     )}
                   </td>
                   <td className="py-2 px-3 text-center">
-                    {pair.right ? (
+                    {pair.rightList ? (
+                      <div className="space-y-2">
+                        {pair.rightList.map((item) => (
+                          <div key={item.zKey}>
+                            <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
+                            <input
+                              type="text"
+                              className="field-control text-xs py-1 text-center font-semibold text-teal-800"
+                              placeholder="Z-score"
+                              value={data[item.zKey] ?? calculated[item.zKey] ?? ''}
+                              onChange={(e) => update(item.zKey, e.target.value)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : pair.right ? (
                       <input
                         type="text"
                         className="field-control text-xs py-1 text-center font-semibold text-teal-800"
@@ -1613,7 +1647,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                           </div>
                         ))}
                       </div>
-                    ) : (
+                    ) : pair.left ? (
                       <>
                         <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.left.label}</span>
                         <input
@@ -1628,6 +1662,8 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                           onChange={(e) => updateNonNegative(pair.left.key, e.target.value)}
                         />
                       </>
+                    ) : (
+                      <span className="block text-center text-slate-300">—</span>
                     )}
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -1646,7 +1682,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                           </div>
                         ))}
                       </div>
-                    ) : (
+                    ) : pair.left ? (
                       <input
                         type="text"
                         readOnly={pair.left.zKey === 'avAnnulusZScore'}
@@ -1665,6 +1701,8 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                             : (e) => update(pair.left.zKey, e.target.value)
                         }
                       />
+                    ) : (
+                      <span className="text-slate-300">—</span>
                     )}
                   </td>
                   <td className="py-2 px-3 text-center">
