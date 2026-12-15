@@ -28,6 +28,7 @@ import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import {
+  getAllCountries,
   getStatesForCountry,
   fetchStatesForCountry,
   getCitiesForState,
@@ -36,7 +37,6 @@ import {
   calculateAge,
   calculateAgeWithUnit,
   calculateAgeForUnit,
-  COUNTRY_DIAL_CODES,
 } from '../data/locationData'
 import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 
@@ -160,7 +160,7 @@ function NewPatient() {
     })
   }, [])
 
-  const countries = Object.keys(COUNTRY_DIAL_CODES)
+  const countries = getAllCountries()
   const [remoteStates, setRemoteStates] = useState([])
   useEffect(() => {
     let active = true
@@ -177,7 +177,7 @@ function NewPatient() {
 
   const localStates = getStatesForCountry(formData.country)
   const availableStates = localStates.length > 0 ? localStates : remoteStates
-  const availableCities = getCitiesForState(formData.state)
+  const availableCities = getCitiesForState(formData.state, formData.country)
   const ethnicOrigins = ['Indian', 'Asian', 'African', 'European']
   const salutations = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Baby', 'Master']
   const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed', 'Separated']
@@ -367,21 +367,13 @@ function NewPatient() {
     } else { setZipLookupStatus('') }
   }, [])
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    const errors = validatePatientInfo()
-    if (Object.keys(errors).length > 0) {
-      setSubmitError('Please fill in all mandatory patient fields before saving.')
-      const firstField = Object.keys(errors)[0]
-      const el = document.getElementById(`field-${firstField}`)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        el.focus?.()
-      }
-      return
-    }
-    const shouldGoToReport = e.nativeEvent.submitter?.value === 'reporting'
-    const shouldSchedule = e.nativeEvent.submitter?.value === 'schedule'
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false)
+  const [pendingSubmitMode, setPendingSubmitMode] = useState('save')
+
+  const executeSave = async () => {
+    if (isSubmitting) return
+    const shouldGoToReport = pendingSubmitMode === 'reporting'
+    const shouldSchedule = pendingSubmitMode === 'schedule'
     setSubmitError('')
     setIsSubmitting(true)
     try {
@@ -414,6 +406,7 @@ function NewPatient() {
         })
       }
 
+      setConfirmModalOpen(false)
       if (shouldGoToReport) {
         navigate(`/echo-studies?patient=${patient.id}&visit=${createdVisits[0]?.id || ''}&type=${encodeURIComponent(effectiveScans[0] || 'Adult Echo')}`)
       } else if (shouldSchedule) {
@@ -424,9 +417,33 @@ function NewPatient() {
     } catch (error) {
       console.error('Error creating patient:', error)
       setSubmitError(error.response?.data?.detail || 'Unable to create the patient. Please check the required fields and try again.')
+      setConfirmModalOpen(false)
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    const errors = validatePatientInfo()
+    if (Object.keys(errors).length > 0) {
+      setSubmitError('Please fill in all mandatory patient fields before saving.')
+      const firstField = Object.keys(errors)[0]
+      const el = document.getElementById(`field-${firstField}`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus?.()
+      }
+      return
+    }
+    const mode = e.nativeEvent.submitter?.value === 'reporting'
+      ? 'reporting'
+      : e.nativeEvent.submitter?.value === 'schedule'
+        ? 'schedule'
+        : 'save'
+    setSubmitError('')
+    setPendingSubmitMode(mode)
+    setConfirmModalOpen(true)
   }
 
   const handleAddVisitDirect = () => {
@@ -733,6 +750,9 @@ function NewPatient() {
                           options={countries}
                           value={formData.country}
                           onChange={handleCountryChange}
+                          searchable
+                          searchPlaceholder="Search country..."
+                          includeCustomOptions={false}
                         />
                       </div>
                       {formErrors.country && (
@@ -750,7 +770,8 @@ function NewPatient() {
                           value={formData.state}
                           onChange={handleStateChange}
                           searchable
-                          searchPlaceholder="Search state or UT..."
+                          searchPlaceholder="Search state / province..."
+                          includeCustomOptions={false}
                         />
                       </div>
                       {formErrors.state && (
@@ -1113,6 +1134,223 @@ function NewPatient() {
           </div>
         </div>
       </form>
+      {confirmModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-6 py-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">Review Patient Details</h3>
+                <p className="text-xs text-slate-500">Please verify all patient and visit information before saving.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSubmitting && setConfirmModalOpen(false)}
+                disabled={isSubmitting}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 disabled:opacity-50"
+                aria-label="Close review modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-sm">
+              {/* Basic Information */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4">
+                <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <User className="h-3.5 w-3.5" />
+                  Basic Information
+                </h4>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2 md:grid-cols-3">
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Patient ID</span>
+                    <span className="font-semibold text-slate-900">{formData.patient_id || 'Auto-generated'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Full Name</span>
+                    <span className="font-semibold text-slate-900">
+                      {[formData.salutation, formData.first_name, formData.middle_name, formData.last_name].filter(Boolean).join(' ') || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Parent / Spouse Name</span>
+                    <span className="font-medium text-slate-800">{formData.parent_spouse_name || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Date of Birth</span>
+                    <span className="font-medium text-slate-800">{formData.dob || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Age</span>
+                    <span className="font-medium text-slate-800">
+                      {formData.age !== '' && formData.age !== undefined ? `${formData.age} ${formData.age_unit || 'Years'}` : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Gender</span>
+                    <span className="font-medium text-slate-800">{formData.gender || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Marital Status</span>
+                    <span className="font-medium text-slate-800">{formData.marital_status || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Ethnic Origin</span>
+                    <span className="font-medium text-slate-800">{formData.ethnic_origin || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Address Information */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4">
+                <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <MapPin className="h-3.5 w-3.5" />
+                  Address Information
+                </h4>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2 md:grid-cols-3">
+                  <div className="sm:col-span-2 md:col-span-3">
+                    <span className="block text-[11px] font-medium text-slate-500">Street Address</span>
+                    <span className="font-medium text-slate-800">{formData.street_address || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Taluk</span>
+                    <span className="font-medium text-slate-800">{formData.taluk || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Zip Code</span>
+                    <span className="font-medium text-slate-800">{formData.zip_code || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Country</span>
+                    <span className="font-medium text-slate-800">{formData.country || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">State</span>
+                    <span className="font-medium text-slate-800">{formData.state || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">District / City</span>
+                    <span className="font-medium text-slate-800">{formData.district_city || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Contact Information */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4">
+                <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <Phone className="h-3.5 w-3.5" />
+                  Contact Information
+                </h4>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-3">
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Primary Number</span>
+                    <span className="font-semibold text-slate-900">
+                      {formData.primary_number ? `${dialCode ? `${dialCode} ` : ''}${formData.primary_number}` : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Alternate Number</span>
+                    <span className="font-medium text-slate-800">
+                      {formData.alternate_number ? `${dialCode ? `${dialCode} ` : ''}${formData.alternate_number}` : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Email</span>
+                    <span className="font-medium text-slate-800 break-all">{formData.email || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Visit Information */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4">
+                <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <Calendar className="h-3.5 w-3.5" />
+                  Visit Information
+                </h4>
+                {visits.length > 0 ? (
+                  <div className="space-y-3">
+                    {visits.map((visit, idx) => (
+                      <div key={visit.id || idx} className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-md border border-slate-200 bg-white p-3 sm:grid-cols-2 md:grid-cols-3">
+                        <div>
+                          <span className="block text-[11px] font-medium text-slate-500">Visit Date & Time</span>
+                          <span className="font-medium text-slate-800">{visit.visit_date ? visit.visit_date.replace('T', ' ') : '—'}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[11px] font-medium text-slate-500">Scan Type</span>
+                          <span className="font-semibold text-teal-800">{visit.scan_type || '—'}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[11px] font-medium text-slate-500">Report Template</span>
+                          <span className="font-medium text-slate-800">{visit.report_template_id || '—'}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[11px] font-medium text-slate-500">Referral Doctor / Institute</span>
+                          <span className="font-medium text-slate-800">{visit.referral_doctor || '—'}</span>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <span className="block text-[11px] font-medium text-slate-500">Visit Notes</span>
+                          <span className="font-medium text-slate-800">{visit.notes || '—'}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2 md:grid-cols-3">
+                    <div>
+                      <span className="block text-[11px] font-medium text-slate-500">Visit Date & Time</span>
+                      <span className="font-medium text-slate-800">{newVisitInput.visit_date ? newVisitInput.visit_date.replace('T', ' ') : '—'}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-medium text-slate-500">Scan Type</span>
+                      <span className="font-semibold text-teal-800">{newVisitInput.scan_type || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-medium text-slate-500">Report Template</span>
+                      <span className="font-medium text-slate-800">{newVisitInput.report_template_id || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-medium text-slate-500">Referral Doctor / Institute</span>
+                      <span className="font-medium text-slate-800">{newVisitInput.referral_doctor || '—'}</span>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="block text-[11px] font-medium text-slate-500">Visit Notes</span>
+                      <span className="font-medium text-slate-800">{newVisitInput.notes || '—'}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4">
+              <button
+                type="button"
+                onClick={() => setConfirmModalOpen(false)}
+                disabled={isSubmitting}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+              >
+                Back to Edit
+              </button>
+              <button
+                type="button"
+                onClick={executeSave}
+                disabled={isSubmitting}
+                className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <>
+                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4" />
+                    <span>Confirm & Save</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <ReferralDoctorModal
         open={isReferralModalOpen}
         onClose={() => setIsReferralModalOpen(false)}

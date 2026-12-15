@@ -12,6 +12,7 @@ export default function AddableSelect({
   disabled = false,
   searchable = false,
   searchPlaceholder = 'Search...',
+  includeCustomOptions = true,
 }) {
   const instanceId = useRef(`addable-${field}-${Math.random().toString(36).substring(2, 9)}`).current
   const containerRef = useRef(null)
@@ -28,12 +29,16 @@ export default function AddableSelect({
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (!includeCustomOptions) {
+      setCustomOptions([])
+      return
+    }
     let active = true
     customOptionService.getOptions(field)
       .then((result) => { if (active) setCustomOptions((result.data || []).map((item) => item.value)) })
       .catch(() => { if (active) setError('Unable to load saved options') })
     return () => { active = false }
-  }, [field])
+  }, [field, includeCustomOptions])
 
   // Listen for when another AddableSelect opens, and close this one
   useEffect(() => {
@@ -101,8 +106,13 @@ export default function AddableSelect({
   }, [isDropdownOpen])
 
   const allOptions = useMemo(
-    () => [...new Set([...options.filter((item) => item && item !== 'Other'), ...customOptions])],
-    [options, customOptions],
+    () => [
+      ...new Set([
+        ...options.filter((item) => item && item !== 'Other'),
+        ...(includeCustomOptions ? customOptions : []),
+      ]),
+    ],
+    [options, customOptions, includeCustomOptions],
   )
 
   const filteredOptions = useMemo(() => {

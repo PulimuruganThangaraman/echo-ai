@@ -4,6 +4,7 @@ import { Calendar, Clock, FileCheck2, Search } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
+import HeaderActions from '../components/HeaderActions'
 
 function getGreetingPrefix() {
   const hour = new Date().getHours()
@@ -129,7 +130,7 @@ export default function HomeOverview() {
       const scanType = String(scan.scan_type || '').toLowerCase()
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
-    return list.slice(0, 6)
+    return list.slice(0, 4)
   }, [scans, patientMap, searchQuery])
 
   const handleReviewScan = (scan) => {
@@ -156,14 +157,18 @@ export default function HomeOverview() {
   }
 
   return (
-    <div className="min-h-full rounded-2xl border border-slate-200/70 bg-white px-5 py-8 sm:px-10 sm:py-10 shadow-2xs">
-      <div className="mx-auto max-w-4xl">
-        {/* Centered Greeting */}
+    <div className="w-full shrink-0 rounded-2xl border border-slate-200/70 bg-white px-5 py-6 sm:px-8 sm:py-7 shadow-2xs">
+      <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+        <HeaderActions />
+      </div>
+
+      <div className="mx-auto max-w-5xl">
+        {/* Dynamic Time-Based Greeting */}
         <h1
           className="text-center text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900"
           style={{ fontFamily: 'Georgia, Cambria, "Times New Roman", serif' }}
         >
-          {getGreetingPrefix()}, {currentUser.name}
+          {getGreetingPrefix()}, {currentUser?.name || 'Doctor'}
         </h1>
 
         {/* Wide Search Bar */}
@@ -260,9 +265,9 @@ export default function HomeOverview() {
             <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
               {loading ? '—' : stats.waitingSignOffCount}
             </div>
-            <p className="mt-1 text-xs font-medium text-rose-700">
+            {/* <p className="mt-1 text-xs font-medium text-rose-700">
               {stats.urgentCount} marked urgent by AI
-            </p>
+            </p> */}
             <div className="mt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
               Start reviewing →
             </div>
@@ -273,13 +278,15 @@ export default function HomeOverview() {
         <div className="mt-9">
           <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
             <h2 className="text-base font-bold text-slate-900">Today&apos;s scans</h2>
-            <button
-              type="button"
-              onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports')}
-              className="text-xs font-semibold text-[#1f6b58] hover:underline cursor-pointer"
-            >
-              View all {scans.length} →
-            </button>
+            {scans.length > 4 && (
+              <button
+                type="button"
+                onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports')}
+                className="text-xs font-semibold text-[#1f6b58] hover:underline cursor-pointer"
+              >
+                View all {scans.length} →
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">
