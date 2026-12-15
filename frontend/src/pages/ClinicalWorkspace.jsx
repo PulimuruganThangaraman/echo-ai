@@ -5,6 +5,8 @@ import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/Worksp
 import SearchableSelect from '../components/SearchableSelect'
 import FetalEchoTemplateReport from '../components/FetalEchoTemplateReport'
 import ReportImagesTab from '../components/ReportImagesTab'
+import IcdCommentsInput from '../components/IcdCommentsInput'
+import { normalizeIcdEntries } from '../data/icd10Codes'
 import { calculateAoVAZScore } from '../utils/zScoreCalculations'
 import { patientService } from '../api/patientService'
 import { referralDoctorService } from '../api/referralDoctorService'
@@ -1335,6 +1337,16 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
               onChange={(value) => setData((prev) => ({ ...prev, footerComments: value }))}
             />
           </div>
+          <div className="mt-3">
+            <Field
+              type="textarea"
+              rows={4}
+              label="Additional Comments"
+              value={data.finalAdditionalComments || ''}
+              placeholder="Additional clinical comments..."
+              onChange={(value) => setData((prev) => ({ ...prev, finalAdditionalComments: value }))}
+            />
+          </div>
         </Section>
         <Section title="Finalisation">
           <Field
@@ -1365,6 +1377,18 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
               label="Disclaimer comments"
               value={data.disclaimer}
               onChange={(value) => setData((prev) => ({ ...prev, disclaimer: value }))}
+            />
+          </div>
+          <div className="mt-3">
+            <IcdCommentsInput
+              value={data.icdComments}
+              onChange={(entries) =>
+                setData((prev) => ({
+                  ...prev,
+                  icdComments: entries,
+                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
+                }))
+              }
             />
           </div>
           <div className="mt-3">
@@ -1461,8 +1485,11 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
     },
     {
       label: 'Sagittal Arches',
-      right: { key: 'aorticArchSag', label: 'Aortic arch-sag', unit: 'mm', zKey: 'aorticArchSagZScore' },
-      left: { key: 'aorticArchIsthmusSag', label: 'Aortic arch isthmus-sag', unit: 'mm', zKey: 'aorticArchIsthmusSagZScore' },
+      right: null,
+      leftList: [
+        { key: 'aorticArchSag', label: 'Aortic arch-sag', unit: 'mm', zKey: 'aorticArchSagZScore' },
+        { key: 'aorticArchIsthmusSag', label: 'Aortic arch isthmus-sag', unit: 'mm', zKey: 'aorticArchIsthmusSagZScore' },
+      ],
     },
   ]
 
@@ -1521,72 +1548,124 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
               <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
                 <th className="py-2.5 px-3">Anatomic Group</th>
                 <th className="py-2.5 px-3 w-48">Right Structure (mm)</th>
-                <th className="py-2.5 px-3 w-28 text-center">Rt Z-Score</th>
+                <th className="py-2.5 px-3 w-28 text-center">RT Z-Score*</th>
                 <th className="py-2.5 px-3 w-48">Left Structure (mm)</th>
-                <th className="py-2.5 px-3 w-28 text-center">Lt Z-Score</th>
+                <th className="py-2.5 px-3 w-28 text-center">LT Z-Score*</th>
                 <th className="py-2.5 px-3 w-32 text-center">Rt / Lt Ratio</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {cardiacPairs.map((pair, idx) => (
                 <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                  <td className="py-2.5 px-3 font-semibold text-slate-800">{pair.label}</td>
-                  <td className="py-2 px-3">
-                    <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.right.label}</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      className="field-control text-xs py-1"
-                      placeholder="mm"
-                      value={data[pair.right.key] ?? ''}
-                      onKeyDown={blockNegativeKeyDown}
-                      onPaste={blockNegativePaste}
-                      onChange={(e) => updateNonNegative(pair.right.key, e.target.value)}
-                    />
-                  </td>
-                  <td className="py-2 px-3 text-center">
-                    <input
-                      type="text"
-                      className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                      placeholder="Z-score"
-                      value={data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? ''}
-                      onChange={(e) => update(pair.right.zKey, e.target.value)}
-                    />
+                  <td className="py-2.5 px-3 font-semibold text-slate-800 align-middle">
+                    {pair.label}
                   </td>
                   <td className="py-2 px-3">
-                    <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.left.label}</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      className="field-control text-xs py-1"
-                      placeholder="mm"
-                      value={data[pair.left.key] ?? ''}
-                      onKeyDown={blockNegativeKeyDown}
-                      onPaste={blockNegativePaste}
-                      onChange={(e) => updateNonNegative(pair.left.key, e.target.value)}
-                    />
+                    {pair.right ? (
+                      <>
+                        <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.right.label}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          className="field-control text-xs py-1"
+                          placeholder="mm"
+                          value={data[pair.right.key] ?? ''}
+                          onKeyDown={blockNegativeKeyDown}
+                          onPaste={blockNegativePaste}
+                          onChange={(e) => updateNonNegative(pair.right.key, e.target.value)}
+                        />
+                      </>
+                    ) : (
+                      <span className="block text-center text-slate-300">—</span>
+                    )}
                   </td>
                   <td className="py-2 px-3 text-center">
-                    <input
-                      type="text"
-                      readOnly={pair.left.zKey === 'avAnnulusZScore'}
-                      className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                        pair.left.zKey === 'avAnnulusZScore' ? 'bg-slate-50 cursor-default' : ''
-                      }`}
-                      placeholder={pair.left.zKey === 'avAnnulusZScore' ? 'Auto' : 'Z-score'}
-                      value={
-                        pair.left.zKey === 'avAnnulusZScore'
-                          ? (calculated.avAnnulusZScore ?? '')
-                          : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')
-                      }
-                      onChange={
-                        pair.left.zKey === 'avAnnulusZScore'
-                          ? undefined
-                          : (e) => update(pair.left.zKey, e.target.value)
-                      }
-                    />
+                    {pair.right ? (
+                      <input
+                        type="text"
+                        className="field-control text-xs py-1 text-center font-semibold text-teal-800"
+                        placeholder="Z-score"
+                        value={data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? ''}
+                        onChange={(e) => update(pair.right.zKey, e.target.value)}
+                      />
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="py-2 px-3">
+                    {pair.leftList ? (
+                      <div className="space-y-2">
+                        {pair.leftList.map((item) => (
+                          <div key={item.key}>
+                            <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{item.label}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className="field-control text-xs py-1"
+                              placeholder="mm"
+                              value={data[item.key] ?? ''}
+                              onKeyDown={blockNegativeKeyDown}
+                              onPaste={blockNegativePaste}
+                              onChange={(e) => updateNonNegative(item.key, e.target.value)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <span className="block text-[10px] text-slate-500 mb-0.5 select-none">{pair.left.label}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          className="field-control text-xs py-1"
+                          placeholder="mm"
+                          value={data[pair.left.key] ?? ''}
+                          onKeyDown={blockNegativeKeyDown}
+                          onPaste={blockNegativePaste}
+                          onChange={(e) => updateNonNegative(pair.left.key, e.target.value)}
+                        />
+                      </>
+                    )}
+                  </td>
+                  <td className="py-2 px-3 text-center">
+                    {pair.leftList ? (
+                      <div className="space-y-2">
+                        {pair.leftList.map((item) => (
+                          <div key={item.zKey}>
+                            <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
+                            <input
+                              type="text"
+                              className="field-control text-xs py-1 text-center font-semibold text-teal-800"
+                              placeholder="Z-score"
+                              value={data[item.zKey] ?? calculated[item.zKey] ?? ''}
+                              onChange={(e) => update(item.zKey, e.target.value)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        readOnly={pair.left.zKey === 'avAnnulusZScore'}
+                        className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                          pair.left.zKey === 'avAnnulusZScore' ? 'bg-slate-50 cursor-default' : ''
+                        }`}
+                        placeholder={pair.left.zKey === 'avAnnulusZScore' ? 'Auto' : 'Z-score'}
+                        value={
+                          pair.left.zKey === 'avAnnulusZScore'
+                            ? (calculated.avAnnulusZScore ?? '')
+                            : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')
+                        }
+                        onChange={
+                          pair.left.zKey === 'avAnnulusZScore'
+                            ? undefined
+                            : (e) => update(pair.left.zKey, e.target.value)
+                        }
+                      />
+                    )}
                   </td>
                   <td className="py-2 px-3 text-center">
                     {pair.ratio ? (
@@ -1602,6 +1681,9 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
             </tbody>
           </table>
         </div>
+        <p className="mt-2.5 text-xs text-slate-500">
+          This calculation based on Krishnan et al. (2016).
+        </p>
       </Section>
     </div>
   )
@@ -2031,6 +2113,16 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
               onChange={(v) => update('footerComments', v)}
             />
           </div>
+          <div className="mt-4">
+            <Field
+              type="textarea"
+              rows={4}
+              label="Additional Comments"
+              value={data.finalAdditionalComments || ''}
+              placeholder="Additional clinical comments..."
+              onChange={(v) => update('finalAdditionalComments', v)}
+            />
+          </div>
         </Section>
 
         <Section title="Final Impression & Sign-Off">
@@ -2264,6 +2356,19 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           )}
 
           <div className="mt-4">
+            <IcdCommentsInput
+              value={data.icdComments}
+              onChange={(entries) => {
+                setData((prev) => ({
+                  ...prev,
+                  icdComments: entries,
+                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
+                }))
+              }}
+            />
+          </div>
+
+          <div className="mt-4">
             <Field
               type="textarea"
               rows={3}
@@ -2359,7 +2464,8 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
     { key: 'pageNumberDate', label: 'Page number and date', type: 'checkbox' },
     { key: 'printFooterText', label: 'Print footer text', type: 'checkbox' }
   ]
-  const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements'].includes(key) && typeof value !== 'object').slice(0, 90)
+  const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode'].includes(key) && typeof value !== 'object').slice(0, 90)
+  const previewIcdEntries = normalizeIcdEntries(data.icdComments || data.icdCode)
   return (
     <div className="grid gap-4 xl:grid-cols-[340px_1fr]">
       <Section title="Report layout and print options">
@@ -2392,6 +2498,35 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
             </div>
           ))}
         </div>
+        {(data.finalAdditionalComments?.trim() || previewIcdEntries.length > 0) && (
+          <div
+            className={`mt-6 grid grid-cols-1 ${
+              data.finalAdditionalComments?.trim() && previewIcdEntries.length > 0
+                ? 'md:grid-cols-2 print:grid-cols-2'
+                : ''
+            } gap-4 items-start`}
+          >
+            {data.finalAdditionalComments?.trim() && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-sm">
+                <p className="font-semibold text-slate-800 mb-1">Additional Comments</p>
+                <p className="whitespace-pre-line text-slate-700">{data.finalAdditionalComments}</p>
+              </div>
+            )}
+            {previewIcdEntries.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-sm">
+                <p className="font-semibold text-slate-800 mb-1">ICD-10 Comments</p>
+                <ul className="space-y-1 text-slate-700">
+                  {previewIcdEntries.map((item, idx) => (
+                    <li key={`${item.code || 'icd'}-${idx}`} className="flex items-baseline gap-2">
+                      {item.code && <span className="font-mono font-bold text-teal-800">{item.code}</span>}
+                      <span>{item.description}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
         {data.disclaimer && <p className="mt-8 border-t pt-3 text-xs text-slate-500">{data.disclaimer}</p>}
       </div>
     </div>

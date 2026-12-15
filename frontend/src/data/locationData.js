@@ -1,4 +1,4 @@
-import { Country, State } from 'country-state-city'
+import { Country, State, City } from 'country-state-city'
 
 // ─── Country dial codes ──────────────────────────────────────────────────────
 export const COUNTRY_DIAL_CODES = {
@@ -474,20 +474,20 @@ export function resolveCountryIsoCode(country) {
   return matched?.isoCode || ''
 }
 
-/** Get states for a given country using country-state-city (with local fallback) */
+/** Get all countries from country-state-city (with India first) */
+export function getAllCountries() {
+  const all = getAllCountriesSafe().map((c) => c.name)
+  const rest = all.filter((name) => name !== 'India')
+  return ['India', ...rest]
+}
+
+/** Get states/provinces/administrative divisions for a given country using country-state-city */
 export function getStatesForCountry(country) {
   if (!country || country === 'Other') return []
   const isoCode = resolveCountryIsoCode(country)
-  if (isoCode) {
-    const libStates = State.getStatesOfCountry(isoCode) || []
-    if (libStates.length > 0) {
-      return libStates.map((s) => s.name)
-    }
-  }
-  if (COUNTRY_STATES[country]) return COUNTRY_STATES[country]
-  const target = String(country).trim().toLowerCase()
-  const matchedKey = Object.keys(COUNTRY_STATES).find((k) => k.toLowerCase() === target)
-  return matchedKey ? COUNTRY_STATES[matchedKey] : []
+  if (!isoCode) return []
+  const libStates = State.getStatesOfCountry(isoCode) || []
+  return libStates.map((s) => s.name)
 }
 
 /** Dynamically fetch states/provinces for a country */
@@ -495,14 +495,29 @@ export async function fetchStatesForCountry(country) {
   return getStatesForCountry(country)
 }
 
-/** Get cities for a given state */
-export function getCitiesForState(state) {
-  return STATE_CITIES[state] || []
+/** Get cities for a given state (and optional country) */
+export function getCitiesForState(state, country = '') {
+  if (!state) return []
+  const local = STATE_CITIES[state] || []
+  const isoCode = country ? resolveCountryIsoCode(country) : ''
+  if (!isoCode) return local
+  const matchedState = (State.getStatesOfCountry(isoCode) || []).find(
+    (s) => s.name.toLowerCase() === String(state).trim().toLowerCase()
+  )
+  if (!matchedState) return local
+  const libCities = (City.getCitiesOfState(isoCode, matchedState.isoCode) || []).map((c) => c.name)
+  return Array.from(new Set([...local, ...libCities]))
 }
 
 /** Get dial code for a given country */
 export function getDialCode(country) {
-  return COUNTRY_DIAL_CODES[country] || ''
+  if (!country) return ''
+  if (COUNTRY_DIAL_CODES[country]) return COUNTRY_DIAL_CODES[country]
+  const isoCode = resolveCountryIsoCode(country)
+  if (!isoCode) return ''
+  const matched = getAllCountriesSafe().find((c) => c.isoCode === isoCode)
+  if (!matched?.phonecode) return ''
+  return matched.phonecode.startsWith('+') ? matched.phonecode : `+${matched.phonecode}`
 }
 
 /** Look up pincode data — returns { taluk, post, district } or null */
