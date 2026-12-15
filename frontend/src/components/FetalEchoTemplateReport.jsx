@@ -311,11 +311,11 @@ export default function FetalEchoTemplateReport({
     },
     {
       group: 'Sagittal Arches',
-      right: null,
-      leftList: [
+      rightList: [
         { label: 'Aortic Arch-sag (mm)', val: resolve('aorticArchSag'), z: resolve('aorticArchSagZScore') },
         { label: 'Aortic Arch Isthmus-sag (mm)', val: resolve('aorticArchIsthmusSag', 'aorticIsthmus'), z: resolve('aorticArchIsthmusSagZScore', 'aorticIsthmusZScore') },
       ],
+      left: null,
     },
   ]
 
@@ -388,8 +388,9 @@ export default function FetalEchoTemplateReport({
   const isAllCardiacStructuresEmpty = cardiacStructuresList.every((item) => {
     const rightHas = !isEmptyValue(item.right?.val)
     const leftHas = !isEmptyValue(item.left?.val)
+    const rightListHas = Array.isArray(item.rightList) && item.rightList.some((sub) => !isEmptyValue(sub.val))
     const leftListHas = Array.isArray(item.leftList) && item.leftList.some((sub) => !isEmptyValue(sub.val))
-    return !rightHas && !leftHas && !leftListHas
+    return !rightHas && !leftHas && !rightListHas && !leftListHas
   })
   const isAllCardiometryEmpty = isAllGeneralBiometryEmpty && isAllCardiacStructuresEmpty
 
@@ -771,8 +772,9 @@ export default function FetalEchoTemplateReport({
                         .filter((item) => {
                           const rightHas = !isEmptyValue(item.right?.val)
                           const leftHas = !isEmptyValue(item.left?.val)
+                          const rightListHas = Array.isArray(item.rightList) && item.rightList.some((sub) => !isEmptyValue(sub.val))
                           const leftListHas = Array.isArray(item.leftList) && item.leftList.some((sub) => !isEmptyValue(sub.val))
-                          return rightHas || leftHas || leftListHas
+                          return rightHas || leftHas || rightListHas || leftListHas
                         })
                         .map((item, idx) => (
                           <tr
@@ -781,7 +783,18 @@ export default function FetalEchoTemplateReport({
                           >
                             <td className="py-2 px-3 font-semibold text-slate-900">{item.group}</td>
                             <td className="py-2 px-3">
-                              {!isEmptyValue(item.right?.val) ? (
+                              {Array.isArray(item.rightList) ? (
+                                <div className="space-y-1.5">
+                                  {item.rightList
+                                    .filter((sub) => !isEmptyValue(sub.val))
+                                    .map((sub) => (
+                                      <div key={sub.label}>
+                                        <span className="block text-[10px] text-slate-500">{sub.label}</span>
+                                        {fmtValue(sub.val)}
+                                      </div>
+                                    ))}
+                                </div>
+                              ) : !isEmptyValue(item.right?.val) ? (
                                 <>
                                   <span className="block text-[10px] text-slate-500">{item.right?.label}</span>
                                   {fmtValue(item.right?.val)}
@@ -791,7 +804,22 @@ export default function FetalEchoTemplateReport({
                               )}
                             </td>
                             <td className="py-2 px-3 text-center">
-                              {item.leftList && isEmptyValue(item.right?.val) ? <span className="text-slate-300">—</span> : fmtZ(item.right?.z)}
+                              {Array.isArray(item.rightList) ? (
+                                <div className="space-y-1.5">
+                                  {item.rightList
+                                    .filter((sub) => !isEmptyValue(sub.val))
+                                    .map((sub) => (
+                                      <div key={sub.label}>
+                                        <span className="block text-[10px] text-transparent select-none" aria-hidden="true">{sub.label}</span>
+                                        {fmtZ(sub.z)}
+                                      </div>
+                                    ))}
+                                </div>
+                              ) : item.leftList && isEmptyValue(item.right?.val) ? (
+                                <span className="text-slate-300">—</span>
+                              ) : (
+                                fmtZ(item.right?.z)
+                              )}
                             </td>
                             <td className="py-2 px-3">
                               {Array.isArray(item.leftList) ? (
@@ -805,13 +833,13 @@ export default function FetalEchoTemplateReport({
                                       </div>
                                     ))}
                                 </div>
+                              ) : !isEmptyValue(item.left?.val) ? (
+                                <>
+                                  <span className="block text-[10px] text-slate-500">{item.left?.label}</span>
+                                  {fmtValue(item.left?.val)}
+                                </>
                               ) : (
-                                !isEmptyValue(item.left?.val) && (
-                                  <>
-                                    <span className="block text-[10px] text-slate-500">{item.left?.label}</span>
-                                    {fmtValue(item.left?.val)}
-                                  </>
-                                )
+                                item.rightList ? <span className="text-slate-300">—</span> : null
                               )}
                             </td>
                             <td className="py-2 px-3 text-center">
@@ -826,6 +854,8 @@ export default function FetalEchoTemplateReport({
                                       </div>
                                     ))}
                                 </div>
+                              ) : item.rightList && isEmptyValue(item.left?.val) ? (
+                                <span className="text-slate-300">—</span>
                               ) : (
                                 fmtZ(item.left?.z)
                               )}
