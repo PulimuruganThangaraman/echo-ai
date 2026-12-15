@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -45,15 +45,22 @@ function validateImageFile(file) {
   return null
 }
 
+export function getReportImageKey(img) {
+  return String(img?.id || img?.url || img?.data_url || img?.name || '')
+}
+
 export default function ReportImagesTab({
   patientId,
   visitId,
   images = [],
   setImages,
+  selectedImageIds,
+  onSelectedImageIdsChange,
   currentUser,
   loading = false,
 }) {
   const fileInputRef = useRef(null)
+  const selectAllRef = useRef(null)
   const uploadingRef = useRef(false)
   const [isUploading, setIsUploading] = useState(false)
   const [pendingUploads, setPendingUploads] = useState([])
@@ -61,6 +68,49 @@ export default function ReportImagesTab({
   const [previewImage, setPreviewImage] = useState(null)
   const [deletingId, setDeletingId] = useState(null)
   const [isDragging, setIsDragging] = useState(false)
+
+  const allImageKeys = useMemo(
+    () => images.map((img) => getReportImageKey(img)).filter(Boolean),
+    [images]
+  )
+
+  const selectedSet = useMemo(() => {
+    if (selectedImageIds === undefined || selectedImageIds === null) {
+      return new Set(allImageKeys)
+    }
+    return new Set(selectedImageIds.map(String))
+  }, [selectedImageIds, allImageKeys])
+
+  const selectedCount = useMemo(
+    () => allImageKeys.filter((k) => selectedSet.has(k)).length,
+    [allImageKeys, selectedSet]
+  )
+  const allSelected = allImageKeys.length > 0 && selectedCount === allImageKeys.length
+  const someSelected = selectedCount > 0 && selectedCount < allImageKeys.length
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected
+    }
+  }, [someSelected])
+
+  const handleToggleSelectAll = (checked) => {
+    if (!onSelectedImageIdsChange) return
+    onSelectedImageIdsChange(checked ? allImageKeys : [])
+  }
+
+  const handleToggleImage = (img) => {
+    if (!onSelectedImageIdsChange) return
+    const key = getReportImageKey(img)
+    if (!key) return
+    const next = new Set(selectedSet)
+    if (next.has(key)) {
+      next.delete(key)
+    } else {
+      next.add(key)
+    }
+    onSelectedImageIdsChange(allImageKeys.filter((k) => next.has(k)))
+  }
 
   const handleFiles = async (fileList) => {
     if (uploadingRef.current) return
@@ -114,6 +164,15 @@ export default function ReportImagesTab({
           setPendingUploads((prev) => prev.filter((item) => item.id !== tempId))
           if (saved) {
             setImages((prev) => [...prev, saved])
+            if (onSelectedImageIdsChange) {
+              const savedKey = getReportImageKey(saved)
+              if (savedKey) {
+                const base = selectedImageIds === undefined || selectedImageIds === null
+                  ? allImageKeys
+                  : selectedImageIds.map(String)
+                onSelectedImageIdsChange(Array.from(new Set([...base, savedKey])))
+              }
+            }
           }
         } catch (err) {
           const detail = err?.response?.data?.detail || err?.message || `Failed to upload "${file.name}".`
@@ -136,6 +195,10 @@ export default function ReportImagesTab({
     try {
       await workspaceService.deleteReportImage(img.id, currentUser)
       setImages((prev) => prev.filter((item) => item.id !== img.id))
+      if (onSelectedImageIdsChange && Array.isArray(selectedImageIds)) {
+        const deletedKey = getReportImageKey(img)
+        onSelectedImageIdsChange(selectedImageIds.filter((id) => String(id) !== deletedKey))
+      }
       if (previewImage?.id === img.id) {
         setPreviewImage(null)
       }
@@ -261,6 +324,25 @@ export default function ReportImagesTab({
           </div>
         )}
 
+        {/* Select All Bar (below drag-and-drop upload zone) */}
+        {!loading && images.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                checked={allSelected}
+                onChange={(e) => handleToggleSelectAll(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-teal-600 cursor-pointer"
+              />
+              <span>Select All</span>
+            </label>
+            <span className="text-[11px] font-medium text-slate-500">
+              {selectedCount} of {images.length} selected for report
+            </span>
+          </div>
+        )}
+
         {/* Uploaded Images Grid */}
         <div className="mt-5">
           {loading ? (
@@ -276,10 +358,14 @@ export default function ReportImagesTab({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {images.map((img) => {
                 const imgSrc = img.url || img.data_url || ''
+                const imgKey = getReportImageKey(img)
+                const isSelected = selectedSet.has(imgKey)
                 return (
                   <div
                     key={img.id || img.url}
-                    className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs flex flex-col"
+                    className={`rounded-xl border bg-white overflow-hidden shadow-2xs flex flex-col transition ${
+                      isSelected ? 'border-teal-400 ring-1 ring-teal-400/30' : 'border-slate-200'
+                    }`}
                   >
                     <div
                       onClick={() => setPreviewImage(img)}
@@ -310,7 +396,19 @@ export default function ReportImagesTab({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <label
+                          title={isSelected ? 'Deselect from report' : 'Select for report'}
+                          className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => handleToggleImage(img)}
+                            aria-label={`Select ${img.name || 'image'} for report`}
+                            className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-600 cursor-pointer"
+                          />
+                        </label>
                         <button
                           type="button"
                           onClick={() => setPreviewImage(img)}

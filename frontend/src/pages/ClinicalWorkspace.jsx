@@ -631,9 +631,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       if (!data.primaryConsultant || !String(data.primaryConsultant).trim()) {
         newErrors.primaryConsultant = 'Primary consultant is required'
       }
-      if (!data.signedByLeft || !String(data.signedByLeft).trim()) {
-        newErrors.signedByLeft = 'Report signed by (L) is required.'
-      }
       if (!data.impression || !String(data.impression).trim()) {
         newErrors.impression = 'Final impression is required'
       }
@@ -1016,6 +1013,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           visitId={visitId}
           images={reportImages}
           setImages={setReportImages}
+          selectedImageIds={data.selectedImageIds}
+          onSelectedImageIdsChange={(ids) => setData((prev) => ({ ...prev, selectedImageIds: ids }))}
           currentUser={currentUser}
           loading={loadingImages}
         />
@@ -1268,7 +1267,6 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
       const isMissingRequired =
         !updated.indication?.trim() ||
         !updated.primaryConsultant?.trim() ||
-        !updated.signedByLeft?.trim() ||
         !updated.headerComments?.trim() ||
         !updated.impression?.trim()
       if (isMissingRequired) {
@@ -1290,9 +1288,6 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
     }
     if (updated.primaryConsultant && String(updated.primaryConsultant).trim()) {
       setErrors?.((prev) => ({ ...prev, primaryConsultant: '' }))
-    }
-    if (updated.signedByLeft && String(updated.signedByLeft).trim()) {
-      setErrors?.((prev) => ({ ...prev, signedByLeft: '' }))
     }
     setData(updated)
   }
@@ -1362,6 +1357,18 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
             error={errors.impression}
           />
           <div className="mt-3">
+            <IcdCommentsInput
+              value={data.icdComments}
+              onChange={(entries) =>
+                setData((prev) => ({
+                  ...prev,
+                  icdComments: entries,
+                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
+                }))
+              }
+            />
+          </div>
+          <div className="mt-3">
             <Field
               type="textarea"
               rows={4}
@@ -1377,18 +1384,6 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
               label="Disclaimer comments"
               value={data.disclaimer}
               onChange={(value) => setData((prev) => ({ ...prev, disclaimer: value }))}
-            />
-          </div>
-          <div className="mt-3">
-            <IcdCommentsInput
-              value={data.icdComments}
-              onChange={(entries) =>
-                setData((prev) => ({
-                  ...prev,
-                  icdComments: entries,
-                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
-                }))
-              }
             />
           </div>
           <div className="mt-3">
@@ -2061,26 +2056,6 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             onChange={(v) => update('secondConsultant', v)}
           />
           <Field
-            label="Report signed by (L) *"
-            type="select"
-            options={doctorNames}
-            addable
-            optionField="signedByLeft"
-            value={data.signedByLeft}
-            onChange={(v) => update('signedByLeft', v)}
-            hasError={Boolean(errors.signedByLeft)}
-            error={errors.signedByLeft}
-          />
-          <Field
-            label="Report signed by (R)"
-            type="select"
-            options={doctorNames}
-            addable
-            optionField="signedByRight"
-            value={data.signedByRight}
-            onChange={(v) => update('signedByRight', v)}
-          />
-          <Field
             label="Audit done"
             type="select"
             options={['No', 'Yes']}
@@ -2244,6 +2219,19 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           </div>
 
           <div className="mt-4">
+            <IcdCommentsInput
+              value={data.icdComments}
+              onChange={(entries) => {
+                setData((prev) => ({
+                  ...prev,
+                  icdComments: entries,
+                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
+                }))
+              }}
+            />
+          </div>
+
+          <div className="mt-4">
             <div className="field-label">
               <div className="flex items-center justify-between gap-2">
                 <span className="select-none">
@@ -2394,19 +2382,6 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           )}
 
           <div className="mt-4">
-            <IcdCommentsInput
-              value={data.icdComments}
-              onChange={(entries) => {
-                setData((prev) => ({
-                  ...prev,
-                  icdComments: entries,
-                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
-                }))
-              }}
-            />
-          </div>
-
-          <div className="mt-4">
             <Field
               type="textarea"
               rows={3}
@@ -2502,8 +2477,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
     { key: 'pageNumberDate', label: 'Page number and date', type: 'checkbox' },
     { key: 'printFooterText', label: 'Print footer text', type: 'checkbox' }
   ]
-  const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode'].includes(key) && typeof value !== 'object').slice(0, 90)
-  const previewIcdEntries = normalizeIcdEntries(data.icdComments || data.icdCode)
+  const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode', 'signedByLeft', 'signedByRight', 'impression', 'recommendations', 'headerComments', 'footerComments', 'auditorComments', 'internalComments'].includes(key) && typeof value !== 'object').slice(0, 90)
   return (
     <div className="grid gap-4 xl:grid-cols-[340px_1fr]">
       <Section title="Report layout and print options">
@@ -2536,35 +2510,6 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
             </div>
           ))}
         </div>
-        {(data.finalAdditionalComments?.trim() || previewIcdEntries.length > 0) && (
-          <div
-            className={`mt-6 grid grid-cols-1 ${
-              data.finalAdditionalComments?.trim() && previewIcdEntries.length > 0
-                ? 'md:grid-cols-2 print:grid-cols-2'
-                : ''
-            } gap-4 items-start`}
-          >
-            {data.finalAdditionalComments?.trim() && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-sm">
-                <p className="font-semibold text-slate-800 mb-1">Additional Comments</p>
-                <p className="whitespace-pre-line text-slate-700">{data.finalAdditionalComments}</p>
-              </div>
-            )}
-            {previewIcdEntries.length > 0 && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-sm">
-                <p className="font-semibold text-slate-800 mb-1">ICD-10 Comments</p>
-                <ul className="space-y-1 text-slate-700">
-                  {previewIcdEntries.map((item, idx) => (
-                    <li key={`${item.code || 'icd'}-${idx}`} className="flex items-baseline gap-2">
-                      {item.code && <span className="font-mono font-bold text-teal-800">{item.code}</span>}
-                      <span>{item.description}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
         {data.disclaimer && <p className="mt-8 border-t pt-3 text-xs text-slate-500">{data.disclaimer}</p>}
       </div>
     </div>
