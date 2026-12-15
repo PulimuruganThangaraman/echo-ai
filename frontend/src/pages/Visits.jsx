@@ -29,6 +29,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { patientService } from '../api/patientService'
 import { formatPatientAge } from '../data/locationData'
+import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
@@ -372,15 +373,21 @@ export default function Visits() {
     }
   }
 
+  const suggestedScanTypeForPatient = useMemo(() => {
+    const patientRecord = patients.find((p) => String(p.id) === String(selectedPatient))
+    if (!patientRecord) return null
+    return suggestScanTypeFromPatient({
+      dob: patientRecord.dob,
+      age: patientRecord.age,
+      unit: patientRecord.age_unit,
+    })
+  }, [patients, selectedPatient])
+
   // Determine intelligent default scan type for current patient
   const defaultScanType = useMemo(() => {
     if (scans.length > 0 && scans[0].scan_type) return scans[0].scan_type
-    const patientRecord = patients.find((p) => String(p.id) === String(selectedPatient))
-    if (patientRecord?.age !== undefined && patientRecord?.age !== null && Number(patientRecord.age) < 18) {
-      return 'Pediatric Echo'
-    }
-    return 'Adult Echo'
-  }, [scans, patients, selectedPatient])
+    return suggestedScanTypeForPatient || 'Adult Echo'
+  }, [scans, suggestedScanTypeForPatient])
 
   // Determine which scan types a visit belongs to
   const getVisitScanTypes = useCallback(
@@ -982,9 +989,16 @@ export default function Visits() {
               {appointmentCategory === 'Scan' ? (
                 <>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Scan type *
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-slate-600">
+                        Scan type *
+                      </label>
+                      {suggestedScanTypeForPatient && (
+                        <span className="text-[11px] font-medium text-teal-700">
+                          Suggested: {suggestedScanTypeForPatient}
+                        </span>
+                      )}
+                    </div>
                     <select
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                       value={visitData.scan_type || defaultScanType}

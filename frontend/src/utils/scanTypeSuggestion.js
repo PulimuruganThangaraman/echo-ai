@@ -1,18 +1,40 @@
+function parseCalendarDate(dateInput) {
+  if (!dateInput) return null
+  if (dateInput instanceof Date) {
+    return isNaN(dateInput.getTime())
+      ? null
+      : new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate())
+  }
+  const str = String(dateInput).trim()
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
+  if (isoMatch) {
+    const year = Number(isoMatch[1])
+    const month = Number(isoMatch[2]) - 1
+    const day = Number(isoMatch[3])
+    const d = new Date(year, month, day)
+    return isNaN(d.getTime()) ? null : d
+  }
+  const parsed = new Date(str)
+  if (isNaN(parsed.getTime())) return null
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
+}
+
 /**
- * Suggests an Echo scan type ('Pediatric Echo' or 'Adult Echo') from a patient's age and unit.
- * Fetal Echo is a separate clinical workflow and is never inferred from patient age.
- *
- * @param {string|number} age
- * @param {string} [unit='Years'] - 'Years' | 'Months' | 'Days'
- * @returns {'Pediatric Echo' | 'Adult Echo' | null}
+ * Suggests an Echo scan type from patient age and unit:
+ * - Unborn / negative age: Fetal Echo
+ * - 0 up to and including 18 years: Pediatric Echo
+ * - Above 18 years: Adult Echo
  */
 export function suggestScanTypeFromAge(age, unit = 'Years') {
   if (age === '' || age === null || age === undefined) {
     return null
   }
   const numericAge = Number(age)
-  if (!Number.isFinite(numericAge) || numericAge < 0) {
+  if (!Number.isFinite(numericAge)) {
     return null
+  }
+  if (numericAge < 0) {
+    return 'Fetal Echo'
   }
 
   const normalizedUnit = String(unit || 'Years').trim().toLowerCase()
@@ -24,5 +46,51 @@ export function suggestScanTypeFromAge(age, unit = 'Years') {
     ageInYears = numericAge / 365
   }
 
-  return ageInYears < 18 ? 'Pediatric Echo' : 'Adult Echo'
+  return ageInYears <= 18 ? 'Pediatric Echo' : 'Adult Echo'
+}
+
+/**
+ * Suggests an Echo scan type from patient DOB / pregnancy stage / age:
+ * - Unborn baby (future DOB or isFetal): Fetal Echo
+ * - After birth up to 18 years (inclusive, including exact 18th birthday): Pediatric Echo
+ * - Above 18 years: Adult Echo
+ */
+export function suggestScanTypeFromPatient({
+  dob = '',
+  age = '',
+  unit = 'Years',
+  isFetal = false,
+  referenceDate = null,
+} = {}) {
+  if (isFetal) {
+    return 'Fetal Echo'
+  }
+
+  const birth = parseCalendarDate(dob)
+  if (birth) {
+    const ref = parseCalendarDate(referenceDate) || parseCalendarDate(new Date())
+    if (birth.getTime() > ref.getTime()) {
+      return 'Fetal Echo'
+    }
+
+    let years = ref.getFullYear() - birth.getFullYear()
+    let months = ref.getMonth() - birth.getMonth()
+    let days = ref.getDate() - birth.getDate()
+
+    if (days < 0) {
+      months -= 1
+      const prevMonthLastDay = new Date(ref.getFullYear(), ref.getMonth(), 0).getDate()
+      days += prevMonthLastDay
+    }
+    if (months < 0) {
+      years -= 1
+      months += 12
+    }
+
+    if (years < 18) return 'Pediatric Echo'
+    if (years === 18 && months === 0 && days === 0) return 'Pediatric Echo'
+    return 'Adult Echo'
+  }
+
+  return suggestScanTypeFromAge(age, unit)
 }

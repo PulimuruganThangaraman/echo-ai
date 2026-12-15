@@ -29,6 +29,7 @@ import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import {
   getStatesForCountry,
+  fetchStatesForCountry,
   getCitiesForState,
   getDialCode,
   lookupPincode,
@@ -37,7 +38,7 @@ import {
   calculateAgeForUnit,
   COUNTRY_DIAL_CODES,
 } from '../data/locationData'
-import { suggestScanTypeFromAge } from '../utils/scanTypeSuggestion'
+import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 
 function NewPatient() {
   const navigate = useNavigate()
@@ -52,7 +53,7 @@ function NewPatient() {
     dob: '',
     gender: '',
     marital_status: '',
-    ethnic_origin: '',
+    ethnic_origin: 'Indian',
     street: '',
     zip_code: '',
     country: 'India',
@@ -68,7 +69,6 @@ function NewPatient() {
     family_doctor: '',
     taluk: '',
     area: '',
-    area_po: '',
   })
 
   const [formErrors, setFormErrors] = useState({})
@@ -82,18 +82,18 @@ function NewPatient() {
   const [zipLookupStatus, setZipLookupStatus] = useState('')
   const [showVisitLinkedMsg, setShowVisitLinkedMsg] = useState(false)
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
-  const [patientIdConfig, setPatientIdConfig] = useState({ idMode: 'Manual ID', prefix: 'TM' })
+  const [patientIdConfig, setPatientIdConfig] = useState({ idMode: 'Increase Serial No. one by one', prefix: 'TM' })
   const visitLinkedMsgTimerRef = useRef(null)
 
   useEffect(() => {
     workspaceService.getSettings()
       .then((res) => {
         const s = res?.data || {}
-        const idMode = s.id_mode || s.idMode || 'Manual ID'
+        const idMode = s.id_mode || s.idMode || 'Increase Serial No. one by one'
         const rawPrefix = s.prefix !== undefined && s.prefix !== null ? String(s.prefix).trim() : ''
         const prefix = (idMode === 'Manual ID' ? (rawPrefix || 'TM') : rawPrefix).toUpperCase()
         setPatientIdConfig({ idMode, prefix: prefix || 'TM' })
-        if (idMode !== 'Manual ID') {
+        if (currentUser?.isFrontDesk || idMode !== 'Manual ID') {
           workspaceService.getNextPatientId()
             .then((nextRes) => {
               const generatedId = nextRes?.data?.patient_id
@@ -104,8 +104,19 @@ function NewPatient() {
             .catch(() => {})
         }
       })
-      .catch(() => {})
-  }, [])
+      .catch(() => {
+        if (currentUser?.isFrontDesk) {
+          workspaceService.getNextPatientId()
+            .then((nextRes) => {
+              const generatedId = nextRes?.data?.patient_id
+              if (generatedId) {
+                setFormData((prev) => (prev.patient_id ? prev : { ...prev, patient_id: generatedId }))
+              }
+            })
+            .catch(() => {})
+        }
+      })
+  }, [currentUser?.isFrontDesk])
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -135,25 +146,41 @@ function NewPatient() {
   })
   const [scanTypeManuallySelected, setScanTypeManuallySelected] = useState(false)
 
-  const applyAgeBasedScanTypeSuggestion = useCallback((nextAge, nextUnit) => {
-    const suggested = suggestScanTypeFromAge(nextAge, nextUnit)
-    if (!suggested || scanTypeManuallySelected) return
+  const applyAgeBasedScanTypeSuggestion = useCallback(({ dob = '', age = '', unit = 'Years' }) => {
+    const suggested = suggestScanTypeFromPatient({ dob, age, unit })
+    if (!suggested) return
+    setScanTypeManuallySelected(false)
     setNewVisitInput((prev) => {
-      if (prev.scan_type === 'Fetal Echo' || prev.scan_type === suggested) return prev
+      if (prev.scan_type === suggested) return prev
       return {
         ...prev,
         scan_type: suggested,
         report_template_id: '',
       }
     })
-  }, [scanTypeManuallySelected])
+  }, [])
 
   const countries = Object.keys(COUNTRY_DIAL_CODES)
-  const availableStates = getStatesForCountry(formData.country)
+  const [remoteStates, setRemoteStates] = useState([])
+  useEffect(() => {
+    let active = true
+    const local = getStatesForCountry(formData.country)
+    if (local.length > 0 || !formData.country) {
+      setRemoteStates([])
+      return () => { active = false }
+    }
+    fetchStatesForCountry(formData.country).then((list) => {
+      if (active) setRemoteStates(list)
+    })
+    return () => { active = false }
+  }, [formData.country])
+
+  const localStates = getStatesForCountry(formData.country)
+  const availableStates = localStates.length > 0 ? localStates : remoteStates
   const availableCities = getCitiesForState(formData.state)
-  const ethnicOrigins = ['Indian', 'Asian', 'African', 'European', 'Other']
+  const ethnicOrigins = ['Indian', 'Asian', 'African', 'European']
   const salutations = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Baby', 'Master']
-  const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed']
+  const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed', 'Separated']
   const [referralOptions, setReferralOptions] = useState([
     'Self',
     'Dr. Arvind Swamy',
@@ -252,7 +279,7 @@ function NewPatient() {
     setFormData((prev) => ({ ...prev, [field]: value }))
     syncFieldError(field, value, hasSubmitted)
     if (field === 'age') {
-      applyAgeBasedScanTypeSuggestion(value, formData.age_unit)
+      applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: value, unit: formData.age_unit })
     }
     if (visitFormError) setVisitFormError('')
   }
@@ -271,8 +298,11 @@ function NewPatient() {
     setHasSubmitted(true)
     const errors = {}
     if (!formData.salutation?.trim()) errors.salutation = 'Salutation is required'
+    const isAutoIdMode = currentUser.isFrontDesk || patientIdConfig.idMode !== 'Manual ID'
     if (!formData.patient_id?.trim()) {
-      errors.patient_id = 'Patient ID is required'
+      if (!isAutoIdMode) {
+        errors.patient_id = 'Patient ID is required'
+      }
     } else {
       const pid = formData.patient_id.trim()
       const isAlphanumeric = /^[a-zA-Z0-9]+$/.test(pid)
@@ -280,7 +310,7 @@ function NewPatient() {
       const manualPrefix = (patientIdConfig.prefix || 'TM').toUpperCase()
       if (!isAlphanumeric) {
         errors.patient_id = 'Patient ID must be strictly alphanumeric (letters and numbers only, no special characters)'
-      } else if (patientIdConfig.idMode === 'Manual ID' && !pid.toUpperCase().startsWith(manualPrefix)) {
+      } else if (!isAutoIdMode && !pid.toUpperCase().startsWith(manualPrefix)) {
         errors.patient_id = `Patient ID must start with "${manualPrefix}" (e.g. ${manualPrefix}1001234)`
       } else if (!hasDigit) {
         errors.patient_id = `Patient ID cannot be alphabets only. It must contain numbers (e.g. ${manualPrefix}1001234)`
@@ -310,7 +340,7 @@ function NewPatient() {
       age: calculated.age,
       age_unit: calculated.unit || prev.age_unit || 'Years'
     }))
-    applyAgeBasedScanTypeSuggestion(calculated.age, nextUnit)
+    applyAgeBasedScanTypeSuggestion({ dob, age: calculated.age, unit: nextUnit })
     syncFieldError('dob', dob, hasSubmitted)
   }, [applyAgeBasedScanTypeSuggestion, formData.age_unit, hasSubmitted, syncFieldError])
 
@@ -331,7 +361,7 @@ function NewPatient() {
     if (zip.trim().length === 6) {
       const info = lookupPincode(zip.trim())
       if (info) {
-        setFormData(prev => ({ ...prev, zip_code: zip, taluk: info.taluk, area_po: info.post, district_city: info.district || prev.district_city }))
+        setFormData(prev => ({ ...prev, zip_code: zip, taluk: info.taluk, district_city: info.district || prev.district_city }))
         setZipLookupStatus('found')
       } else { setZipLookupStatus('notfound') }
     } else { setZipLookupStatus('') }
@@ -359,6 +389,7 @@ function NewPatient() {
         ...formData,
         aadhar_number: formData.aadhaar_no,
         abha_number: formData.abha_no,
+        auto_generate_id: currentUser.isFrontDesk || patientIdConfig.idMode !== 'Manual ID',
       }
       const patientResult = await patientService.createPatient(payload)
       const patient = patientResult.data
@@ -491,6 +522,7 @@ function NewPatient() {
                       <input
                         id="field-patient_id"
                         type="text"
+                        autoComplete="off"
                         className={getInputClass('patient_id')}
                         value={formData.patient_id}
                         onChange={(e) => {
@@ -559,16 +591,13 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Date of Birth *</label>
-                      <div className="relative">
-                        <input
-                          id="field-dob"
-                          type="date"
-                          className={`${getInputClass('dob')} pr-10`}
-                          value={formData.dob}
-                          onChange={(e) => handleDobChange(e.target.value)}
-                        />
-                        <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                      </div>
+                      <input
+                        id="field-dob"
+                        type="date"
+                        className={getInputClass('dob')}
+                        value={formData.dob}
+                        onChange={(e) => handleDobChange(e.target.value)}
+                      />
                       {formErrors.dob && (
                         <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.dob}</p>
                       )}
@@ -587,7 +616,7 @@ function NewPatient() {
                             const newUnit = e.target.value;
                             const newAge = formData.dob ? calculateAgeForUnit(formData.dob, newUnit) : formData.age;
                             setFormData({ ...formData, age_unit: newUnit, age: newAge });
-                            applyAgeBasedScanTypeSuggestion(newAge, newUnit);
+                            applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: newAge, unit: newUnit });
                           }}
                         >
                           <option value="Years">Years</option>
@@ -624,11 +653,35 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Marital Status</label>
-                      <AddableSelect field="patient_marital_status" className={selectClass} options={maritalStatuses} value={formData.marital_status} onChange={(value) => updateFormField('marital_status', value)} />
+                      <select
+                        className={selectClass}
+                        value={formData.marital_status}
+                        onChange={(e) => updateFormField('marital_status', e.target.value)}
+                      >
+                        <option value="">Select</option>
+                        {maritalStatuses.map((status) => (
+                          <option key={status} value={status}>
+                            {status}
+                          </option>
+                        ))}
+                        {formData.marital_status && !maritalStatuses.includes(formData.marital_status) && (
+                          <option value={formData.marital_status}>{formData.marital_status}</option>
+                        )}
+                      </select>
                     </div>
                     <div>
                       <label className={labelClass}>Ethnic Origin</label>
-                      <AddableSelect field="patient_ethnic_origin" className={selectClass} options={ethnicOrigins} value={formData.ethnic_origin} onChange={(value) => updateFormField('ethnic_origin', value)} />
+                      <select
+                        className={selectClass}
+                        value={formData.ethnic_origin || 'Indian'}
+                        onChange={(e) => updateFormField('ethnic_origin', e.target.value)}
+                      >
+                        {ethnicOrigins.map((origin) => (
+                          <option key={origin} value={origin}>
+                            {origin}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 </div>
@@ -661,21 +714,14 @@ function NewPatient() {
                       <label className={labelClass}>Taluk</label>
                       <input type="text" className={inputClass} value={formData.taluk} onChange={(e) => updateFormField('taluk', e.target.value)} placeholder="Auto-filled by zip code" />
                     </div>
-                    <div>
+                    <div className="lg:col-span-2">
                       <label className={labelClass}>Area</label>
                       <input type="text" className={inputClass} value={formData.area} onChange={(e) => updateFormField('area', e.target.value)} />
                     </div>
                     <div>
-                      <label className={labelClass}>Area (P.O.)</label>
-                      <div className="flex gap-2">
-                        <input type="text" className={inputClass} value={formData.area_po} onChange={(e) => updateFormField('area_po', e.target.value)} placeholder="Auto-filled by zip code" />
-                        <button type="button" className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition text-sm whitespace-nowrap">Add / Modify</button>
-                      </div>
-                    </div>
-                    <div>
                       <label className={labelClass}>Zip Code</label>
                       <input type="text" className={inputClass} value={formData.zip_code} onChange={(e) => handleZipChange(e.target.value)} maxLength={10} placeholder="Enter zip / pincode" />
-                      {zipLookupStatus === 'found' && <p className="mt-1 text-xs text-teal-600 font-medium">✓ Taluk &amp; Post auto-filled</p>}
+                      {zipLookupStatus === 'found' && <p className="mt-1 text-xs text-teal-600 font-medium">✓ Taluk auto-filled</p>}
                       {zipLookupStatus === 'notfound' && <p className="mt-1 text-xs text-amber-500 font-medium">Pincode not in database — fill manually</p>}
                     </div>
                     <div>
@@ -703,6 +749,8 @@ function NewPatient() {
                           options={availableStates}
                           value={formData.state}
                           onChange={handleStateChange}
+                          searchable
+                          searchPlaceholder="Search state or UT..."
                         />
                       </div>
                       {formErrors.state && (
@@ -824,9 +872,9 @@ function NewPatient() {
                       <label className="block text-xs font-medium text-slate-600">
                         Scan type
                       </label>
-                      {suggestScanTypeFromAge(formData.age, formData.age_unit) && newVisitInput.scan_type !== 'Fetal Echo' && (
+                      {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
                         <span className="text-[11px] font-medium text-teal-700">
-                          Suggested: {suggestScanTypeFromAge(formData.age, formData.age_unit)}
+                          Suggested: {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit })}
                         </span>
                       )}
                     </div>
@@ -1028,20 +1076,22 @@ function NewPatient() {
                 <span>Cancel</span>
               </button>
 
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-teal-600 bg-teal-50/70 text-teal-800 text-sm font-semibold shadow-xs hover:bg-teal-100 hover:border-teal-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
-              >
-                {isSubmitting ? (
-                  <div className="w-4 h-4 border-2 border-teal-600/30 border-t-teal-600 rounded-full animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4 text-teal-700" />
-                )}
-                <span>Save Patient</span>
-              </button>
+              {!currentUser.isFrontDesk && (
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-teal-600 bg-teal-50/70 text-teal-800 text-sm font-semibold shadow-xs hover:bg-teal-100 hover:border-teal-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <div className="w-4 h-4 border-2 border-teal-600/30 border-t-teal-600 rounded-full animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4 text-teal-700" />
+                  )}
+                  <span>Save Patient</span>
+                </button>
+              )}
 
-              {currentUser.isFrontDesk ? (
+              {currentUser.isFrontDesk && (
                 <button
                   id="btn-submit-schedule"
                   type="submit"
@@ -1056,22 +1106,6 @@ function NewPatient() {
                     <CalendarCheck className="w-4 h-4 text-white" />
                   )}
                   <span>Save & Schedule Appointment</span>
-                  <ArrowRight className="w-4 h-4 text-white" />
-                </button>
-              ) : (
-                <button
-                  id="btn-submit-reporting"
-                  type="submit"
-                  value="reporting"
-                  disabled={isSubmitting}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white text-sm font-semibold shadow-xs hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-1 cursor-pointer"
-                >
-                  {isSubmitting ? (
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4 text-white" />
-                  )}
-                  <span>Save & Report</span>
                   <ArrowRight className="w-4 h-4 text-white" />
                 </button>
               )}

@@ -63,10 +63,10 @@ export const echoSections = [
   {
     title: 'Aortic & Ductal Arches',
     fields: [
-      s('aorticArch', 'Aortic arch'),
+      { ...s('aorticArch', 'Aortic arch'), sideKey: 'aorticSide', sideLabel: 'Aortic side', sideOptions: ['Left', 'Right'] },
       s('aorticArchSide', 'Aortic arch side', ['Right', 'Left']),
       s('rightSubclavianArtery', 'Right subclavian artery'),
-      s('ductusArteriosus', 'Ductus arteriosus'),
+      { ...s('ductusArteriosus', 'Ductus arteriosus'), sideKey: 'ductusArteriosusSide', sideLabel: 'Ductus arteriosus side', sideOptions: ['Left', 'Right'] },
     ],
   },
   {

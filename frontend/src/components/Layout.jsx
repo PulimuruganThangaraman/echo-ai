@@ -41,7 +41,6 @@ function Layout({ children }) {
     }
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        setShowProfileMenu(false)
         setShowRoleMenu(false)
       }
     }
@@ -103,7 +102,6 @@ function Layout({ children }) {
                 id="header-role-switcher-button"
                 onClick={() => {
                   setShowRoleMenu((prev) => !prev)
-                  setShowProfileMenu(false)
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border cursor-pointer ${
                   currentUser.isFrontDesk

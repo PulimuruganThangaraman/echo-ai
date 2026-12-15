@@ -17,6 +17,8 @@ import Analytics from './pages/Analytics'
 import Administration from './pages/Administration'
 import Settings from './pages/Settings'
 import Home from './pages/Home'
+import HomeOverview from './pages/HomeOverview'
+import Notifications from './pages/Notifications'
 import FetalEchoReport from './pages/FetalEchoReport'
 import AdultEchoReport from './pages/AdultEchoReport'
 import PediatricEchoReport from './pages/PediatricEchoReport'
@@ -76,6 +78,12 @@ function App() {
     <Router>
       <Routes>
         <Route path="/" element={<LoginRoute />} />
+        <Route path="/home" element={
+          <ProtectedPage><HomeOverview /></ProtectedPage>
+        } />
+        <Route path="/notifications" element={
+          <ProtectedPage><Notifications /></ProtectedPage>
+        } />
         <Route path="/dashboard" element={
           <ProtectedPage><Dashboard /></ProtectedPage>
         } />

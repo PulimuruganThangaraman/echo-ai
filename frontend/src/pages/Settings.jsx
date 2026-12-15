@@ -32,7 +32,7 @@ const defaults = {
   mobile: '',
   fax: '',
   email: '',
-  idMode: 'Manual ID',
+  idMode: 'Increase Serial No. one by one',
   prefix: 'TM',
   nextNumber: 1,
   padLength: 6,
@@ -777,6 +777,7 @@ function ZScoreReferences() {
     setSaved(false)
     try {
       for (const item of refs) {
+        if (item.parameter_key === 'avAnnulus') continue
         const hasMean = item.mean !== null && item.mean !== undefined && String(item.mean).trim() !== ''
         const hasSd = item.standard_deviation !== null && item.standard_deviation !== undefined && String(item.standard_deviation).trim() !== ''
         if (hasMean !== hasSd) {
@@ -836,33 +837,45 @@ function ZScoreReferences() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {refs.map((param, idx) => (
-                <tr key={param.parameter_key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                  <td className="py-2 px-3 text-center text-slate-400">{idx + 1}</td>
-                  <td className="py-2 px-4 font-semibold text-slate-800">{param.parameter_name}</td>
-                  <td className="py-2 px-3 text-slate-500">{param.unit || 'mm'}</td>
-                  <td className="py-2 px-4">
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="Pending clinical ref"
-                      className="field-control text-xs py-1.5"
-                      value={param.mean ?? ''}
-                      onChange={(e) => handleChange(param.parameter_key, 'mean', e.target.value)}
-                    />
-                  </td>
-                  <td className="py-2 px-4">
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="Pending (> 0)"
-                      className="field-control text-xs py-1.5"
-                      value={param.standard_deviation ?? ''}
-                      onChange={(e) => handleChange(param.parameter_key, 'standard_deviation', e.target.value)}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {refs.map((param, idx) => {
+                const isAoVA = param.parameter_key === 'avAnnulus'
+                return (
+                  <tr key={param.parameter_key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                    <td className="py-2 px-3 text-center text-slate-400">{idx + 1}</td>
+                    <td className="py-2 px-4 font-semibold text-slate-800">
+                      <span>{param.parameter_name}</span>
+                      {isAoVA && (
+                        <span className="ml-2 text-[10px] font-medium text-teal-700 bg-teal-50 border border-teal-200 rounded px-1.5 py-0.5">
+                          Fixed Root MSE (0.1082)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 text-slate-500">{param.unit || 'mm'}</td>
+                    <td className="py-2 px-4">
+                      <input
+                        type="number"
+                        step="any"
+                        disabled={isAoVA}
+                        placeholder={isAoVA ? 'Fixed formula (Krishnan 2016)' : 'Pending clinical ref'}
+                        className={`field-control text-xs py-1.5 ${isAoVA ? 'bg-slate-100 text-slate-400 cursor-not-allowed opacity-75' : ''}`}
+                        value={param.mean ?? ''}
+                        onChange={(e) => handleChange(param.parameter_key, 'mean', e.target.value)}
+                      />
+                    </td>
+                    <td className="py-2 px-4">
+                      <input
+                        type="number"
+                        step="any"
+                        disabled={isAoVA}
+                        placeholder={isAoVA ? 'Fixed Root MSE: 0.1082' : 'Pending (> 0)'}
+                        className={`field-control text-xs py-1.5 ${isAoVA ? 'bg-slate-100 text-slate-400 cursor-not-allowed opacity-75' : ''}`}
+                        value={param.standard_deviation ?? ''}
+                        onChange={(e) => handleChange(param.parameter_key, 'standard_deviation', e.target.value)}
+                      />
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

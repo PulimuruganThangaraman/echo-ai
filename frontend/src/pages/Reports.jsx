@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   FileText,
   Eye,
@@ -17,12 +17,13 @@ import { scanService } from '../api/scanService'
 
 export default function Reports() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [scans, setScans] = useState([])
   const [patients, setPatients] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedScanType, setSelectedScanType] = useState('All')
-  const [selectedStatus, setSelectedStatus] = useState('All')
+  const [selectedStatus, setSelectedStatus] = useState(() => searchParams.get('status') || 'All')
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
 
@@ -55,7 +56,11 @@ export default function Reports() {
       const query = searchQuery.toLowerCase()
       const matchesSearch = !query || name.includes(query) || pid.includes(query)
       const matchesType = selectedScanType === 'All' || scan.scan_type === selectedScanType
-      const matchesStatus = selectedStatus === 'All' || String(scan.status || '').toLowerCase() === selectedStatus.toLowerCase()
+      const matchesStatus =
+        selectedStatus === 'All' ||
+        (selectedStatus === 'Pending'
+          ? String(scan.status || '').toLowerCase() !== 'completed'
+          : String(scan.status || '').toLowerCase() === selectedStatus.toLowerCase())
       return matchesSearch && matchesType && matchesStatus
     })
   }, [scans, patientMap, searchQuery, selectedScanType, selectedStatus])
@@ -154,6 +159,7 @@ export default function Reports() {
             onChange={(e) => setSelectedStatus(e.target.value)}
           >
             <option value="All">All Statuses</option>
+            <option value="Pending">Pending Sign-off</option>
             <option value="Completed">Completed</option>
             <option value="Draft">Draft</option>
             <option value="In progress">In progress</option>
