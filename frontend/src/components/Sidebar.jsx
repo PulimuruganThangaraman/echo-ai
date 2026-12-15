@@ -1,25 +1,32 @@
-import { useState, useEffect } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Home,
   LayoutDashboard,
   UserPlus,
   Users,
   Calendar,
-  ImageIcon,
   FileText,
-  BarChart3,
-  Cog,
+  Settings,
   Power,
   User,
+  ChevronUp,
+  ChevronDown,
+  Mail,
   Shield,
+  Building2,
+  CheckCircle2,
 } from 'lucide-react'
 import EchoAILogo from './EchoAILogo'
 import { getCurrentUser } from '../api/authService'
 
 function Sidebar() {
   const location = useLocation()
+  const navigate = useNavigate()
   const currentPath = location.pathname
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const profileMenuRef = useRef(null)
 
   useEffect(() => {
     const handleUserUpdate = () => {
@@ -33,27 +40,48 @@ function Sidebar() {
     }
   }, [])
 
-  // Front desk assistant has minimal access strictly limited to intake, search, and scheduling
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target)) {
+        setProfileMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setProfileMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [])
+
+  // Preserve role-based menu visibility & routes
   const navItems = currentUser.isFrontDesk
     ? [
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Home' },
-        { path: '/patients/new', icon: UserPlus, label: 'New Patient Intake' },
-        { path: '/patients', icon: Users, label: 'Patients Directory' },
-        { path: '/visits', icon: Calendar, label: 'Appointment' },
-      ]
-    : [
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Home' },
+        { path: '/home', icon: Home, label: 'Home' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
         { path: '/visits', icon: Calendar, label: 'Appointment' },
-        { path: '/images', icon: ImageIcon, label: 'Images' },
+      ]
+    : [
+        { path: '/home', icon: Home, label: 'Home' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
+        { path: '/patients', icon: Users, label: 'Patients' },
+        { path: '/visits', icon: Calendar, label: 'Appointment' },
         { path: '/reports', icon: FileText, label: 'Reports' },
-        // { path: '/analytics', icon: BarChart3, label: 'Analytics' }, // Removed for now per MOM feedback
-        { path: '/settings', icon: Cog, label: 'Settings' },
-        // { path: '/profile', icon: User, label: 'Doctor Profile' }, // Temporarily disabled Doctor Profile menu item
+        { path: '/settings', icon: Settings, label: 'Settings' },
       ]
 
   const isItemActive = (itemPath) => {
+    if (itemPath === '/home') {
+      return currentPath === '/home'
+    }
     if (itemPath === '/patients/new') {
       return currentPath === '/patients/new' || currentPath === '/new-patient'
     }
@@ -70,42 +98,14 @@ function Sidebar() {
   }
 
   return (
-    <aside className="no-print flex h-screen w-64 shrink-0 flex-col justify-between border-r border-slate-200/80 bg-white p-4 font-sans text-slate-700 select-none overflow-y-auto no-scrollbar">
-      <div className="space-y-4">
-        {/* Logo Section */}
-        <div className="px-2 py-2">
+    <aside className="no-print sticky top-0 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-[#d4e5df] bg-[#e9f3f0] p-4 font-sans text-slate-700 select-none">
+      {/* Top: Logo + Navigation */}
+      <div className="flex min-h-0 flex-1 flex-col space-y-5 overflow-y-auto no-scrollbar">
+        <div className="px-2 pt-1">
           <EchoAILogo compact />
         </div>
 
-        {/* Role Badge Indicator */}
-        {currentUser.isFrontDesk ? (
-          <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50 px-3 py-2 text-emerald-900 shadow-2xs">
-            <div className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Front Desk Assistant</span>
-            </div>
-            <p className="text-[10px] text-emerald-700 mt-0.5">Intake, search & scheduling access</p>
-          </div>
-        ) : currentUser.isClinician ? (
-          <div className="rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 to-violet-50/50 px-3 py-2 text-indigo-900 shadow-2xs">
-            <div className="flex items-center gap-1.5">
-              <Shield className="h-3.5 w-3.5 text-indigo-600" />
-              <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-800">Clinician</span>
-            </div>
-            <p className="text-[10px] text-slate-500 mt-0.5">Full clinical reporting & system access</p>
-          </div>
-        ) : (
-          <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50/70 to-indigo-50/50 px-3 py-2 text-blue-900 shadow-2xs">
-            <div className="flex items-center gap-1.5">
-              <Shield className="h-3.5 w-3.5 text-blue-600" />
-              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-800">Clinical / Doctor</span>
-            </div>
-            <p className="text-[10px] text-slate-500 mt-0.5">Full clinical reporting & system access</p>
-          </div>
-        )}
-
-        {/* Navigation Items */}
-        <nav className="space-y-1">
+        <nav className="space-y-1.5">
           {navItems.map((item) => {
             const Icon = item.icon
             const active = isItemActive(item.path)
@@ -114,43 +114,115 @@ function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
-                className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ${
+                className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${
                   active
-                    ? 'bg-[#e6f4f1] text-[#0f5449] font-bold shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    ? 'bg-[#1f6b58] text-white font-semibold shadow-xs'
+                    : 'font-medium text-slate-700 hover:bg-[#dcebe6] hover:text-slate-900'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-600'}`} />
+                <span className="truncate">{item.label}</span>
               </NavLink>
             )
           })}
-
-          <form action="/" method="get" className="pt-1">
-            <input type="hidden" name="signout" value="1" />
-            <button
-              type="submit"
-              className="flex w-full items-center space-x-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-slate-600 transition-all hover:bg-red-50 hover:text-red-700"
-            >
-              <Power className="h-4 w-4" />
-              <span>Sign out</span>
-            </button>
-          </form>
-
-          {!currentUser.isFrontDesk && (
-            <NavLink
-              to="/profile"
-              className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ${
-                isItemActive('/profile')
-                  ? 'bg-[#e6f4f1] text-[#0f5449] font-bold shadow-2xs'
-                  : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
-              }`}
-            >
-              <User className="h-4 w-4" />
-              <span>Doctor Profile</span>
-            </NavLink>
-          )}
         </nav>
+      </div>
+
+      {/* Bottom: Fixed User Profile Pill & Dropdown */}
+      <div className="relative pt-3" ref={profileMenuRef}>
+        {profileMenuOpen && (
+          <div
+            id="sidebar-profile-popover"
+            className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-50"
+          >
+            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1f6b58] text-xs font-bold text-white">
+                {currentUser.initials}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">{currentUser.name}</p>
+                <span className="mt-0.5 inline-flex items-center rounded-full bg-[#e9f3f0] px-2 py-0.5 text-[10px] font-semibold text-[#1f6b58]">
+                  {currentUser.roleLabel || currentUser.role}
+                </span>
+              </div>
+            </div>
+
+            <div className="py-2.5 space-y-1.5 text-[11px] text-slate-600 border-b border-slate-100">
+              {currentUser.email && (
+                <div className="flex items-center gap-2">
+                  <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">{currentUser.email}</span>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <Shield className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">
+                  Role: <strong className="text-slate-800">{currentUser.roleLabel || currentUser.role}</strong>
+                </span>
+              </div>
+              {currentUser.department && (
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">{currentUser.department}</span>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                <span>Status: <strong className="text-emerald-700">{currentUser.status || 'Active'}</strong></span>
+              </div>
+            </div>
+
+            <div className="pt-2 space-y-1">
+              {!currentUser.isFrontDesk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    navigate('/profile')
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-[#e9f3f0] hover:text-[#1f6b58] transition cursor-pointer"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span>View Profile</span>
+                </button>
+              )}
+
+              <form action="/" method="get">
+                <input type="hidden" name="signout" value="1" />
+                <button
+                  type="submit"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          id="sidebar-profile-trigger"
+          onClick={() => setProfileMenuOpen((prev) => !prev)}
+          aria-expanded={profileMenuOpen}
+          aria-haspopup="menu"
+          className="flex w-full items-center justify-between gap-2 rounded-full border border-slate-200/90 bg-white px-2 py-1.5 shadow-xs hover:border-[#1f6b58]/50 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1f6b58] text-xs font-bold text-white">
+              {currentUser.initials}
+            </span>
+            <span className="truncate text-xs font-semibold text-slate-800">
+              {currentUser.name}
+            </span>
+          </div>
+          {profileMenuOpen ? (
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 mr-1" />
+          ) : (
+            <ChevronUp className="h-4 w-4 shrink-0 text-slate-500 mr-1" />
+          )}
+        </button>
       </div>
     </aside>
   )

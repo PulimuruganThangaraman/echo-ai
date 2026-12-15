@@ -38,5 +38,48 @@ export const workspaceService = {
   create: async (resource, data) => (await api.post(`/resources/${resource}`, data)).data,
   update: async (resource, id, data) => (await api.put(`/resources/${resource}/${id}`, data)).data,
   remove: async (resource, id) => (await api.delete(`/resources/${resource}/${id}`)).data,
-  uploadMedia: async (formData) => (await api.post('/media-upload', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data,
+  uploadMedia: async (formData, user, onUploadProgress) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.post('/media-upload', formData, { headers, onUploadProgress })).data
+  },
+  uploadReportImage: async (formData, user, onUploadProgress) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.post('/report-images', formData, { headers, onUploadProgress })).data
+  },
+  getReportImages: async (patientId, visitId, user) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.get('/report-images', {
+      params: { patient_id: patientId, visit_id: visitId || '' },
+      headers,
+    })).data
+  },
+  deleteReportImage: async (imageId, user) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.delete(`/report-images/${imageId}`, { headers })).data
+  },
+
+  getNotifications: async (user, params = {}) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.get('/notifications', { params, headers })).data
+  },
+  markNotificationRead: async (id, user) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.patch(`/notifications/${id}/read`, {}, { headers })).data
+  },
+  markAllNotificationsRead: async (user) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.post('/notifications/mark-all-read', {}, { headers })).data
+  },
+  deleteNotification: async (id, user) => {
+    const headers = {}
+    if (user?.role) headers['X-User-Role'] = user.role
+    return (await api.delete(`/notifications/${id}`, { headers })).data
+  },
 }

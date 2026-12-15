@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Request
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -10,6 +10,7 @@ from datetime import datetime, date
 import os
 import re
 import shutil
+import uuid
 
 app = FastAPI(title="Echo AI Backend", version="1.0.0")
 
@@ -392,7 +393,7 @@ def init_db():
             mobile TEXT,
             fax TEXT,
             email TEXT,
-            id_mode TEXT DEFAULT 'Manual ID',
+            id_mode TEXT DEFAULT 'Increase Serial No. one by one',
             prefix TEXT DEFAULT 'TM',
             next_number INTEGER DEFAULT 1,
             pad_length INTEGER DEFAULT 6,
@@ -522,9 +523,20 @@ def init_db():
             status TEXT,
             url TEXT,
             data_url TEXT,
+            source_type TEXT DEFAULT 'local',
+            caption TEXT DEFAULT '',
+            stored_filename TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    existing_media_cols = {row[1] for row in c.execute('PRAGMA table_info(media_records)').fetchall()}
+    for col_name, col_def in {
+        'source_type': "TEXT DEFAULT 'local'",
+        'caption': "TEXT DEFAULT ''",
+        'stored_filename': "TEXT DEFAULT ''",
+    }.items():
+        if col_name not in existing_media_cols:
+            c.execute(f'ALTER TABLE media_records ADD COLUMN {col_name} {col_def}')
 
     # 12. Saved queries table
     c.execute('''
@@ -704,7 +716,7 @@ def _compute_next_patient_id(conn):
     settings_row = conn.execute(
         'SELECT id_mode, next_number, prefix, pad_length FROM settings WHERE id = 1'
     ).fetchone()
-    id_mode = (settings_row['id_mode'] if settings_row and settings_row['id_mode'] else 'Manual ID')
+    id_mode = (settings_row['id_mode'] if settings_row and settings_row['id_mode'] else 'Increase Serial No. one by one')
     raw_prefix = (settings_row['prefix'] if settings_row and settings_row['prefix'] is not None else 'TM')
     prefix = str(raw_prefix).strip() or 'TM'
     pad_len = int(settings_row['pad_length'] if settings_row and settings_row['pad_length'] is not None else 6)
@@ -821,13 +833,17 @@ def create_patient(data: dict):
             ))
             new_id = cursor.lastrowid
 
-            # Advance settings next_number based on the assigned sequence
+            # Advance settings next_number when an auto ID is assigned or a prefixed ID advances the sequence
             setting = conn.execute('SELECT next_number FROM settings WHERE id = 1').fetchone()
             if setting:
                 m = re.match(rf'^{re.escape(prefix)}(\d+)$', str(patient_id).strip(), re.IGNORECASE)
-                assigned_seq = int(m.group(1)) if m else seq_num
-                next_val = max(int(setting['next_number'] or 1) + 1, assigned_seq + 1)
-                conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
+                if m:
+                    assigned_seq = int(m.group(1))
+                    next_val = max(int(setting['next_number'] or 1), assigned_seq + 1)
+                    conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
+                elif use_auto:
+                    next_val = max(int(setting['next_number'] or 1) + 1, seq_num + 1)
+                    conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
 
             conn.commit()
             inserted = conn.execute('SELECT * FROM patients WHERE id = ?', (new_id,)).fetchone()
@@ -1160,6 +1176,19 @@ def add_visit(patient_id: int, data: dict):
     ''', (patient_id, visit_date, visit_type, doctor_id, diagnosis, notes, referral_doctor, scan_type, report_template, image_count, avi, pregnancy, ob))
     
     visit_id = cursor.lastrowid
+    pname = _patient_display_name(conn, patient_id)
+    _create_notification(
+        conn,
+        target_role='front_desk',
+        category='Appointment',
+        title='New Appointment Booked',
+        message=f"{pname} scheduled for {scan_type} on {str(visit_date).replace('T', ' ')[:16]}.",
+        priority='normal',
+        patient_id=str(patient_id),
+        visit_id=str(visit_id),
+        link=f"/visits?patient={patient_id}",
+        event_key=f"visit_created:{visit_id}",
+    )
     conn.commit()
     inserted = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
     conn.close()
@@ -1170,6 +1199,7 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
     
+    existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
     scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
     report_template = data.get('report_template', 'Standard Echo Report')
     
@@ -1185,6 +1215,43 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
         data.get('image_count', 0), data.get('avi', 0), data.get('pregnancy', 0),
         data.get('ob', ''), visit_id, patient_id
     ))
+
+    pname = _patient_display_name(conn, patient_id)
+    status_str = str(data.get('status') or '').strip().lower()
+    new_date = str(data.get('visit_date') or '')
+    old_date = str(existing_visit['visit_date'] or '') if existing_visit else ''
+    if status_str in ('cancelled', 'canceled'):
+        _create_notification(
+            conn, target_role='front_desk', category='Appointment',
+            title='Patient Appointment Cancelled',
+            message=f"{pname}'s {scan_type} appointment was cancelled.",
+            priority='urgent', patient_id=str(patient_id), visit_id=str(visit_id),
+            link=f"/visits?patient={patient_id}", event_key=f"visit_cancelled:{visit_id}:{new_date}",
+        )
+    elif status_str in ('no-show', 'no_show', 'noshow', 'did not arrive'):
+        _create_notification(
+            conn, target_role='front_desk', category='Appointment',
+            title='Patient Did Not Arrive (No-Show)',
+            message=f"{pname} did not arrive for {scan_type} appointment.",
+            priority='urgent', patient_id=str(patient_id), visit_id=str(visit_id),
+            link=f"/visits?patient={patient_id}", event_key=f"visit_noshow:{visit_id}",
+        )
+    elif status_str in ('modification_requested', 'cancellation_requested'):
+        _create_notification(
+            conn, target_role='front_desk', category='Appointment',
+            title='Appointment Modification Request',
+            message=f"Modification or cancellation requested for {pname}'s {scan_type} visit.",
+            priority='normal', patient_id=str(patient_id), visit_id=str(visit_id),
+            link=f"/visits?patient={patient_id}", event_key=f"visit_modreq:{visit_id}:{status_str}",
+        )
+    elif (old_date and new_date and old_date != new_date) or status_str == 'rescheduled':
+        _create_notification(
+            conn, target_role='front_desk', category='Appointment',
+            title='Patient Appointment Rescheduled',
+            message=f"{pname}'s {scan_type} appointment rescheduled to {new_date.replace('T', ' ')[:16]}.",
+            priority='normal', patient_id=str(patient_id), visit_id=str(visit_id),
+            link=f"/visits?patient={patient_id}", event_key=f"visit_rescheduled:{visit_id}:{new_date}",
+        )
     
     conn.commit()
     updated = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
@@ -1195,7 +1262,17 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
 def delete_visit(patient_id: int, visit_id: int):
     conn = get_db()
     cursor = conn.cursor()
+    existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
+    pname = _patient_display_name(conn, patient_id)
+    scan_type = (existing_visit['scan_type'] or 'Echo') if existing_visit else 'Echo'
     cursor.execute('DELETE FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id))
+    _create_notification(
+        conn, target_role='front_desk', category='Appointment',
+        title='Patient Appointment Cancelled',
+        message=f"{pname}'s {scan_type} appointment was cancelled/removed.",
+        priority='normal', patient_id=str(patient_id), visit_id=str(visit_id),
+        link=f"/visits?patient={patient_id}", event_key=f"visit_deleted:{visit_id}",
+    )
     conn.commit()
     conn.close()
     return {"success": True, "message": "Visit deleted successfully"}
@@ -1298,6 +1375,10 @@ def create_scan(data: dict):
     ))
     
     scan_id = cursor.lastrowid
+    _emit_clinical_study_notifications(
+        conn, patient_id=patient_id, visit_id=visit_id, scan_id=scan_id,
+        scan_type=scan_type, status=status, abnormal=bool(abnormal), is_new=True,
+    )
     conn.commit()
     inserted = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
     conn.close()
@@ -1334,6 +1415,11 @@ def update_scan(scan_id: int, data: dict):
         data.get('signedByRight'), data.get('typedBy'), data.get('reviewedBy'), data.get('icdCode'), scan_id
     ))
     
+    _emit_clinical_study_notifications(
+        conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=scan_id,
+        scan_type=data.get('scan_type') or 'Echo', status=data.get('status') or '',
+        abnormal=bool(data.get('abnormal')), is_new=False,
+    )
     conn.commit()
     updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
     conn.close()
@@ -1501,7 +1587,15 @@ def get_settings():
             except:
                 pass
         return {"success": True, "data": res}
-    return {"success": True, "data": {}}
+    return {
+        "success": True,
+        "data": {
+            "id_mode": "Increase Serial No. one by one",
+            "prefix": "TM",
+            "next_number": 1,
+            "pad_length": 6,
+        },
+    }
 
 @app.get('/api/settings/next-patient-id')
 def get_next_patient_id():
@@ -1858,6 +1952,12 @@ def create_report(data: dict, request: Request = None):
     ))
     
     report_id = cursor.lastrowid
+    _emit_clinical_study_notifications(
+        conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=data.get('scan_id'),
+        scan_type=data.get('scan_type') or 'Echo', status=status,
+        abnormal=bool(data.get('data', {}).get('abnormal') if isinstance(data.get('data'), dict) else False),
+        is_new=False, report_id=report_id,
+    )
     conn.commit()
     inserted = conn.execute('SELECT * FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
     conn.close()
@@ -1894,6 +1994,12 @@ def update_report(report_id: int, data: dict, request: Request = None):
         data.get('conclusion'), status or data.get('status'), datetime.now().isoformat(), report_id
     ))
     
+    _emit_clinical_study_notifications(
+        conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=data.get('scan_id'),
+        scan_type=data.get('scan_type') or 'Echo', status=status or data.get('status') or '',
+        abnormal=bool(data.get('data', {}).get('abnormal') if isinstance(data.get('data'), dict) else False),
+        is_new=False, report_id=report_id,
+    )
     conn.commit()
     updated = conn.execute('SELECT * FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
     conn.close()
@@ -2036,21 +2142,540 @@ def delete_resource(resource: str, item_id: int):
     conn.close()
     return {"success": True, "message": "Resource deleted successfully"}
 
-# Media Upload Endpoint
+ALLOWED_IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'}
+ALLOWED_IMAGE_MIME_TYPES = {'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/bmp', 'image/gif'}
+MAX_IMAGE_FILE_SIZE = 15 * 1024 * 1024  # 15 MB
+
+
+def _require_clinical_media_role(request: Request):
+    role = (
+        request.headers.get('x-user-role')
+        or request.headers.get('X-User-Role')
+        or ''
+    ).strip()
+    if role and not (is_doctor_role(role) or is_clinician_role(role)):
+        raise HTTPException(status_code=403, detail="Unauthorized: Clinical role required to manage report images")
+
+
+def _is_valid_image_bytes(ext: str, content: bytes) -> bool:
+    if not content:
+        return False
+    if ext in ('.jpg', '.jpeg'):
+        return content.startswith(b'\xff\xd8\xff')
+    if ext == '.png':
+        return content.startswith(b'\x89PNG\r\n\x1a\n')
+    if ext == '.gif':
+        return content.startswith(b'GIF87a') or content.startswith(b'GIF89a')
+    if ext == '.bmp':
+        return content.startswith(b'BM')
+    if ext == '.webp':
+        return len(content) >= 12 and content[:4] == b'RIFF' and content[8:12] == b'WEBP'
+    return False
+
+
+def _ensure_media_records_table(conn):
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS media_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id TEXT,
+            visit_id TEXT,
+            name TEXT,
+            type TEXT,
+            size INTEGER,
+            status TEXT,
+            url TEXT,
+            data_url TEXT,
+            source_type TEXT DEFAULT 'local',
+            caption TEXT DEFAULT '',
+            stored_filename TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    existing_cols = {row[1] for row in conn.execute('PRAGMA table_info(media_records)').fetchall()}
+    for col_name, col_def in {
+        'source_type': "TEXT DEFAULT 'local'",
+        'caption': "TEXT DEFAULT ''",
+        'stored_filename': "TEXT DEFAULT ''",
+    }.items():
+        if col_name not in existing_cols:
+            conn.execute(f'ALTER TABLE media_records ADD COLUMN {col_name} {col_def}')
+
+
+# Media Upload Endpoints
 @app.post('/api/media-upload')
-async def upload_media(file: UploadFile = File(...)):
+@app.post('/api/report-images')
+async def upload_media(
+    request: Request,
+    file: UploadFile = File(...),
+    patient_id: str = Form(''),
+    visit_id: str = Form(''),
+    source_type: str = Form('local'),
+    caption: str = Form(''),
+):
+    _require_clinical_media_role(request)
+
+    original_name = os.path.basename(file.filename or 'image').strip() or 'image'
+    _, ext = os.path.splitext(original_name.lower())
+    content_type = (file.content_type or '').lower().strip()
+
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file format. Allowed formats: JPG, JPEG, PNG, WEBP, BMP, GIF.",
+        )
+    if content_type and content_type not in ALLOWED_IMAGE_MIME_TYPES and not content_type.startswith('image/'):
+        raise HTTPException(status_code=400, detail="Unsupported image MIME type.")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_IMAGE_FILE_SIZE:
+        raise HTTPException(status_code=400, detail="File size exceeds the 15 MB limit.")
+    if not _is_valid_image_bytes(ext, content):
+        raise HTTPException(status_code=400, detail="Invalid or corrupted image file.")
+
     try:
         os.makedirs(UPLOADS_DIR, exist_ok=True)
-
-        file_path = os.path.join(UPLOADS_DIR, file.filename)
+        stored_name = f"img_{uuid.uuid4().hex}{ext}"
+        file_path = os.path.join(UPLOADS_DIR, stored_name)
         with open(file_path, "wb") as buffer:
-            content = await file.read()
             buffer.write(content)
-        
-        rel_path = f"uploads/{file.filename}"
-        return {"success": True, "data": {"filename": file.filename, "path": rel_path, "url": rel_path}}
+
+        url_path = f"/api/media-files/{stored_name}"
+        resolved_mime = content_type if content_type.startswith('image/') else f"image/{ext.lstrip('.')}"
+
+        conn = get_db()
+        _ensure_media_records_table(conn)
+        cursor = conn.cursor()
+        cursor.execute(
+            '''
+            INSERT INTO media_records (
+                patient_id, visit_id, name, type, size, status, url, data_url, source_type, caption, stored_filename
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''',
+            (
+                str(patient_id or '').strip(),
+                str(visit_id or '').strip(),
+                original_name,
+                resolved_mime,
+                len(content),
+                'Uploaded',
+                url_path,
+                '',
+                str(source_type or 'local').strip() or 'local',
+                str(caption or '').strip(),
+                stored_name,
+            ),
+        )
+        new_id = cursor.lastrowid
+        conn.commit()
+        row = conn.execute('SELECT * FROM media_records WHERE id = ?', (new_id,)).fetchone()
+        conn.close()
+        return {"success": True, "data": dict(row) if row else {
+            "id": new_id,
+            "patient_id": str(patient_id or ''),
+            "visit_id": str(visit_id or ''),
+            "name": original_name,
+            "type": resolved_mime,
+            "size": len(content),
+            "status": "Uploaded",
+            "url": url_path,
+            "source_type": str(source_type or 'local'),
+            "caption": str(caption or ''),
+            "stored_filename": stored_name,
+        }}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+
+
+@app.get('/api/report-images')
+def get_report_images(
+    request: Request,
+    patient_id: str = Query(...),
+    visit_id: Optional[str] = Query(None),
+):
+    _require_clinical_media_role(request)
+    pid = str(patient_id or '').strip()
+    if not pid:
+        return {"success": True, "data": []}
+
+    conn = get_db()
+    _ensure_media_records_table(conn)
+    if visit_id is not None and str(visit_id).strip() != '':
+        rows = conn.execute(
+            'SELECT * FROM media_records WHERE patient_id = ? AND visit_id = ? ORDER BY id ASC',
+            (pid, str(visit_id).strip()),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            'SELECT * FROM media_records WHERE patient_id = ? ORDER BY id ASC',
+            (pid,),
+        ).fetchall()
+    conn.close()
+    return {"success": True, "data": [dict(r) for r in rows]}
+
+
+@app.delete('/api/report-images/{image_id}')
+def delete_report_image(image_id: int, request: Request):
+    _require_clinical_media_role(request)
+    conn = get_db()
+    _ensure_media_records_table(conn)
+    row = conn.execute('SELECT * FROM media_records WHERE id = ?', (image_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    stored_name = (row['stored_filename'] or '').strip() if 'stored_filename' in row.keys() else ''
+    if stored_name and re.fullmatch(r'[A-Za-z0-9._-]+', stored_name):
+        uploads_root = os.path.realpath(UPLOADS_DIR)
+        target_path = os.path.realpath(os.path.join(uploads_root, stored_name))
+        if target_path.startswith(f'{uploads_root}{os.sep}') and os.path.isfile(target_path):
+            try:
+                os.remove(target_path)
+            except OSError:
+                pass
+
+    conn.execute('DELETE FROM media_records WHERE id = ?', (image_id,))
+    conn.commit()
+    conn.close()
+    return {"success": True, "message": "Image deleted"}
+
+
+@app.get('/api/media-files/{stored_name}')
+def serve_media_file(stored_name: str):
+    safe_name = os.path.basename(stored_name or '').strip()
+    if not safe_name or not re.fullmatch(r'[A-Za-z0-9._-]+', safe_name):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    uploads_root = os.path.realpath(UPLOADS_DIR)
+    file_path = os.path.realpath(os.path.join(uploads_root, safe_name))
+    if not file_path.startswith(f'{uploads_root}{os.sep}') or not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(file_path)
+
+
+# ==============================================================================
+# Role-Based Notifications & Reminders
+# ==============================================================================
+def _ensure_notifications_table(conn):
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_key TEXT,
+            target_role TEXT NOT NULL,
+            category TEXT DEFAULT 'General',
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            priority TEXT DEFAULT 'normal',
+            patient_id TEXT DEFAULT '',
+            visit_id TEXT DEFAULT '',
+            scan_id TEXT DEFAULT '',
+            link TEXT DEFAULT '',
+            is_read BOOLEAN DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+
+def _normalize_notif_role(role: Optional[str]) -> str:
+    if not role:
+        return 'doctor'
+    r = str(role).strip().lower()
+    if is_frontdesk_role(role):
+        return 'front_desk'
+    if is_clinician_role(role):
+        return 'clinician'
+    if 'admin' in r:
+        return 'admin'
+    return 'doctor'
+
+
+def _patient_display_name(conn, patient_id) -> str:
+    if patient_id is None or str(patient_id).strip() == '':
+        return 'Patient'
+    row = None
+    if str(patient_id).isdigit():
+        row = conn.execute('SELECT salutation, first_name, last_name, patient_id FROM patients WHERE id = ?', (int(patient_id),)).fetchone()
+    if not row:
+        row = conn.execute('SELECT salutation, first_name, last_name, patient_id FROM patients WHERE patient_id = ?', (str(patient_id),)).fetchone()
+    if not row:
+        return f'Patient #{patient_id}'
+    name = ' '.join(filter(None, [row['salutation'], row['first_name'], row['last_name']])).strip()
+    return name or row['patient_id'] or f'Patient #{patient_id}'
+
+
+def _create_notification(
+    conn,
+    target_role: str,
+    title: str,
+    message: str,
+    category: str = 'General',
+    priority: str = 'normal',
+    patient_id: Optional[str] = '',
+    visit_id: Optional[str] = '',
+    scan_id: Optional[str] = '',
+    link: str = '',
+    event_key: Optional[str] = None,
+):
+    _ensure_notifications_table(conn)
+    if event_key:
+        existing = conn.execute(
+            'SELECT id FROM notifications WHERE event_key = ? AND target_role = ?',
+            (event_key, target_role),
+        ).fetchone()
+        if existing:
+            return existing['id']
+    cursor = conn.cursor()
+    cursor.execute(
+        '''
+        INSERT INTO notifications (
+            event_key, target_role, category, title, message, priority,
+            patient_id, visit_id, scan_id, link, is_read
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ''',
+        (
+            event_key or '',
+            target_role,
+            category,
+            title,
+            message,
+            priority,
+            str(patient_id or ''),
+            str(visit_id or ''),
+            str(scan_id or ''),
+            link or '',
+        ),
+    )
+    return cursor.lastrowid
+
+
+def _emit_clinical_study_notifications(
+    conn,
+    patient_id,
+    visit_id,
+    scan_id,
+    scan_type: str,
+    status: str,
+    abnormal: bool = False,
+    is_new: bool = False,
+    report_id=None,
+):
+    pname = _patient_display_name(conn, patient_id)
+    pid_str = str(patient_id or '')
+    vid_str = str(visit_id or '')
+    sid_str = str(scan_id or '')
+    encoded_type = scan_type.replace(' ', '%20') if scan_type else 'Adult%20Echo'
+    study_link = f"/echo-studies?patient={pid_str}&visit={vid_str}&type={encoded_type}" if pid_str else '/reports'
+    report_link = '/reports?status=Pending'
+    st = str(status or '').strip().lower()
+
+    for role in ('doctor', 'clinician'):
+        if is_new:
+            _create_notification(
+                conn, target_role=role, category='Study',
+                title='New Echo Study Assigned',
+                message=f"{pname} ({scan_type}) assigned and pending evaluation.",
+                priority='normal', patient_id=pid_str, visit_id=vid_str, scan_id=sid_str,
+                link=study_link, event_key=f"study_assigned:{sid_str or report_id}",
+            )
+        if abnormal:
+            _create_notification(
+                conn, target_role=role, category='Urgent',
+                title='Urgent Study Requires Attention',
+                message=f"{pname} ({scan_type}) flagged as abnormal/urgent for immediate review.",
+                priority='urgent', patient_id=pid_str, visit_id=vid_str, scan_id=sid_str,
+                link=study_link, event_key=f"study_urgent:{sid_str or report_id}",
+            )
+        if st == 'draft':
+            _create_notification(
+                conn, target_role=role, category='Report',
+                title='Report Saved as Draft',
+                message=f"{pname} ({scan_type}) report saved as Draft.",
+                priority='normal', patient_id=pid_str, visit_id=vid_str, scan_id=sid_str,
+                link=study_link, event_key=f"report_draft:{sid_str or report_id}:{vid_str}",
+            )
+        elif st in ('in progress', 'in-progress'):
+            _create_notification(
+                conn, target_role=role, category='Signature',
+                title='Report Awaiting Doctor Signature',
+                message=f"{pname} ({scan_type}) is In Progress and awaiting final sign-off.",
+                priority='normal', patient_id=pid_str, visit_id=vid_str, scan_id=sid_str,
+                link=report_link, event_key=f"report_signoff:{sid_str or report_id}:{vid_str}",
+            )
+        elif st == 'completed':
+            _create_notification(
+                conn, target_role=role, category='Report',
+                title='Report Signed Successfully',
+                message=f"{pname} ({scan_type}) report completed and signed.",
+                priority='normal', patient_id=pid_str, visit_id=vid_str, scan_id=sid_str,
+                link='/reports', event_key=f"report_signed:{sid_str or report_id}:{vid_str}",
+            )
+
+
+def _sync_role_notifications(conn, target_role: str):
+    _ensure_notifications_table(conn)
+    today_str = date.today().isoformat()
+
+    if target_role == 'front_desk':
+        # 1. Upcoming appointment reminders (today / next 48 hours)
+        upcoming = conn.execute(
+            "SELECT * FROM visits WHERE visit_date IS NOT NULL AND date(visit_date) >= date(?) AND date(visit_date) <= date(?, '+2 days') ORDER BY visit_date ASC LIMIT 20",
+            (today_str, today_str),
+        ).fetchall()
+        for v in upcoming:
+            pname = _patient_display_name(conn, v['patient_id'])
+            stype = v['scan_type'] or v['visit_type'] or 'Echo'
+            vdate = str(v['visit_date'] or '').replace('T', ' ')[:16]
+            _create_notification(
+                conn, target_role='front_desk', category='Reminder',
+                title='Upcoming Appointment Reminder',
+                message=f"{pname} has a {stype} appointment on {vdate}.",
+                priority='normal', patient_id=str(v['patient_id'] or ''), visit_id=str(v['id']),
+                link=f"/visits?patient={v['patient_id']}",
+                event_key=f"upcoming_visit:{v['id']}:{today_str}",
+            )
+
+        # 2. Incomplete patient registration details
+        incomplete_patients = conn.execute(
+            "SELECT id, patient_id, salutation, first_name, last_name, dob, mobile, phone1, street FROM patients WHERE COALESCE(TRIM(dob), '') = '' OR (COALESCE(TRIM(mobile), '') = '' AND COALESCE(TRIM(phone1), '') = '') OR COALESCE(TRIM(street), '') = '' ORDER BY id DESC LIMIT 15"
+        ).fetchall()
+        for p in incomplete_patients:
+            pname = ' '.join(filter(None, [p['salutation'], p['first_name'], p['last_name']])).strip() or p['patient_id']
+            missing = []
+            if not (p['dob'] or '').strip():
+                missing.append('DOB')
+            if not (p['mobile'] or '').strip() and not (p['phone1'] or '').strip():
+                missing.append('Phone')
+            if not (p['street'] or '').strip():
+                missing.append('Street')
+            _create_notification(
+                conn, target_role='front_desk', category='Registration',
+                title='Incomplete Patient Registration',
+                message=f"{pname} ({p['patient_id'] or p['id']}) is missing: {', '.join(missing)}.",
+                priority='normal', patient_id=str(p['id']),
+                link=f"/patients/{p['id']}/edit",
+                event_key=f"incomplete_patient:{p['id']}",
+            )
+    elif target_role in ('doctor', 'clinician'):
+        pending_scans = conn.execute(
+            "SELECT * FROM scans WHERE LOWER(COALESCE(status, 'draft')) != 'completed' ORDER BY id DESC LIMIT 25"
+        ).fetchall()
+        for s in pending_scans:
+            st = str(s['status'] or 'draft').strip().lower()
+            pname = _patient_display_name(conn, s['patient_id'])
+            stype = s['scan_type'] or 'Echo'
+            encoded_type = stype.replace(' ', '%20')
+            study_link = f"/echo-studies?patient={s['patient_id']}&visit={s['visit_id'] or ''}&type={encoded_type}"
+            if s['abnormal']:
+                _create_notification(
+                    conn, target_role=target_role, category='Urgent',
+                    title='Urgent Study Requires Attention',
+                    message=f"{pname} ({stype}) marked abnormal and pending review.",
+                    priority='urgent', patient_id=str(s['patient_id'] or ''), visit_id=str(s['visit_id'] or ''), scan_id=str(s['id']),
+                    link=study_link, event_key=f"sync_urgent_scan:{s['id']}",
+                )
+            elif st in ('in progress', 'in-progress'):
+                _create_notification(
+                    conn, target_role=target_role, category='Signature',
+                    title='Pending Report Awaiting Sign-off',
+                    message=f"{pname} ({stype}) is In Progress and awaiting doctor signature.",
+                    priority='normal', patient_id=str(s['patient_id'] or ''), visit_id=str(s['visit_id'] or ''), scan_id=str(s['id']),
+                    link='/reports?status=Pending', event_key=f"sync_inprogress_scan:{s['id']}",
+                )
+            else:
+                _create_notification(
+                    conn, target_role=target_role, category='Study',
+                    title='Assigned Echo Study Pending',
+                    message=f"{pname} ({stype}) is saved as Draft and pending completion.",
+                    priority='normal', patient_id=str(s['patient_id'] or ''), visit_id=str(s['visit_id'] or ''), scan_id=str(s['id']),
+                    link=study_link, event_key=f"sync_draft_scan:{s['id']}",
+                )
+
+    conn.commit()
+
+
+@app.get('/api/notifications')
+def list_notifications(
+    request: Request,
+    role: Optional[str] = Query(None),
+    unread_only: bool = Query(False),
+    limit: int = Query(100),
+):
+    caller_role = (
+        role
+        or request.headers.get('x-user-role')
+        or request.headers.get('X-User-Role')
+        or 'Doctor'
+    )
+    target_role = _normalize_notif_role(caller_role)
+    conn = get_db()
+    _sync_role_notifications(conn, target_role)
+
+    query = 'SELECT * FROM notifications WHERE target_role = ?'
+    params: list = [target_role]
+    if unread_only:
+        query += ' AND is_read = 0'
+    query += ' ORDER BY is_read ASC, id DESC LIMIT ?'
+    params.append(max(1, min(limit, 500)))
+
+    rows = conn.execute(query, params).fetchall()
+    unread_count = conn.execute(
+        'SELECT COUNT(*) FROM notifications WHERE target_role = ? AND is_read = 0',
+        (target_role,),
+    ).fetchone()[0]
+    conn.close()
+    return {
+        "success": True,
+        "data": [dict(r) for r in rows],
+        "unread_count": unread_count,
+        "role": target_role,
+    }
+
+
+@app.patch('/api/notifications/{notif_id}/read')
+def mark_notification_read(notif_id: int, request: Request):
+    caller_role = request.headers.get('x-user-role') or request.headers.get('X-User-Role') or 'Doctor'
+    target_role = _normalize_notif_role(caller_role)
+    conn = get_db()
+    _ensure_notifications_table(conn)
+    conn.execute(
+        'UPDATE notifications SET is_read = 1 WHERE id = ? AND target_role = ?',
+        (notif_id, target_role),
+    )
+    conn.commit()
+    conn.close()
+    return {"success": True}
+
+
+@app.post('/api/notifications/mark-all-read')
+def mark_all_notifications_read(request: Request):
+    caller_role = request.headers.get('x-user-role') or request.headers.get('X-User-Role') or 'Doctor'
+    target_role = _normalize_notif_role(caller_role)
+    conn = get_db()
+    _ensure_notifications_table(conn)
+    conn.execute(
+        'UPDATE notifications SET is_read = 1 WHERE target_role = ? AND is_read = 0',
+        (target_role,),
+    )
+    conn.commit()
+    conn.close()
+    return {"success": True}
+
+
+@app.delete('/api/notifications/{notif_id}')
+def delete_notification(notif_id: int, request: Request):
+    caller_role = request.headers.get('x-user-role') or request.headers.get('X-User-Role') or 'Doctor'
+    target_role = _normalize_notif_role(caller_role)
+    conn = get_db()
+    _ensure_notifications_table(conn)
+    conn.execute(
+        'DELETE FROM notifications WHERE id = ? AND target_role = ?',
+        (notif_id, target_role),
+    )
+    conn.commit()
+    conn.close()
+    return {"success": True}
 
 app.mount('/uploads', StaticFiles(directory=UPLOADS_DIR, check_dir=False), name='uploads')
 

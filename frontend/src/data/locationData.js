@@ -1,3 +1,5 @@
+import { Country, State } from 'country-state-city'
+
 // ─── Country dial codes ──────────────────────────────────────────────────────
 export const COUNTRY_DIAL_CODES = {
   'India': '+91',
@@ -72,6 +74,64 @@ export const COUNTRY_STATES = {
   'Sri Lanka': [
     'Central','Eastern','North Central','Northern','North Western',
     'Sabaragamuwa','Southern','Uva','Western',
+  ],
+  'France': [
+    'Auvergne-Rhône-Alpes','Bourgogne-Franche-Comté','Brittany','Centre-Val de Loire',
+    'Corsica','Grand Est','Hauts-de-France','Île-de-France','Normandy',
+    'Nouvelle-Aquitaine','Occitanie','Pays de la Loire','Provence-Alpes-Côte d\'Azur',
+  ],
+  'Nepal': [
+    'Koshi','Madhesh','Bagmati','Gandaki','Lumbini','Karnali','Sudurpashchim',
+  ],
+  'Bangladesh': [
+    'Barishal','Chattogram','Dhaka','Khulna','Mymensingh','Rajshahi','Rangpur','Sylhet',
+  ],
+  'Pakistan': [
+    'Azad Kashmir','Balochistan','Gilgit-Baltistan','Islamabad Capital Territory',
+    'Khyber Pakhtunkhwa','Punjab','Sindh',
+  ],
+  'China': [
+    'Anhui','Beijing','Chongqing','Fujian','Gansu','Guangdong','Guangxi','Guizhou',
+    'Hainan','Hebei','Heilongjiang','Henan','Hong Kong','Hubei','Hunan','Inner Mongolia',
+    'Jiangsu','Jiangxi','Jilin','Liaoning','Macau','Ningxia','Qinghai','Shaanxi',
+    'Shandong','Shanghai','Shanxi','Sichuan','Tianjin','Tibet','Xinjiang','Yunnan','Zhejiang',
+  ],
+  'Japan': [
+    'Aichi','Akita','Aomori','Chiba','Ehime','Fukui','Fukuoka','Fukushima','Gifu',
+    'Gunma','Hiroshima','Hokkaido','Hyogo','Ibaraki','Ishikawa','Iwate','Kagawa',
+    'Kagoshima','Kanagawa','Kochi','Kumamoto','Kyoto','Mie','Miyagi','Miyazaki',
+    'Nagano','Nagasaki','Nara','Niigata','Oita','Okayama','Okinawa','Osaka','Saga',
+    'Saitama','Shiga','Shimane','Shizuoka','Tochigi','Tokushima','Tokyo','Tottori',
+    'Toyama','Wakayama','Yamagata','Yamaguchi','Yamanashi',
+  ],
+  'South Korea': [
+    'Busan','Chungbuk','Chungnam','Daegu','Daejeon','Gangwon','Gwangju','Gyeongbuk',
+    'Gyeonggi','Gyeongnam','Incheon','Jeju','Jeonbuk','Jeonnam','Sejong','Seoul','Ulsan',
+  ],
+  'Brazil': [
+    'Acre','Alagoas','Amapá','Amazonas','Bahia','Ceará','Distrito Federal','Espírito Santo',
+    'Goiás','Maranhão','Mato Grosso','Mato Grosso do Sul','Minas Gerais','Pará','Paraíba',
+    'Paraná','Pernambuco','Piauí','Rio de Janeiro','Rio Grande do Norte','Rio Grande do Sul',
+    'Rondônia','Roraima','Santa Catarina','São Paulo','Sergipe','Tocantins',
+  ],
+  'South Africa': [
+    'Eastern Cape','Free State','Gauteng','KwaZulu-Natal','Limpopo',
+    'Mpumalanga','North West','Northern Cape','Western Cape',
+  ],
+  'Nigeria': [
+    'Abia','Adamawa','Akwa Ibom','Anambra','Bauchi','Bayelsa','Benue','Borno',
+    'Cross River','Delta','Ebonyi','Edo','Ekiti','Enugu','FCT Abuja','Gombe',
+    'Imo','Jigawa','Kaduna','Kano','Katsina','Kebbi','Kogi','Kwara','Lagos',
+    'Nasarawa','Niger','Ogun','Ondo','Osun','Oyo','Plateau','Rivers','Sokoto',
+    'Taraba','Yobe','Zamfara',
+  ],
+  'Kenya': [
+    'Baringo','Bomet','Bungoma','Busia','Elgeyo-Marakwet','Embu','Garissa','Homa Bay',
+    'Isiolo','Kajiado','Kakamega','Kericho','Kiambu','Kilifi','Kirinyaga','Kisii',
+    'Kisumu','Kitui','Kwale','Laikipia','Lamu','Machakos','Makueni','Mandera',
+    'Marsabit','Meru','Migori','Mombasa','Murang\'a','Nairobi','Nakuru','Nandi',
+    'Narok','Nyamira','Nyandarua','Nyeri','Samburu','Siaya','Taita-Taveta','Tana River',
+    'Tharaka-Nithi','Trans Nzoia','Turkana','Uasin Gishu','Vihiga','Wajir','West Pokot',
   ],
   'Other': [],
 }
@@ -367,9 +427,72 @@ export const PINCODE_DATA = {
   '500084': { taluk: 'Hyderabad', post: 'Manikonda', district: 'Hyderabad' },
 }
 
-/** Get states for a given country */
+const COUNTRY_ISO_ALIASES = {
+  india: 'IN',
+  usa: 'US',
+  'united states': 'US',
+  'united states of america': 'US',
+  uk: 'GB',
+  'united kingdom': 'GB',
+  uae: 'AE',
+  'united arab emirates': 'AE',
+  'south korea': 'KR',
+  china: 'CN',
+  japan: 'JP',
+  canada: 'CA',
+  australia: 'AU',
+  germany: 'DE',
+  france: 'FR',
+  singapore: 'SG',
+  'sri lanka': 'LK',
+  nepal: 'NP',
+  bangladesh: 'BD',
+  pakistan: 'PK',
+  brazil: 'BR',
+  'south africa': 'ZA',
+  nigeria: 'NG',
+  kenya: 'KE',
+  'saudi arabia': 'SA',
+}
+
+let _cachedAllCountries = null
+function getAllCountriesSafe() {
+  if (!_cachedAllCountries) {
+    _cachedAllCountries = Country.getAllCountries() || []
+  }
+  return _cachedAllCountries
+}
+
+export function resolveCountryIsoCode(country) {
+  if (!country || country === 'Other') return ''
+  const target = String(country).trim().toLowerCase()
+  if (COUNTRY_ISO_ALIASES[target]) return COUNTRY_ISO_ALIASES[target]
+  const all = getAllCountriesSafe()
+  const matched = all.find(
+    (c) => c.name.toLowerCase() === target || c.isoCode.toLowerCase() === target
+  )
+  return matched?.isoCode || ''
+}
+
+/** Get states for a given country using country-state-city (with local fallback) */
 export function getStatesForCountry(country) {
-  return COUNTRY_STATES[country] || []
+  if (!country || country === 'Other') return []
+  const isoCode = resolveCountryIsoCode(country)
+  if (isoCode) {
+    const libStates = State.getStatesOfCountry(isoCode) || []
+    if (libStates.length > 0) {
+      return libStates.map((s) => s.name)
+    }
+  }
+  if (COUNTRY_STATES[country]) return COUNTRY_STATES[country]
+  const target = String(country).trim().toLowerCase()
+  const matchedKey = Object.keys(COUNTRY_STATES).find((k) => k.toLowerCase() === target)
+  return matchedKey ? COUNTRY_STATES[matchedKey] : []
+}
+
+/** Dynamically fetch states/provinces for a country */
+export async function fetchStatesForCountry(country) {
+  return getStatesForCountry(country)
 }
 
 /** Get cities for a given state */

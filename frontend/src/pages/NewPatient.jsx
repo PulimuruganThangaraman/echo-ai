@@ -29,6 +29,7 @@ import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import {
   getStatesForCountry,
+  fetchStatesForCountry,
   getCitiesForState,
   getDialCode,
   lookupPincode,
@@ -37,7 +38,7 @@ import {
   calculateAgeForUnit,
   COUNTRY_DIAL_CODES,
 } from '../data/locationData'
-import { suggestScanTypeFromAge } from '../utils/scanTypeSuggestion'
+import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 
 function NewPatient() {
   const navigate = useNavigate()
@@ -52,7 +53,7 @@ function NewPatient() {
     dob: '',
     gender: '',
     marital_status: '',
-    ethnic_origin: '',
+    ethnic_origin: 'Indian',
     street: '',
     zip_code: '',
     country: 'India',
@@ -68,7 +69,6 @@ function NewPatient() {
     family_doctor: '',
     taluk: '',
     area: '',
-    area_po: '',
   })
 
   const [formErrors, setFormErrors] = useState({})
@@ -82,14 +82,14 @@ function NewPatient() {
   const [zipLookupStatus, setZipLookupStatus] = useState('')
   const [showVisitLinkedMsg, setShowVisitLinkedMsg] = useState(false)
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
-  const [patientIdConfig, setPatientIdConfig] = useState({ idMode: 'Manual ID', prefix: 'TM' })
+  const [patientIdConfig, setPatientIdConfig] = useState({ idMode: 'Increase Serial No. one by one', prefix: 'TM' })
   const visitLinkedMsgTimerRef = useRef(null)
 
   useEffect(() => {
     workspaceService.getSettings()
       .then((res) => {
         const s = res?.data || {}
-        const idMode = s.id_mode || s.idMode || 'Manual ID'
+        const idMode = s.id_mode || s.idMode || 'Increase Serial No. one by one'
         const rawPrefix = s.prefix !== undefined && s.prefix !== null ? String(s.prefix).trim() : ''
         const prefix = (idMode === 'Manual ID' ? (rawPrefix || 'TM') : rawPrefix).toUpperCase()
         setPatientIdConfig({ idMode, prefix: prefix || 'TM' })
@@ -146,23 +146,39 @@ function NewPatient() {
   })
   const [scanTypeManuallySelected, setScanTypeManuallySelected] = useState(false)
 
-  const applyAgeBasedScanTypeSuggestion = useCallback((nextAge, nextUnit) => {
-    const suggested = suggestScanTypeFromAge(nextAge, nextUnit)
-    if (!suggested || scanTypeManuallySelected) return
+  const applyAgeBasedScanTypeSuggestion = useCallback(({ dob = '', age = '', unit = 'Years' }) => {
+    const suggested = suggestScanTypeFromPatient({ dob, age, unit })
+    if (!suggested) return
+    setScanTypeManuallySelected(false)
     setNewVisitInput((prev) => {
-      if (prev.scan_type === 'Fetal Echo' || prev.scan_type === suggested) return prev
+      if (prev.scan_type === suggested) return prev
       return {
         ...prev,
         scan_type: suggested,
         report_template_id: '',
       }
     })
-  }, [scanTypeManuallySelected])
+  }, [])
 
   const countries = Object.keys(COUNTRY_DIAL_CODES)
-  const availableStates = getStatesForCountry(formData.country)
+  const [remoteStates, setRemoteStates] = useState([])
+  useEffect(() => {
+    let active = true
+    const local = getStatesForCountry(formData.country)
+    if (local.length > 0 || !formData.country) {
+      setRemoteStates([])
+      return () => { active = false }
+    }
+    fetchStatesForCountry(formData.country).then((list) => {
+      if (active) setRemoteStates(list)
+    })
+    return () => { active = false }
+  }, [formData.country])
+
+  const localStates = getStatesForCountry(formData.country)
+  const availableStates = localStates.length > 0 ? localStates : remoteStates
   const availableCities = getCitiesForState(formData.state)
-  const ethnicOrigins = ['Indian', 'Asian', 'African', 'European', 'Other']
+  const ethnicOrigins = ['Indian', 'Asian', 'African', 'European']
   const salutations = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Baby', 'Master']
   const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed', 'Separated']
   const [referralOptions, setReferralOptions] = useState([
@@ -263,7 +279,7 @@ function NewPatient() {
     setFormData((prev) => ({ ...prev, [field]: value }))
     syncFieldError(field, value, hasSubmitted)
     if (field === 'age') {
-      applyAgeBasedScanTypeSuggestion(value, formData.age_unit)
+      applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: value, unit: formData.age_unit })
     }
     if (visitFormError) setVisitFormError('')
   }
@@ -324,7 +340,7 @@ function NewPatient() {
       age: calculated.age,
       age_unit: calculated.unit || prev.age_unit || 'Years'
     }))
-    applyAgeBasedScanTypeSuggestion(calculated.age, nextUnit)
+    applyAgeBasedScanTypeSuggestion({ dob, age: calculated.age, unit: nextUnit })
     syncFieldError('dob', dob, hasSubmitted)
   }, [applyAgeBasedScanTypeSuggestion, formData.age_unit, hasSubmitted, syncFieldError])
 
@@ -345,7 +361,7 @@ function NewPatient() {
     if (zip.trim().length === 6) {
       const info = lookupPincode(zip.trim())
       if (info) {
-        setFormData(prev => ({ ...prev, zip_code: zip, taluk: info.taluk, area_po: info.post, district_city: info.district || prev.district_city }))
+        setFormData(prev => ({ ...prev, zip_code: zip, taluk: info.taluk, district_city: info.district || prev.district_city }))
         setZipLookupStatus('found')
       } else { setZipLookupStatus('notfound') }
     } else { setZipLookupStatus('') }
@@ -600,7 +616,7 @@ function NewPatient() {
                             const newUnit = e.target.value;
                             const newAge = formData.dob ? calculateAgeForUnit(formData.dob, newUnit) : formData.age;
                             setFormData({ ...formData, age_unit: newUnit, age: newAge });
-                            applyAgeBasedScanTypeSuggestion(newAge, newUnit);
+                            applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: newAge, unit: newUnit });
                           }}
                         >
                           <option value="Years">Years</option>
@@ -655,7 +671,17 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Ethnic Origin</label>
-                      <AddableSelect field="patient_ethnic_origin" className={selectClass} options={ethnicOrigins} value={formData.ethnic_origin} onChange={(value) => updateFormField('ethnic_origin', value)} />
+                      <select
+                        className={selectClass}
+                        value={formData.ethnic_origin || 'Indian'}
+                        onChange={(e) => updateFormField('ethnic_origin', e.target.value)}
+                      >
+                        {ethnicOrigins.map((origin) => (
+                          <option key={origin} value={origin}>
+                            {origin}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 </div>
@@ -688,21 +714,14 @@ function NewPatient() {
                       <label className={labelClass}>Taluk</label>
                       <input type="text" className={inputClass} value={formData.taluk} onChange={(e) => updateFormField('taluk', e.target.value)} placeholder="Auto-filled by zip code" />
                     </div>
-                    <div>
+                    <div className="lg:col-span-2">
                       <label className={labelClass}>Area</label>
                       <input type="text" className={inputClass} value={formData.area} onChange={(e) => updateFormField('area', e.target.value)} />
                     </div>
                     <div>
-                      <label className={labelClass}>Area (P.O.)</label>
-                      <div className="flex gap-2">
-                        <input type="text" className={inputClass} value={formData.area_po} onChange={(e) => updateFormField('area_po', e.target.value)} placeholder="Auto-filled by zip code" />
-                        <button type="button" className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition text-sm whitespace-nowrap">Add / Modify</button>
-                      </div>
-                    </div>
-                    <div>
                       <label className={labelClass}>Zip Code</label>
                       <input type="text" className={inputClass} value={formData.zip_code} onChange={(e) => handleZipChange(e.target.value)} maxLength={10} placeholder="Enter zip / pincode" />
-                      {zipLookupStatus === 'found' && <p className="mt-1 text-xs text-teal-600 font-medium">✓ Taluk &amp; Post auto-filled</p>}
+                      {zipLookupStatus === 'found' && <p className="mt-1 text-xs text-teal-600 font-medium">✓ Taluk auto-filled</p>}
                       {zipLookupStatus === 'notfound' && <p className="mt-1 text-xs text-amber-500 font-medium">Pincode not in database — fill manually</p>}
                     </div>
                     <div>
@@ -730,6 +749,8 @@ function NewPatient() {
                           options={availableStates}
                           value={formData.state}
                           onChange={handleStateChange}
+                          searchable
+                          searchPlaceholder="Search state or UT..."
                         />
                       </div>
                       {formErrors.state && (
@@ -851,9 +872,9 @@ function NewPatient() {
                       <label className="block text-xs font-medium text-slate-600">
                         Scan type
                       </label>
-                      {suggestScanTypeFromAge(formData.age, formData.age_unit) && newVisitInput.scan_type !== 'Fetal Echo' && (
+                      {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
                         <span className="text-[11px] font-medium text-teal-700">
-                          Suggested: {suggestScanTypeFromAge(formData.age, formData.age_unit)}
+                          Suggested: {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit })}
                         </span>
                       )}
                     </div>

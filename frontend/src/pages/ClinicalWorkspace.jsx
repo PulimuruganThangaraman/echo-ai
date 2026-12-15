@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router-dom'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import SearchableSelect from '../components/SearchableSelect'
 import FetalEchoTemplateReport from '../components/FetalEchoTemplateReport'
+import ReportImagesTab from '../components/ReportImagesTab'
+import { calculateAoVAZScore } from '../utils/zScoreCalculations'
 import { patientService } from '../api/patientService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { workspaceService } from '../api/workspaceService'
@@ -16,7 +18,7 @@ import {
 const tabsByType = {
   'Adult Echo': ['Echo details', '2D measurements', 'M-Mode', 'Doppler', 'PISA', 'Aortic Stenosis', 'Impression', 'Preview'],
   'Pediatric Echo': ['Echo details', 'Biometry', 'Doppler', 'Custom measurements', 'Impression', 'Preview'],
-  'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Final Impression', 'Preview'],
+  'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview'],
 }
 
 function normalizeTabName(tab, type) {
@@ -265,6 +267,34 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     })
   }
 
+  const [reportImages, setReportImages] = useState([])
+  const [loadingImages, setLoadingImages] = useState(false)
+
+  useEffect(() => {
+    if (!patientId) {
+      setReportImages([])
+      return
+    }
+    let cancelled = false
+    setLoadingImages(true)
+    workspaceService
+      .getReportImages(patientId, visitId, currentUser)
+      .then((res) => {
+        if (!cancelled) {
+          setReportImages(res?.data || [])
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setReportImages([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingImages(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [patientId, visitId, currentUser])
+
   // Recalculate gestational age if visit date changes and LMP is present
   useEffect(() => {
     if (data.lmp && scanType === 'Fetal Echo') {
@@ -335,9 +365,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const rvFsVal = calculateFractionalShortening(data.rvidD, data.rvidS)
       if (rvFsVal !== '') next.rvFs = rvFsVal
 
+      // AoVA (Aortic Valve Annulus) Z-Score: Krishnan et al. (2016), Table 4A
+      next.avAnnulusZScore = calculateAoVAZScore(data.avAnnulus, data.gaWeeks)
+
       // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured)
       if (zScoreRefs && typeof zScoreRefs === 'object') {
         Object.entries(zScoreRefs).forEach(([param, ref]) => {
+          if (param === 'avAnnulus') return
           const val = Number(data[param])
           const rawMean = ref?.mean
           const rawSd = ref?.standard_deviation ?? ref?.sd
@@ -359,7 +393,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     return next
   }, [
     data.weight, data.height, data.lvedd, data.lvesd, data.avVmax, data.aorticValveVmax, data.trVmax, data.rap,
-    scanType, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
+    scanType, data.gaWeeks, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
     data.tvAnnulus, data.mvAnnulus, data.pvAnnulus, data.avAnnulus, data.raWidth, data.laWidth,
     data.rvWidth, data.lvWidth, data.mpa, data.ascendingAorta, data.ductalArch3vt, data.aorticArch3vt,
     data.mvE, data.mvA, data.tvE, data.tvA, data.lvidD, data.lvidS, data.rvidD, data.rvidS,
@@ -973,6 +1007,18 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         />
       )}
 
+      {/* Fetal Images */}
+      {scanType === 'Fetal Echo' && activeTab === 'Images' && (
+        <ReportImagesTab
+          patientId={patientId}
+          visitId={visitId}
+          images={reportImages}
+          setImages={setReportImages}
+          currentUser={currentUser}
+          loading={loadingImages}
+        />
+      )}
+
       {/* Fetal Final Impression */}
       {scanType === 'Fetal Echo' && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
         <FetalFinalImpression
@@ -1020,6 +1066,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           patients={patients}
           visit={visits.find((v) => String(v.id) === String(visitId))}
           doctors={doctors}
+          images={reportImages}
           onNavigateTab={setActiveTab}
           onPrevious={currentIndex > 0 ? handlePrevious : null}
         />
@@ -1524,10 +1571,21 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     <input
                       type="text"
-                      className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                      placeholder="Z-score"
-                      value={data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? ''}
-                      onChange={(e) => update(pair.left.zKey, e.target.value)}
+                      readOnly={pair.left.zKey === 'avAnnulusZScore'}
+                      className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                        pair.left.zKey === 'avAnnulusZScore' ? 'bg-slate-50 cursor-default' : ''
+                      }`}
+                      placeholder={pair.left.zKey === 'avAnnulusZScore' ? 'Auto' : 'Z-score'}
+                      value={
+                        pair.left.zKey === 'avAnnulusZScore'
+                          ? (calculated.avAnnulusZScore ?? '')
+                          : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')
+                      }
+                      onChange={
+                        pair.left.zKey === 'avAnnulusZScore'
+                          ? undefined
+                          : (e) => update(pair.left.zKey, e.target.value)
+                      }
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -2265,7 +2323,7 @@ function ReferralLetter({ data, setData, doctors, patient }) {
   )
 }
 
-function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, onNavigateTab, onPrevious }) {
+function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, images = [], onNavigateTab, onPrevious }) {
   if (scanType === 'Fetal Echo') {
     return (
       <FetalEchoTemplateReport
@@ -2276,6 +2334,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
         patients={patients}
         visit={visit}
         doctors={doctors}
+        images={images}
         onNavigateTab={onNavigateTab}
         onPrevious={onPrevious}
       />
