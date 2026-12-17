@@ -828,48 +828,6 @@ export default function Visits() {
 
   return (
     <div className="space-y-4">
-      {/* Top Patient Search & Quick Intake Selector Card */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="flex-1 max-w-xl">
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-              <Users className="h-4 w-4 text-teal-600" />
-              <span>Select Patient for Appointment Scheduling</span>
-            </label>
-            <SearchableSelect
-              options={patientOptions}
-              value={selectedPatient}
-              onChange={(val) => selectPatient(val, true)}
-              placeholder="Search patient by ID, name, or phone..."
-              searchPlaceholder="Type patient name, PAT ID, or phone..."
-            />
-          </div>
-
-          <div className="flex items-center gap-2 pt-1 sm:pt-4">
-            <button
-              type="button"
-              onClick={() => navigate('/patients/new')}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
-              title="Register new patient and assign new patient ID"
-            >
-              <UserPlus className="h-4 w-4" />
-              <span>+ New Patient Intake</span>
-            </button>
-
-            {selectedPatient && (
-              <button
-                type="button"
-                onClick={() => selectPatient('', true)}
-                className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-medium transition cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Clear Selection</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-
       {/* Patient Info Card (Only shown when a patient is selected) */}
       {selectedPatient && patient && (
         <>
@@ -878,7 +836,7 @@ export default function Visits() {
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-teal-500 animate-pulse" />
                 <span className="text-xs font-bold text-teal-900 uppercase tracking-wider">
-                  Selected Patient Record: {patient.patient_id} — {patient.first_name} {patient.last_name}
+                  Selected Patient Record
                 </span>
               </div>
               <button
@@ -939,38 +897,9 @@ export default function Visits() {
               )}
             </div>
 
-            {/* Appointment Category Switcher */}
-            <div className="bg-slate-50 px-4 py-2 border-b border-slate-200 flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Appointment For:</span>
-              <button
-                type="button"
-                onClick={() => setAppointmentCategory('Scan')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  appointmentCategory === 'Scan'
-                    ? 'bg-teal-600 text-white shadow-2xs'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Activity className="h-3.5 w-3.5" />
-                <span>Echo Scan</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAppointmentCategory('Doctor')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  appointmentCategory === 'Doctor'
-                    ? 'bg-teal-600 text-white shadow-2xs'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Stethoscope className="h-3.5 w-3.5" />
-                <span>Doctor Consultation</span>
-              </button>
-            </div>
-
             {/* Appointment Form */}
             <form
-              onSubmit={(e) => addVisit(e, false)}
+              onSubmit={(e) => addVisit(e, !currentUser.isFrontDesk && !currentUser.isClinician && appointmentCategory === 'Scan')}
               className="grid gap-3 p-4 xl:grid-cols-[180px_1fr_1fr_1.2fr_1fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end"
             >
               <div>
@@ -989,16 +918,9 @@ export default function Visits() {
               {appointmentCategory === 'Scan' ? (
                 <>
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-medium text-slate-600">
-                        Scan type *
-                      </label>
-                      {suggestedScanTypeForPatient && (
-                        <span className="text-[11px] font-medium text-teal-700">
-                          Suggested: {suggestedScanTypeForPatient}
-                        </span>
-                      )}
-                    </div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Scan type *
+                    </label>
                     <select
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                       value={visitData.scan_type || defaultScanType}
@@ -1064,13 +986,13 @@ export default function Visits() {
                   <label className="block text-xs font-medium text-slate-600">
                     Referral Doctor / Hospital *
                   </label>
-                  <button
+                  {/* <button
                     type="button"
                     onClick={() => setReferralOpen(true)}
                     className="text-[11px] font-semibold text-teal-600 hover:text-teal-800 hover:underline cursor-pointer"
                   >
                     Manage
-                  </button>
+                  </button> */}
                 </div>
                 <div className="flex gap-1.5">
                   <select
@@ -1115,12 +1037,12 @@ export default function Visits() {
                 <button
                   type="submit"
                   disabled={saving || !visitData.visit_date}
-                  className="inline-flex items-center justify-center gap-2 h-10 px-5 text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm transition shrink-0 whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-4 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-300 hover:bg-teal-100 rounded-lg shadow-2xs transition shrink-0 whitespace-nowrap cursor-pointer"
                 >
-                  <CalendarCheck className="h-4 w-4" />
-                  {saving ? 'Scheduling…' : 'Book & Confirm Appointment'}
+                  <CalendarCheck className="h-3.5 w-3.5" />
+                  <span>{saving ? 'Scheduling…' : 'Book Appointment'}</span>
                 </button>
-              ) : (
+              ) : currentUser.isClinician ? (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1143,6 +1065,18 @@ export default function Visits() {
                     </button>
                   )}
                 </div>
+              ) : (
+                appointmentCategory === 'Scan' && (
+                  <button
+                    type="button"
+                    onClick={(e) => addVisit(e, true)}
+                    disabled={saving || !visitData.visit_date}
+                    className="inline-flex items-center justify-center gap-1.5 h-10 px-4 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm transition shrink-0 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Book & Open Report</span>
+                  </button>
+                )
               )}
             </form>
           </section>
@@ -1153,131 +1087,32 @@ export default function Visits() {
       <section className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden w-full">
         {/* Header & Controls */}
         <div className="border-b border-slate-200 p-4 bg-white">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Calendar className="h-5 w-5 text-teal-600" />
-                <h2 className="text-base font-bold text-slate-900">
-                  {selectedPatient && patient
-                    ? `Visits & Appointments for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()
-                    : 'Appointments & Visits Directory'}
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800 border border-teal-200">
-                  {filteredVisits.length} {filteredVisits.length === 1 ? 'Record' : 'Records'}
-                </span>
-                {selectedPatient && (
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                    Patient Filter Active
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {selectedPatient && patient
-                  ? `Showing appointments and past visit records for ${patient.first_name || ''} ${patient.last_name || ''} (${patient.patient_id}).`
-                  : 'Comprehensive directory of clinic appointments, echo scans, and doctor consultations across all patients.'}
-              </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-5 w-5 text-teal-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                Visits &amp; Appointments
+              </h2>
             </div>
 
-            {/* Search Input Box & Switchers */}
-            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-              {selectedPatient && (
-                <button
-                  type="button"
-                  onClick={() => selectPatient('', true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold shadow-2xs transition shrink-0 cursor-pointer"
-                  title="Switch to view all clinic appointments across all patients"
-                >
-                  <Users className="h-3.5 w-3.5 text-teal-600" />
-                  <span>View All Clinic Appointments ({allVisits.length})</span>
-                </button>
-              )}
-              <div className="relative w-full sm:w-72">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search patient, ID, doctor, scan..."
-                  value={tableSearchQuery}
-                  onChange={(e) => {
-                    setTableSearchQuery(e.target.value)
-                    setCurrentPage(1)
-                  }}
-                  className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-teal-500 focus:ring-2 focus:ring-teal-100 transition"
-                />
-                {tableSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setTableSearchQuery('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  patientService.getAllVisits().then((r) => setAllVisits(r.data || []))
-                  scanService.getScans().then((r) => setAllClinicScans(r?.data || (Array.isArray(r) ? r : [])))
-                }}
-                title="Refresh visits list"
-                className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 shadow-2xs transition cursor-pointer"
+            {/* Compact Filter Dropdown */}
+            <div className="flex items-center gap-2">
+              <label htmlFor="visits-filter-select" className="text-xs font-medium text-slate-500 whitespace-nowrap">
+                Filter:
+              </label>
+              <select
+                id="visits-filter-select"
+                value={activeFilter}
+                onChange={(e) => handleFilterClick(e.target.value)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 cursor-pointer"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
+                {filterTabs.map((tab) => (
+                  <option key={tab.key} value={tab.key}>
+                    {tab.label} ({tab.count})
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
-
-          {/* Active Filter Banner (if arriving from Dashboard or active filter is selected) */}
-          {activeFilter !== 'all' && (
-            <div className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-teal-50/70 border border-teal-200 text-xs text-teal-900">
-              <div className="flex items-center gap-2">
-                <Filter className="h-3.5 w-3.5 text-teal-600" />
-                <span>
-                  Showing filtered view: <strong>{activeTabMeta.label}</strong> ({filteredVisits.length} appointments match)
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleFilterClick('all')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-teal-300 text-teal-800 hover:bg-teal-100 font-semibold text-[11px] transition cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-                <span>Show All Visits</span>
-              </button>
-            </div>
-          )}
-
-          {/* Filter Pills / Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pt-3 pb-1 border-t border-slate-100 mt-3 no-scrollbar">
-            {filterTabs.map((tab) => {
-              const Icon = tab.icon
-              const isSelected = activeFilter.toLowerCase() === tab.key.toLowerCase()
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => handleFilterClick(tab.key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-teal-700 text-white shadow-2xs'
-                      : 'bg-slate-100/80 hover:bg-slate-200/80 text-slate-700'
-                  }`}
-                >
-                  <Icon className={`h-3.5 w-3.5 ${isSelected ? 'text-white' : tab.color}`} />
-                  <span>{tab.label}</span>
-                  <span
-                    className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      isSelected
-                        ? 'bg-teal-800 text-white'
-                        : 'bg-white text-slate-600 border border-slate-200'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              )
-            })}
           </div>
         </div>
 

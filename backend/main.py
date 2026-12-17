@@ -2144,7 +2144,8 @@ def delete_resource(resource: str, item_id: int):
 
 ALLOWED_IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'}
 ALLOWED_IMAGE_MIME_TYPES = {'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/bmp', 'image/gif'}
-MAX_IMAGE_FILE_SIZE = 15 * 1024 * 1024  # 15 MB
+MAX_IMAGE_FILE_SIZE = 1024 * 1024 * 1024  # 1 GB (1024 MB)
+UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB streaming chunks
 
 
 def _require_clinical_media_role(request: Request):
@@ -2226,20 +2227,33 @@ async def upload_media(
     if content_type and content_type not in ALLOWED_IMAGE_MIME_TYPES and not content_type.startswith('image/'):
         raise HTTPException(status_code=400, detail="Unsupported image MIME type.")
 
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    if len(content) > MAX_IMAGE_FILE_SIZE:
-        raise HTTPException(status_code=400, detail="File size exceeds the 15 MB limit.")
-    if not _is_valid_image_bytes(ext, content):
-        raise HTTPException(status_code=400, detail="Invalid or corrupted image file.")
-
+    file_path = None
+    total_size = 0
     try:
         os.makedirs(UPLOADS_DIR, exist_ok=True)
         stored_name = f"img_{uuid.uuid4().hex}{ext}"
         file_path = os.path.join(UPLOADS_DIR, stored_name)
+
+        first_chunk = await file.read(UPLOAD_CHUNK_SIZE)
+        if not first_chunk:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if not _is_valid_image_bytes(ext, first_chunk):
+            raise HTTPException(status_code=400, detail="Invalid or corrupted image file.")
+
+        total_size = len(first_chunk)
+        if total_size > MAX_IMAGE_FILE_SIZE:
+            raise HTTPException(status_code=400, detail="File size exceeds the 1 GB (1024 MB) limit.")
+
         with open(file_path, "wb") as buffer:
-            buffer.write(content)
+            buffer.write(first_chunk)
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > MAX_IMAGE_FILE_SIZE:
+                    raise HTTPException(status_code=400, detail="File size exceeds the 1 GB (1024 MB) limit.")
+                buffer.write(chunk)
 
         url_path = f"/api/media-files/{stored_name}"
         resolved_mime = content_type if content_type.startswith('image/') else f"image/{ext.lstrip('.')}"
@@ -2258,7 +2272,7 @@ async def upload_media(
                 str(visit_id or '').strip(),
                 original_name,
                 resolved_mime,
-                len(content),
+                total_size,
                 'Uploaded',
                 url_path,
                 '',
@@ -2277,7 +2291,7 @@ async def upload_media(
             "visit_id": str(visit_id or ''),
             "name": original_name,
             "type": resolved_mime,
-            "size": len(content),
+            "size": total_size,
             "status": "Uploaded",
             "url": url_path,
             "source_type": str(source_type or 'local'),
@@ -2285,8 +2299,18 @@ async def upload_media(
             "stored_filename": stored_name,
         }}
     except HTTPException:
+        if file_path and os.path.isfile(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
         raise
     except Exception as e:
+        if file_path and os.path.isfile(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 

@@ -12,7 +12,7 @@ import {
 import { workspaceService } from '../api/workspaceService'
 
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif']
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024 // 15 MB
+const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024 // 1 GB (1024 MB)
 
 // Extensible image source registry: prioritized to local computer uploads;
 // future cloud storage or echocardiography machine adapters can register here.
@@ -40,7 +40,7 @@ function validateImageFile(file) {
     return `"${file.name}" is empty.`
   }
   if (file.size > MAX_FILE_SIZE_BYTES) {
-    return `"${file.name}" exceeds the 15 MB maximum file size.`
+    return `"${file.name}" exceeds the 1 GB (1024 MB) maximum file size.`
   }
   return null
 }
@@ -222,7 +222,7 @@ export default function ReportImagesTab({
               <span>Study Images</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Upload echocardiography images from your local computer for this patient visit. Supported: JPG, JPEG, PNG, WEBP, BMP, GIF (max 15 MB each).
+              Upload echocardiography images from your local computer for this patient visit. Supported: JPG, JPEG, PNG, WEBP, BMP, GIF (max 1 GB / 1024 MB each).
             </p>
           </div>
           <button

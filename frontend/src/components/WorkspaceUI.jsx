@@ -1,5 +1,138 @@
-import { Check, Save } from 'lucide-react'
+import { Check, ChevronDown, Save } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import AddableSelect from './AddableSelect'
+
+function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = false, className = 'field-control', id }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 220 })
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    const handleClickOutside = (e) => {
+      const inTrigger = triggerRef.current && triggerRef.current.contains(e.target)
+      const inMenu = menuRef.current && menuRef.current.contains(e.target)
+      if (!inTrigger && !inMenu) {
+        setIsOpen(false)
+        onBlur?.()
+      }
+    }
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false)
+        onBlur?.()
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [isOpen, onBlur])
+
+  useEffect(() => {
+    if (!isOpen || !triggerRef.current) return
+    const updatePosition = () => {
+      if (!triggerRef.current) return
+      const rect = triggerRef.current.getBoundingClientRect()
+      const spaceBelow = window.innerHeight - rect.bottom
+      const estimatedMenuHeight = 240
+      const openAbove = spaceBelow < estimatedMenuHeight && rect.top > spaceBelow
+      setMenuStyle({
+        top: openAbove ? Math.max(8, rect.top - estimatedMenuHeight - 4) : rect.bottom + 4,
+        left: rect.left,
+        width: rect.width,
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [isOpen])
+
+  return (
+    <div className="relative w-full">
+      <button
+        id={id}
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        onClick={() => !disabled && setIsOpen((prev) => !prev)}
+        className={`${className} flex items-center justify-between gap-2 text-left pr-3 ${
+          disabled ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-80' : 'cursor-pointer'
+        } ${isOpen ? 'border-teal-500 ring-2 ring-teal-500/20' : ''}`}
+        aria-expanded={isOpen}
+        aria-haspopup="listbox"
+      >
+        <span className={`truncate ${value ? 'text-slate-900' : 'text-slate-400'}`}>
+          {value || 'Select'}
+        </span>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+            isOpen ? 'rotate-180 text-teal-600' : ''
+          }`}
+        />
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            style={{
+              position: 'fixed',
+              top: `${menuStyle.top}px`,
+              left: `${menuStyle.left}px`,
+              width: `${menuStyle.width}px`,
+              zIndex: 9999,
+            }}
+            className="rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+          >
+            <div className="max-h-56 overflow-y-auto p-1 text-xs">
+              {value && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange?.('')
+                    setIsOpen(false)
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-500 hover:bg-slate-50 cursor-pointer"
+                >
+                  <span>Select</span>
+                </button>
+              )}
+              {options?.map((option) => {
+                const isSelected = String(option) === String(value)
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => {
+                      onChange?.(option)
+                      setIsOpen(false)
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition cursor-pointer ${
+                      isSelected ? 'bg-teal-50 font-semibold text-teal-800' : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="truncate">{option}</span>
+                    {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-teal-600" />}
+                  </button>
+                )
+              })}
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  )
+}
 
 export function Workspace({ title, description, actions, children }) {
   return (
@@ -94,10 +227,15 @@ export function Field({ label, optionField, addable = false, type = 'text', valu
           className={controlClass}
         />
       ) : type === 'select' ? (
-        <select className={controlClass} disabled={disabled} {...common}>
-          <option value="">Select</option>
-          {options?.map((option) => <option key={option} value={option}>{option}</option>)}
-        </select>
+        <CustomSelect
+          id={id}
+          options={options}
+          value={value ?? ''}
+          onChange={onChange}
+          onBlur={onBlur}
+          disabled={disabled}
+          className={controlClass}
+        />
       ) : type === 'textarea' ? (
         <textarea className={`field-control h-auto py-2 ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''} ${disabled ? 'bg-slate-100 cursor-not-allowed text-slate-500' : ''}`} rows={rows} placeholder={placeholder} disabled={disabled} {...common} />
       ) : type === 'checkbox' ? (

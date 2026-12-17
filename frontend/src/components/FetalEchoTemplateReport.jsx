@@ -288,6 +288,7 @@ export default function FetalEchoTemplateReport({
       group: 'Atrial Dimensions (Length)',
       right: { label: 'Right Atrial Length (mm)', val: resolve('raLength', 'biometry.b_mode.right_atrial_length'), z: resolve('raLengthZScore') },
       left: { label: 'Left Atrial Length (mm)', val: resolve('laLength', 'biometry.b_mode.left_atrial_length'), z: resolve('laLengthZScore') },
+      ratio: { label: 'RA / LA Length Ratio', val: resolve('raLaLengthRatio') },
     },
     {
       group: 'Ventricular Dimensions (Width)',
@@ -299,6 +300,7 @@ export default function FetalEchoTemplateReport({
       group: 'Ventricular Dimensions (Length)',
       right: { label: 'Right Ventricular Length (mm)', val: resolve('rvLength'), z: resolve('rvLengthZScore') },
       left: { label: 'Left Ventricular Length (mm)', val: resolve('lvLength'), z: resolve('lvLengthZScore') },
+      ratio: { label: 'RV / LV Length Ratio', val: resolve('rvLvLengthRatio') },
     },
     {
       group: 'Great Arteries',

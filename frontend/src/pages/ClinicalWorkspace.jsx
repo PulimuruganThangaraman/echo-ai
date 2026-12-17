@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, FileDown, FileText, Mail, Pencil, Plus, Printer, Save, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, FileDown, FileText, Mail, Pencil, Plus, Printer, Save, Sparkles, Trash2, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import SearchableSelect from '../components/SearchableSelect'
@@ -344,8 +344,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const raw = Number(data.raWidth), law = Number(data.laWidth)
       if (raw && law && law > 0) next.raLaRatio = (raw / law).toFixed(2)
 
+      const ral = Number(data.raLength), lal = Number(data.laLength)
+      if (ral && lal && lal > 0) next.raLaLengthRatio = (ral / lal).toFixed(2)
+
       const rvw = Number(data.rvWidth), lvw = Number(data.lvWidth)
       if (rvw && lvw && lvw > 0) next.rvLvRatio = (rvw / lvw).toFixed(2)
+
+      const rvl = Number(data.rvLength), lvl = Number(data.lvLength)
+      if (rvl && lvl && lvl > 0) next.rvLvLengthRatio = (rvl / lvl).toFixed(2)
 
       const mpa = Number(data.mpa), ascAo = Number(data.ascendingAorta)
       if (mpa && ascAo && ascAo > 0) next.mpaAoRatio = (mpa / ascAo).toFixed(2)
@@ -422,7 +428,11 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       updated.reportType = 'Normal'
       updated.abnormal = false
       updated.ambiguity = false
-      updated.impression = 'Fetal Echocardiography did not reveal any abnormality in the structure, function, rate or rhythm of the fetal heart.'
+      updated.headerComments = ''
+      updated.footerComments = ''
+      updated.finalAdditionalComments = ''
+      updated.dopplerComments = ''
+      updated.comments = ''
       return updated
     })
   }
@@ -784,9 +794,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               Scatter Normal
             </button>
           )}
-          <select className="field-control w-44" value={scanType} onChange={(e) => changeType(e.target.value)}>
-            {Object.keys(tabsByType).map((type) => <option key={type}>{type}</option>)}
-          </select>
           <button className="primary-button" onClick={save} disabled={saving}>
             <Save className="h-4 w-4" />
             {saving ? 'Saving…' : 'Save report'}
@@ -1454,6 +1461,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
       label: 'Atrial Dimensions (Length)',
       right: { key: 'raLength', label: 'Right atrial length', unit: 'mm', zKey: 'raLengthZScore' },
       left: { key: 'laLength', label: 'Left atrial length', unit: 'mm', zKey: 'laLengthZScore' },
+      ratio: { key: 'raLaLengthRatio', label: 'RA / LA length ratio' },
     },
     {
       label: 'Ventricular Dimensions (Width)',
@@ -1465,6 +1473,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
       label: 'Ventricular Dimensions (Length)',
       right: { key: 'rvLength', label: 'Right ventricular length', unit: 'mm', zKey: 'rvLengthZScore' },
       left: { key: 'lvLength', label: 'Left ventricular length', unit: 'mm', zKey: 'lvLengthZScore' },
+      ratio: { key: 'rvLvLengthRatio', label: 'RV / LV length ratio' },
     },
     {
       label: 'Great Arteries',
@@ -1881,6 +1890,30 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
   const [templateContent, setTemplateContent] = useState('')
   const [templateError, setTemplateError] = useState('')
   const [savingTemplate, setSavingTemplate] = useState(false)
+  const [openTemplateDropdown, setOpenTemplateDropdown] = useState(null)
+  const impressionDropdownRef = useRef(null)
+  const disclaimerDropdownRef = useRef(null)
+
+  useEffect(() => {
+    if (!openTemplateDropdown) return
+    const handleClickOutside = (event) => {
+      const targetRef = openTemplateDropdown === 'impression' ? impressionDropdownRef : disclaimerDropdownRef
+      if (targetRef.current && !targetRef.current.contains(event.target)) {
+        setOpenTemplateDropdown(null)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpenTemplateDropdown(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [openTemplateDropdown])
 
   useEffect(() => {
     let active = true
@@ -2139,83 +2172,107 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
         </Section>
 
         <Section title="Final Impression & Sign-Off">
-          <div>
+          <div ref={impressionDropdownRef}>
             <div className="field-label">
-              <div className="flex items-center justify-between gap-2">
-                <span className="select-none">
-                  Final impression <span className="text-red-500 font-bold">*</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openCreateTemplateModal('impression')}
-                  title="Save current final impression as reusable template"
-                  aria-label="Add final impression template"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+              <span className="select-none">
+                Final impression <span className="text-red-500 font-bold">*</span>
+              </span>
+              <div className="relative">
+                <textarea
+                  rows={5}
+                  className={`field-control h-auto py-2 pr-16 ${errors.impression ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
+                  placeholder="Comprehensive clinical impression..."
+                  value={data.impression ?? ''}
+                  onChange={(e) => update('impression', e.target.value)}
+                />
+                <div className="absolute right-2 top-2 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openCreateTemplateModal('impression')}
+                    title="Save current final impression as reusable template"
+                    aria-label="Add final impression template"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenTemplateDropdown((prev) => (prev === 'impression' ? null : 'impression'))}
+                    title="Select saved final impression template"
+                    aria-label="Toggle final impression templates"
+                    aria-expanded={openTemplateDropdown === 'impression'}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        openTemplateDropdown === 'impression' ? 'rotate-180 text-teal-600' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {openTemplateDropdown === 'impression' && (
+                  <div className="absolute left-0 right-0 top-full z-30 mt-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                    <div className="mb-1.5 flex items-center justify-between px-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
+                        Saved Final Impression Templates ({impressionTemplates.length})
+                      </span>
+                    </div>
+                    {impressionTemplates.length > 0 ? (
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                        {impressionTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              update('impression', tpl.content)
+                              setOpenTemplateDropdown(null)
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                update('impression', tpl.content)
+                                setOpenTemplateDropdown(null)
+                              }
+                            }}
+                            className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => openEditTemplateModal('impression', tpl, e)}
+                                title="Edit template"
+                                aria-label={`Edit ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteTemplate('impression', tpl.id, e)}
+                                title="Delete template"
+                                aria-label={`Delete ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="px-2 py-2 text-xs text-slate-500">No saved final impression templates yet.</p>
+                    )}
+                  </div>
+                )}
               </div>
-              <textarea
-                rows={5}
-                className={`field-control h-auto py-2 ${errors.impression ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
-                placeholder="Comprehensive clinical impression..."
-                value={data.impression ?? ''}
-                onChange={(e) => update('impression', e.target.value)}
-              />
               {errors.impression && <span className="text-xs text-red-600 font-medium">{errors.impression}</span>}
             </div>
-
-            {impressionTemplates.length > 0 && (
-              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
-                <div className="mb-1.5 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
-                    Saved Final Impression Templates ({impressionTemplates.length})
-                  </span>
-                </div>
-                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                  {impressionTemplates.map((tpl) => (
-                    <div
-                      key={tpl.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => update('impression', tpl.content)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          update('impression', tpl.content)
-                        }
-                      }}
-                      className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => openEditTemplateModal('impression', tpl, e)}
-                          title="Edit template"
-                          aria-label={`Edit ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteTemplate('impression', tpl.id, e)}
-                          title="Delete template"
-                          aria-label={`Delete ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="mt-4">
@@ -2231,82 +2288,106 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             />
           </div>
 
-          <div className="mt-4">
+          <div className="mt-4" ref={disclaimerDropdownRef}>
             <div className="field-label">
-              <div className="flex items-center justify-between gap-2">
-                <span className="select-none">
-                  Disclaimer comments <span className="text-red-500 font-bold">*</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openCreateTemplateModal('disclaimer')}
-                  title="Save current disclaimer as reusable template"
-                  aria-label="Add disclaimer template"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+              <span className="select-none">
+                Disclaimer comments <span className="text-red-500 font-bold">*</span>
+              </span>
+              <div className="relative">
+                <textarea
+                  rows={3}
+                  className={`field-control h-auto py-2 pr-16 ${errors.disclaimer ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
+                  value={data.disclaimer ?? ''}
+                  onChange={(e) => update('disclaimer', e.target.value)}
+                />
+                <div className="absolute right-2 top-2 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openCreateTemplateModal('disclaimer')}
+                    title="Save current disclaimer as reusable template"
+                    aria-label="Add disclaimer template"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenTemplateDropdown((prev) => (prev === 'disclaimer' ? null : 'disclaimer'))}
+                    title="Select saved disclaimer template"
+                    aria-label="Toggle disclaimer templates"
+                    aria-expanded={openTemplateDropdown === 'disclaimer'}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        openTemplateDropdown === 'disclaimer' ? 'rotate-180 text-teal-600' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {openTemplateDropdown === 'disclaimer' && (
+                  <div className="absolute left-0 right-0 top-full z-30 mt-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                    <div className="mb-1.5 flex items-center justify-between px-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
+                        Saved Disclaimer Templates ({disclaimerTemplates.length})
+                      </span>
+                    </div>
+                    {disclaimerTemplates.length > 0 ? (
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                        {disclaimerTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              update('disclaimer', tpl.content)
+                              setOpenTemplateDropdown(null)
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                update('disclaimer', tpl.content)
+                                setOpenTemplateDropdown(null)
+                              }
+                            }}
+                            className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => openEditTemplateModal('disclaimer', tpl, e)}
+                                title="Edit template"
+                                aria-label={`Edit ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteTemplate('disclaimer', tpl.id, e)}
+                                title="Delete template"
+                                aria-label={`Delete ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="px-2 py-2 text-xs text-slate-500">No saved disclaimer templates yet.</p>
+                    )}
+                  </div>
+                )}
               </div>
-              <textarea
-                rows={3}
-                className={`field-control h-auto py-2 ${errors.disclaimer ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
-                value={data.disclaimer ?? ''}
-                onChange={(e) => update('disclaimer', e.target.value)}
-              />
               {errors.disclaimer && <span className="text-xs text-red-600 font-medium">{errors.disclaimer}</span>}
             </div>
-
-            {disclaimerTemplates.length > 0 && (
-              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
-                <div className="mb-1.5 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
-                    Saved Disclaimer Templates ({disclaimerTemplates.length})
-                  </span>
-                </div>
-                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                  {disclaimerTemplates.map((tpl) => (
-                    <div
-                      key={tpl.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => update('disclaimer', tpl.content)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          update('disclaimer', tpl.content)
-                        }
-                      }}
-                      className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => openEditTemplateModal('disclaimer', tpl, e)}
-                          title="Edit template"
-                          aria-label={`Edit ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteTemplate('disclaimer', tpl.id, e)}
-                          title="Delete template"
-                          aria-label={`Delete ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           {templateModalOpen && (

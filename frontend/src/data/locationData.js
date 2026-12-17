@@ -545,7 +545,7 @@ function parseCalendarDate(dateInput) {
   return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
 }
 
-function computeAgeParts(dob, referenceDate = new Date()) {
+export function computeAgeParts(dob, referenceDate = new Date()) {
   const birth = parseCalendarDate(dob)
   const ref = parseCalendarDate(referenceDate) || parseCalendarDate(new Date())
   if (!birth || !ref) return null
@@ -635,6 +635,89 @@ export function formatPatientAge(patientOrAge, referenceDate = null) {
   }
   const str = String(patientOrAge).trim()
   return str ? `${str} Years` : ''
+}
+
+const COUNTRY_PHONE_RULES = {
+  India: { min: 10, max: 10, label: 'India (+91)' },
+  IN: { min: 10, max: 10, label: 'India (+91)' },
+  USA: { min: 10, max: 10 },
+  US: { min: 10, max: 10 },
+  Canada: { min: 10, max: 10 },
+  CA: { min: 10, max: 10 },
+  UK: { min: 10, max: 11 },
+  GB: { min: 10, max: 11 },
+  Australia: { min: 9, max: 10 },
+  AU: { min: 9, max: 10 },
+  Germany: { min: 10, max: 12 },
+  DE: { min: 10, max: 12 },
+  France: { min: 9, max: 10 },
+  FR: { min: 9, max: 10 },
+  UAE: { min: 9, max: 9 },
+  AE: { min: 9, max: 9 },
+  'Saudi Arabia': { min: 9, max: 9 },
+  SA: { min: 9, max: 9 },
+  Singapore: { min: 8, max: 8 },
+  SG: { min: 8, max: 8 },
+  'Sri Lanka': { min: 9, max: 10 },
+  LK: { min: 9, max: 10 },
+  Nepal: { min: 10, max: 10 },
+  NP: { min: 10, max: 10 },
+  Bangladesh: { min: 10, max: 11 },
+  BD: { min: 10, max: 11 },
+  Pakistan: { min: 10, max: 10 },
+  PK: { min: 10, max: 10 },
+  China: { min: 11, max: 11 },
+  CN: { min: 11, max: 11 },
+  Japan: { min: 10, max: 11 },
+  JP: { min: 10, max: 11 },
+  'South Korea': { min: 9, max: 11 },
+  KR: { min: 9, max: 11 },
+  Brazil: { min: 10, max: 11 },
+  BR: { min: 10, max: 11 },
+  'South Africa': { min: 9, max: 10 },
+  ZA: { min: 9, max: 10 },
+  Nigeria: { min: 10, max: 10 },
+  NG: { min: 10, max: 10 },
+  Kenya: { min: 9, max: 10 },
+  KE: { min: 9, max: 10 },
+}
+
+export function getPhoneRuleForCountry(countryName) {
+  const trimmed = String(countryName || '').trim()
+  if (COUNTRY_PHONE_RULES[trimmed]) return COUNTRY_PHONE_RULES[trimmed]
+  const matched = Country.getAllCountries().find(
+    (c) => c.name.toLowerCase() === trimmed.toLowerCase() || c.isoCode.toLowerCase() === trimmed.toLowerCase()
+  )
+  if (matched && COUNTRY_PHONE_RULES[matched.isoCode]) {
+    return COUNTRY_PHONE_RULES[matched.isoCode]
+  }
+  return { min: 6, max: 15 }
+}
+
+export function sanitizePhoneDigits(value, countryName) {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  const rule = getPhoneRuleForCountry(countryName)
+  return digits.slice(0, rule.max || 15)
+}
+
+export function validatePhoneForCountry(value, countryName, dialCode, { required = false, fieldLabel = 'Phone number' } = {}) {
+  const raw = String(value ?? '').trim()
+  if (!raw) {
+    return required ? `${fieldLabel} is required` : ''
+  }
+  if (!/^\d+$/.test(raw)) {
+    return `${fieldLabel} must contain digits only`
+  }
+  const rule = getPhoneRuleForCountry(countryName)
+  const countryLabel = countryName ? `${countryName}${dialCode ? ` (${dialCode})` : ''}` : (dialCode || 'selected country')
+  if (rule.min === rule.max) {
+    if (raw.length !== rule.min) {
+      return `${fieldLabel} must be exactly ${rule.min} digits for ${countryLabel}`
+    }
+  } else if (raw.length < rule.min || raw.length > rule.max) {
+    return `${fieldLabel} must be ${rule.min} to ${rule.max} digits for ${countryLabel}`
+  }
+  return ''
 }
 
 /**

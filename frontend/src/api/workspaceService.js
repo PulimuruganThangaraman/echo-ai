@@ -41,12 +41,24 @@ export const workspaceService = {
   uploadMedia: async (formData, user, onUploadProgress) => {
     const headers = {}
     if (user?.role) headers['X-User-Role'] = user.role
-    return (await api.post('/media-upload', formData, { headers, onUploadProgress })).data
+    return (await api.post('/media-upload', formData, {
+      headers,
+      onUploadProgress,
+      timeout: 0,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+    })).data
   },
   uploadReportImage: async (formData, user, onUploadProgress) => {
     const headers = {}
     if (user?.role) headers['X-User-Role'] = user.role
-    return (await api.post('/report-images', formData, { headers, onUploadProgress })).data
+    return (await api.post('/report-images', formData, {
+      headers,
+      onUploadProgress,
+      timeout: 0,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+    })).data
   },
   getReportImages: async (patientId, visitId, user) => {
     const headers = {}

@@ -1125,14 +1125,14 @@ function EditPatient() {
                       <label className="block text-xs font-medium text-slate-600">
                         Referral Doctor / Institute *
                       </label>
-                      <button
+                      {/* <button
                         type="button"
                         onClick={() => setIsReferralModalOpen(true)}
                         className="text-[11px] font-semibold text-teal-600 hover:text-teal-800 hover:underline"
                         title="Open Referral Doctors & Hospitals manager"
                       >
                         Manage
-                      </button>
+                      </button> */}
                     </div>
                     <div className="flex gap-1.5">
                       <select
