@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Calendar, Clock, FileCheck2, Search } from 'lucide-react'
+import { Calendar, Clock, FileCheck2, FileText, Search } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
-import HeaderActions from '../components/HeaderActions'
+import NotificationDropdown from '../components/NotificationDropdown'
 
-function getGreetingPrefix() {
-  const hour = new Date().getHours()
-  if (hour < 12) return 'Good morning'
-  if (hour < 17) return 'Good afternoon'
-  return 'Good evening'
-}
+const HOME_SCAN_LIMIT = 5
 
 function formatPatientName(patient) {
   if (!patient) return 'Unknown Patient'
@@ -30,6 +25,32 @@ function formatTimeOnly(value) {
   const dt = new Date(value)
   if (Number.isNaN(dt.getTime())) return '—'
   return dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+function parseScanDate(value, isUtc = false) {
+  if (!value) return null
+  let timestamp = typeof value === 'string' ? value.trim().replace(' ', 'T') : value
+  if (
+    isUtc && typeof timestamp === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timestamp) &&
+    !/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)
+  ) {
+    timestamp += 'Z'
+  }
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function getScanDate(scan) {
+  // scan_date is the recorded local scan time; SQLite audit timestamps are UTC.
+  return parseScanDate(scan.scan_date) ||
+    parseScanDate(scan.created_at, true) ||
+    parseScanDate(scan.updated_at, true)
+}
+
+function getScanBookingDate(scan) {
+  // Booking order is based on creation, independent of the scheduled scan or later edits.
+  return parseScanDate(scan.created_at, true) || parseScanDate(scan.scan_date)
 }
 
 function isSameCalendarDay(value, ref = new Date()) {
@@ -90,7 +111,7 @@ export default function HomeOverview() {
 
   const stats = useMemo(() => {
     const now = new Date()
-    const todayScans = scans.filter((s) => isSameCalendarDay(s.created_at || s.updated_at, now))
+    const todayScans = scans.filter((s) => isSameCalendarDay(getScanDate(s), now))
     const activeSet = todayScans.length > 0 ? todayScans : scans
     const doneCount = activeSet.filter((s) => String(s.status || '').toLowerCase() === 'completed').length
     const pendingScans = activeSet.filter((s) => String(s.status || '').toLowerCase() !== 'completed')
@@ -101,27 +122,32 @@ export default function HomeOverview() {
     const upcomingVisits = visits
       .filter((v) => {
         const dt = v.visit_date ? new Date(v.visit_date) : null
-        return dt && !Number.isNaN(dt.getTime()) && dt.getTime() >= now.getTime() - 1000 * 60 * 60 * 12
+        return dt && !Number.isNaN(dt.getTime()) && dt.getTime() >= now.getTime()
       })
       .sort((a, b) => new Date(a.visit_date) - new Date(b.visit_date))
 
-    const nextVisit = upcomingVisits[0] || visits[0] || null
+    const nextVisit = upcomingVisits[0] || null
     const nextPatient = nextVisit ? patientMap.get(String(nextVisit.patient_id)) : null
 
     return {
       pendingLeft: pendingScans.length,
       todayTotal: activeSet.length,
       doneCount,
-      scheduledCount: upcomingVisits.length || visits.length,
+      scheduledCount: upcomingVisits.length,
       nextVisitTime: nextVisit ? formatTimeOnly(nextVisit.visit_date) : null,
+      nextVisitDate: nextVisit && !isSameCalendarDay(nextVisit.visit_date, now)
+        ? new Date(nextVisit.visit_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+        : null,
       nextPatientName: nextPatient ? formatPatientName(nextPatient) : null,
       waitingSignOffCount: waitingSignOff.length,
+      reportsToCompleteCount: waitingSignOff.length,
       urgentCount,
     }
   }, [scans, visits, patientMap])
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
+    const seenPatients = new Set()
     const list = scans.filter((scan) => {
       if (!term) return true
       const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
@@ -130,7 +156,21 @@ export default function HomeOverview() {
       const scanType = String(scan.scan_type || '').toLowerCase()
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
-    return list.slice(0, 4)
+    return list
+      .sort((a, b) => (
+        (getScanBookingDate(b)?.getTime() || 0) -
+        (getScanBookingDate(a)?.getTime() || 0) ||
+        (Number(b.id) || 0) - (Number(a.id) || 0)
+      ))
+      .filter((scan) => {
+        const patient = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
+        const patientId = String(patient?.patient_id || scan.patient_display_id || scan.patient_id || '').trim()
+        if (!patientId) return true
+        if (seenPatients.has(patientId)) return false
+        seenPatients.add(patientId)
+        return true
+      })
+      .slice(0, HOME_SCAN_LIMIT)
   }, [scans, patientMap, searchQuery])
 
   const handleReviewScan = (scan) => {
@@ -157,22 +197,14 @@ export default function HomeOverview() {
   }
 
   return (
-    <div className="w-full shrink-0 rounded-2xl border border-slate-200/70 bg-white px-5 py-6 sm:px-8 sm:py-7 shadow-2xs">
+    <div className="w-full min-w-0 flex-1 shrink-0 bg-white px-5 py-6 sm:px-8 sm:py-7">
       <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
-        <HeaderActions />
+        <NotificationDropdown />
       </div>
 
-      <div className="mx-auto max-w-5xl">
-        {/* Dynamic Time-Based Greeting */}
-        <h1
-          className="text-center text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900"
-          style={{ fontFamily: 'Georgia, Cambria, "Times New Roman", serif' }}
-        >
-          {getGreetingPrefix()}, {currentUser?.name || 'Doctor'}
-        </h1>
-
+      <div className="w-full">
         {/* Wide Search Bar */}
-        <form onSubmit={handleSearchSubmit} className="mx-auto mt-6 max-w-2xl">
+        <form onSubmit={handleSearchSubmit} className="mx-auto max-w-2xl">
           <div className="relative">
             <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -185,8 +217,8 @@ export default function HomeOverview() {
           </div>
         </form>
 
-        {/* Three Summary Cards */}
-        <div className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-3">
+        {/* Summary Cards */}
+        <div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* 1. Pending Scans */}
           <div
             role="button"
@@ -198,11 +230,11 @@ export default function HomeOverview() {
                 navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
               }
             }}
-            className="group cursor-pointer rounded-2xl border border-[#1f6b58]/50 bg-[#eef6f3] p-5 transition hover:border-[#1f6b58] hover:shadow-sm"
+            className="group flex cursor-pointer flex-col rounded-2xl border border-[#1f6b58]/50 bg-[#eef6f3] p-5 transition hover:border-[#1f6b58] hover:shadow-sm"
           >
-            <div className="flex items-center justify-between text-xs font-medium text-slate-700">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-700">
               <span>Pending scans</span>
-              <Clock className="h-4 w-4 text-[#1f6b58]" />
+              <Clock className="h-4 w-4 shrink-0 text-[#1f6b58]" />
             </div>
             <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
               {loading ? '—' : `${stats.pendingLeft} left`}
@@ -210,7 +242,7 @@ export default function HomeOverview() {
             <p className="mt-1 text-xs text-slate-600">
               of {stats.todayTotal} today, {stats.doneCount} already done
             </p>
-            <div className="mt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
               Open worklist →
             </div>
           </div>
@@ -226,26 +258,26 @@ export default function HomeOverview() {
                 navigate('/visits')
               }
             }}
-            className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+            className="group flex cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
           >
-            <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
               <span>Scheduled appointments</span>
-              <Calendar className="h-4 w-4 text-slate-500" />
+              <Calendar className="h-4 w-4 shrink-0 text-slate-500" />
             </div>
             <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
               {loading ? '—' : stats.scheduledCount}
             </div>
             <p className="mt-1 truncate text-xs text-slate-500">
-              {stats.nextVisitTime && stats.nextPatientName
-                ? `Next at ${stats.nextVisitTime}, ${stats.nextPatientName}`
-                : 'View scheduled visits'}
+              {stats.nextVisitTime
+                ? `Next ${stats.nextVisitDate ? `on ${stats.nextVisitDate} at` : 'at'} ${stats.nextVisitTime}${stats.nextPatientName ? `, ${stats.nextPatientName}` : ''}`
+                : 'No upcoming appointments'}
             </p>
-            <div className="mt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
               Open schedule →
             </div>
           </div>
 
-          {/* 3. Waiting for Your Sign-off */}
+          {/* 3. Report Waiting for Signature */}
           <div
             role="button"
             tabIndex={0}
@@ -256,11 +288,11 @@ export default function HomeOverview() {
                 navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
               }
             }}
-            className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+            className="group flex cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
           >
-            <div className="flex items-center justify-between text-xs font-medium text-slate-600">
-              <span>Waiting for your sign-off</span>
-              <FileCheck2 className="h-4 w-4 text-slate-500" />
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+              <span>Report Waiting for Signature</span>
+              <FileCheck2 className="h-4 w-4 shrink-0 text-slate-500" />
             </div>
             <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
               {loading ? '—' : stats.waitingSignOffCount}
@@ -268,8 +300,34 @@ export default function HomeOverview() {
             {/* <p className="mt-1 text-xs font-medium text-rose-700">
               {stats.urgentCount} marked urgent by AI
             </p> */}
-            <div className="mt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
               Start reviewing →
+            </div>
+          </div>
+
+          {/* 4. Report to be Completed */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
+              }
+            }}
+            className="group flex cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+              <span>Report to be Completed</span>
+              <FileText className="h-4 w-4 shrink-0 text-slate-500" />
+            </div>
+            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+              {loading ? '—' : stats.reportsToCompleteCount}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">Unfinished reports</p>
+            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+              Open reports →
             </div>
           </div>
         </div>
@@ -278,7 +336,7 @@ export default function HomeOverview() {
         <div className="mt-9">
           <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
             <h2 className="text-base font-bold text-slate-900">Today&apos;s scans</h2>
-            {scans.length > 4 && (
+            {scans.length > HOME_SCAN_LIMIT && (
               <button
                 type="button"
                 onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports')}
@@ -290,11 +348,13 @@ export default function HomeOverview() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-xs font-medium text-slate-500">
                   <th className="py-3 pr-4 w-24">Time</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Patient ID</th>
                   <th className="py-3 px-4">Patient</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Scan type</th>
                   <th className="py-3 px-4 w-40">Priority</th>
                   <th className="py-3 pl-4 text-right w-28" />
                 </tr>
@@ -309,10 +369,16 @@ export default function HomeOverview() {
                   return (
                     <tr key={scan.id} className="hover:bg-slate-50/60 transition">
                       <td className="py-3.5 pr-4 font-medium text-slate-700 whitespace-nowrap">
-                        {formatTimeOnly(scan.created_at || scan.updated_at)}
+                        {formatTimeOnly(getScanBookingDate(scan))}
+                      </td>
+                      <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
+                        {patient?.patient_id || scan.patient_display_id || '—'}
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-900">
                         {patientName}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                        {scan.scan_type || '—'}
                       </td>
                       <td className="py-3.5 px-4">
                         {isUrgent ? (
@@ -340,7 +406,7 @@ export default function HomeOverview() {
 
                 {!loading && displayedScans.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-xs text-slate-500">
+                    <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
                       No scans found matching your search.
                     </td>
                   </tr>
