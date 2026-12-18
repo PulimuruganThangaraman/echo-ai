@@ -514,3 +514,16 @@
     margin: 12mm 15mm 15mm 15mm;
   }
 }
+
+/* Platform console: panel and dialog entrances. */
+@keyframes pa-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pa-pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pa-slide-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pa-slide-in-left { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.pa-fade-in { animation: pa-fade-in 160ms ease-out; }
+.pa-pop-in { animation: pa-pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.pa-slide-in { animation: pa-slide-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.pa-slide-in-left { animation: pa-slide-in-left 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .pa-fade-in, .pa-pop-in, .pa-slide-in, .pa-slide-in-left { animation: none; }
+}

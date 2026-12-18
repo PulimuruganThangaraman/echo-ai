@@ -1,0 +1,8 @@
+# Tests and local development. Install with:
+#   pip install -r requirements-dev.txt
+-r requirements-multitenant.txt
+pytest>=8.0
+httpx>=0.27
+# Embedded PostgreSQL for tests and local runs (no system install needed).
+# Not needed when TEST_DATABASE_ADMIN_URL points at a PostgreSQL server (e.g. in CI).
+pgserver>=0.1.4

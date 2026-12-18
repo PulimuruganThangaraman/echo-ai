@@ -12,16 +12,23 @@ import re
 import shutil
 import uuid
 
+from app.integration import install_multitenant
+
 app = FastAPI(title="Echo AI Backend", version="1.0.0")
 
-# CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Multi-tenant mode is switched on by DATABASE_URL (PostgreSQL). Without it this
+# server behaves exactly as before.
+MULTI_TENANT = install_multitenant(app)
+
+# CORS middleware (multi-tenant mode installs its own, with explicit origins)
+if not MULTI_TENANT:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 # Use the bundled database locally and a persistent-disk path on Render.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -609,6 +616,8 @@ def init_db():
 
 @app.on_event("startup")
 def startup():
+    if MULTI_TENANT:
+        return  # PostgreSQL mode: the SQLite database is not used, so leave echo.db untouched
     prepare_runtime_storage()
     init_db()
 

@@ -1,5 +1,6 @@
 // Authentication and Role-Based Access Control (RBAC) Service
 import api from './axios'
+import * as session from './session'
 
 export const ROLES = {
   FOUNDER: 'Founder',
@@ -120,6 +121,8 @@ export function setCurrentUser(user, remember = false) {
 }
 
 export function switchRole(targetRole = 'Front desk assistant') {
+  // Multi-tenant mode: roles come from the hospital workspace on the server and cannot be switched here.
+  if (session.isMultiTenant()) return getCurrentUser()
   const wantFrontDesk = isFrontDeskRole(targetRole)
   const wantClinician = isClinicianRole(targetRole)
   const matchedDemo =
@@ -163,6 +166,7 @@ export async function getRoleAccounts() {
     clinician: DEMO_USERS.find((u) => doesUserMatchSelectedRole(u.role, 'clinician')) || null,
     frontdesk: DEMO_USERS.find((u) => doesUserMatchSelectedRole(u.role, 'frontdesk')) || null,
   }
+  if (session.isMultiTenant()) return fallback
   try {
     const res = await api.get('/auth/role-accounts')
     const data = res?.data?.data
@@ -179,8 +183,80 @@ export async function getRoleAccounts() {
   return fallback
 }
 
-export async function loginWithCredentials({ email, password, selectedRole }) {
+function roleMismatchError(selectedRole) {
+  const label =
+    selectedRole === 'frontdesk'
+      ? 'Front Desk Assistant'
+      : selectedRole === 'clinician'
+        ? 'Clinician'
+        : 'Doctor'
+  return new Error(`Selected role (${label}) does not match this account's assigned role.`)
+}
+
+// Multi-tenant sign-in. Returns the display profile, or throws an error with
+// code 'workspace_required' (and the list of hospitals) when the user belongs to several.
+export async function completeWorkspaceLogin(selectedRole) {
+  const user = session.getSessionUser() || {}
+  const ws = session.getWorkspace()
+  if (!ws && !user.platform_role) {
+    const err = new Error('Choose the hospital you want to work in.')
+    err.code = 'workspace_required'
+    err.workspaces = session.getWorkspaces().filter((w) => w.available !== false)
+    if (!err.workspaces.length) {
+      await session.logout()
+      throw new Error('Your account does not have access to an active hospital workspace. Contact your administrator.')
+    }
+    throw err
+  }
+  if (ws && selectedRole && !doesUserMatchSelectedRole(ws.legacy_role, selectedRole)) {
+    await session.logout()
+    throw roleMismatchError(selectedRole)
+  }
+  return {
+    id: user.id,
+    name: user.name,
+    role: ws ? ws.legacy_role : 'Platform Admin',
+    email: user.email,
+    userName: user.email,
+    initials: user.initials,
+    department: ws ? ws.name : 'Echo AI Platform',
+    platformRole: user.platform_role || null,
+  }
+}
+
+export async function selectWorkspace(tenantId, selectedRole) {
+  await session.switchWorkspace(tenantId)
+  return completeWorkspaceLogin(selectedRole)
+}
+
+// Multi-tenant mode only: asks the server to email a reset link. The answer is
+// the same whether or not the account exists.
+export async function requestPasswordReset(email) {
+  const res = await session.authApi.post('/auth/forgot-password', { email: String(email || '').trim().toLowerCase() })
+  return res?.data?.message || 'If that account exists, a reset link has been sent.'
+}
+
+// Multi-tenant mode only: ends the server session (refresh cookie) and clears in-memory tokens.
+export async function signOut() {
+  if (session.isMultiTenant()) await session.logout()
+}
+
+export async function loginWithCredentials({ email, password, selectedRole, mfaCode }) {
   const login = String(email || '').trim().toLowerCase()
+  if ((await session.detectMode()) === 'multi') {
+    let body
+    try {
+      body = await session.login(login, password, mfaCode)
+    } catch (err) {
+      throw new Error(session.errorMessage(err, 'Incorrect email or password.'))
+    }
+    if (body?.mfa_required && !body?.access_token) {
+      const err = new Error('Enter your authentication code to continue.')
+      err.code = 'mfa_required'
+      throw err
+    }
+    return completeWorkspaceLogin(selectedRole)
+  }
   try {
     const res = await api.post('/auth/login', {
       email: login,

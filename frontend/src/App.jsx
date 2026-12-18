@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Navigate, Routes, Route } from 'react-router-dom'
+import { useEffect } from 'react'
+import { BrowserRouter as Router, Navigate, Routes, Route, useNavigate } from 'react-router-dom'
 import Layout from './components/Layout'
 import AccessRestricted from './components/AccessRestricted'
 import Dashboard from './pages/Dashboard'
@@ -24,19 +25,58 @@ import AdultEchoReport from './pages/AdultEchoReport'
 import PediatricEchoReport from './pages/PediatricEchoReport'
 import EchoScan from './pages/EchoScan'
 import Profile from './pages/Profile'
-import { getCurrentUser } from './api/authService'
+import PlatformAdmin from './pages/PlatformAdmin'
+import { AcceptInvitation, ResetPassword } from './pages/AccountLink'
+import { getCurrentUser, signOut } from './api/authService'
+import { getAccessToken, getWorkspace, isMultiTenant, isPlatformAdmin } from './api/session'
+
+function hasStoredUser() {
+  return Boolean(sessionStorage.getItem('echoai_user') || localStorage.getItem('echoai_user'))
+}
 
 function isSignedIn() {
-  return Boolean(
-    sessionStorage.getItem('echoai_user') ||
-    localStorage.getItem('echoai_user') ||
-    localStorage.getItem('echoai_google_access_token'),
-  )
+  // Multi-tenant mode: signed in means the server issued an access token (kept in memory).
+  if (isMultiTenant()) return Boolean(getAccessToken()) && hasStoredUser()
+  return Boolean(hasStoredUser() || localStorage.getItem('echoai_google_access_token'))
+}
+
+// Platform administrators without a hospital workspace use the platform portal only.
+function needsPlatformPortal() {
+  return isMultiTenant() && isPlatformAdmin() && !getWorkspace()
+}
+
+function clearStoredUser() {
+  sessionStorage.removeItem('echoai_user')
+  localStorage.removeItem('echoai_user')
+  localStorage.removeItem('echoai_google_access_token')
+}
+
+// Multi-tenant mode: when the session can no longer be renewed, go back to sign in.
+function SessionWatcher() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const onExpired = () => {
+      clearStoredUser()
+      navigate('/', { replace: true })
+    }
+    window.addEventListener('echoai_session_expired', onExpired)
+    return () => window.removeEventListener('echoai_session_expired', onExpired)
+  }, [navigate])
+  return null
+}
+
+function PlatformPage({ children }) {
+  if (!isSignedIn()) return <Navigate to="/" replace />
+  if (!isMultiTenant() || !isPlatformAdmin()) return <Navigate to="/dashboard" replace />
+  return children
 }
 
 function ProtectedPage({ children }) {
   if (!isSignedIn()) {
     return <Navigate to="/" replace />
+  }
+  if (needsPlatformPortal()) {
+    return <Navigate to="/platform" replace />
   }
 
   return <Layout>{children}</Layout>
@@ -46,6 +86,9 @@ function ProtectedPage({ children }) {
 function ClinicalPage({ children }) {
   if (!isSignedIn()) {
     return <Navigate to="/" replace />
+  }
+  if (needsPlatformPortal()) {
+    return <Navigate to="/platform" replace />
   }
 
   const user = getCurrentUser()
@@ -63,21 +106,27 @@ function ClinicalPage({ children }) {
 function LoginRoute() {
   const searchParams = new URLSearchParams(window.location.search)
   if (searchParams.get('signout') === '1') {
-    sessionStorage.removeItem('echoai_user')
-    localStorage.removeItem('echoai_user')
-    localStorage.removeItem('echoai_google_access_token')
+    clearStoredUser()
+    signOut()
     window.history.replaceState({}, document.title, '/')
     return <Home />
   }
 
-  return isSignedIn() ? <Navigate to="/dashboard" replace /> : <Home />
+  if (!isSignedIn()) return <Home />
+  return <Navigate to={needsPlatformPortal() ? '/platform' : '/dashboard'} replace />
 }
 
 function App() {
   return (
-    <Router>
+    <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <SessionWatcher />
       <Routes>
         <Route path="/" element={<LoginRoute />} />
+        <Route path="/accept-invitation" element={<AcceptInvitation />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/platform/*" element={
+          <PlatformPage><PlatformAdmin /></PlatformPage>
+        } />
         <Route path="/home" element={
           <ProtectedPage><HomeOverview /></ProtectedPage>
         } />

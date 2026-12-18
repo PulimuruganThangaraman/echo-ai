@@ -36,3 +36,10 @@ coverage/
 # Cache
 .cache/
 *.pyc
+
+# Multi-tenant mode: private medical file store, local PostgreSQL data, SQLite WAL files
+backend/storage/
+backend/.pgdata/
+*.db-shm
+*.db-wal
+backend/.env

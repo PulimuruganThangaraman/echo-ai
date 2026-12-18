@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeftRight, Check, ChevronDown, ClipboardList, Shield, Stethoscope } from 'lucide-react'
 import NotificationDropdown from './NotificationDropdown'
 import { getCurrentUser, switchRole } from '../api/authService'
+import { isMultiTenant } from '../api/session'
+import WorkspaceSwitcher from './WorkspaceSwitcher'
 
 const ROLE_SWITCH_OPTIONS = [
   { key: 'Founder', label: 'Doctor', subtitle: 'Dr Shanthi · Full Clinical', icon: Stethoscope },
@@ -84,6 +86,9 @@ export default function HeaderActions() {
 
   return (
     <div className="flex items-center gap-3">
+      {isMultiTenant() ? (
+        <WorkspaceSwitcher />
+      ) : (
       <div className="relative" ref={roleMenuRef}>
         <button
           type="button"
@@ -140,6 +145,7 @@ export default function HeaderActions() {
           </div>
         )}
       </div>
+      )}
 
       <NotificationDropdown />
     </div>

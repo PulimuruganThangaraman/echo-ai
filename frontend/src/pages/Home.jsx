@@ -6,8 +6,13 @@ import {
   DEMO_USERS,
   getRoleAccounts,
   loginWithCredentials,
+  requestPasswordReset,
+  selectWorkspace,
   setCurrentUser,
+  signOut,
 } from '../api/authService'
+import { isMultiTenant } from '../api/session'
+import WorkspacePicker, { MfaCodePrompt } from '../components/login/WorkspacePicker'
 import EchoAILogo from '../components/EchoAILogo'
 import LoginFeatureList from '../components/login/LoginFeatureList'
 import LoginHeader from '../components/login/LoginHeader'
@@ -43,9 +48,12 @@ function Home() {
   const [roleAccounts, setRoleAccounts] = useState({})
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [workspaceChoices, setWorkspaceChoices] = useState(null)
+  const [mfaPending, setMfaPending] = useState(false)
 
   useEffect(() => {
-    Promise.allSettled([scanService.getDashboardStats(), patientService.getPatients()])
+    // Multi-tenant mode: clinical data needs a signed-in hospital user, so there is nothing to warm up yet.
+    if (!isMultiTenant()) Promise.allSettled([scanService.getDashboardStats(), patientService.getPatients()])
     getRoleAccounts().then((accounts) => setRoleAccounts(accounts || {}))
   }, [])
 
@@ -64,6 +72,8 @@ function Home() {
   const handleSelectRole = (roleKey) => {
     setSelectedRole(roleKey)
     setError('')
+    // Multi-tenant mode: every user signs in with their own account; nothing is pre-filled.
+    if (isMultiTenant()) return
 
     const roleAccount = roleAccounts?.[roleKey]
     const demoMatch = DEMO_USERS.find((u) => {
@@ -109,29 +119,98 @@ function Home() {
         password,
         selectedRole,
       })
-
-      setCurrentUser(
-        {
-          id: authenticatedUser.id,
-          name: authenticatedUser.name,
-          role: authenticatedUser.role,
-          email: authenticatedUser.email,
-          userName: authenticatedUser.userName,
-          initials: authenticatedUser.initials,
-          department: authenticatedUser.department,
-        },
-        remember,
-      )
-      navigate('/dashboard', { replace: true })
+      finishSignIn(authenticatedUser)
     } catch (err) {
-      setError(err?.message || 'Incorrect email or password. Please verify your credentials and try again.')
+      if (err?.code === 'workspace_required') {
+        setWorkspaceChoices(err.workspaces || [])
+        setError('')
+      } else if (err?.code === 'mfa_required') {
+        setMfaPending(true)
+        setError('')
+      } else {
+        setError(err?.message || 'Incorrect email or password. Please verify your credentials and try again.')
+      }
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  const handleForgotPassword = () => {
-    setError('Please contact your EchoAI clinic administrator to reset your password.')
+  const handleMfaSubmit = async (code) => {
+    setIsSubmitting(true)
+    setError('')
+    try {
+      const authenticatedUser = await loginWithCredentials({
+        email: email.trim().toLowerCase(),
+        password,
+        selectedRole,
+        mfaCode: code,
+      })
+      setMfaPending(false)
+      finishSignIn(authenticatedUser)
+    } catch (err) {
+      if (err?.code === 'workspace_required') {
+        setMfaPending(false)
+        setWorkspaceChoices(err.workspaces || [])
+      } else {
+        setError(err?.code === 'mfa_required' ? 'That code was not accepted. Try again.' : err?.message || 'Sign-in failed.')
+      }
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleBackToSignIn = async () => {
+    await signOut()
+    setWorkspaceChoices(null)
+    setMfaPending(false)
+    setError('')
+  }
+
+  const handleWorkspaceSelect = async (tenantId) => {
+    setIsSubmitting(true)
+    setError('')
+    try {
+      finishSignIn(await selectWorkspace(tenantId, selectedRole))
+      setWorkspaceChoices(null)
+    } catch (err) {
+      setError(err?.message || 'Could not open this hospital workspace.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const finishSignIn = (authenticatedUser) => {
+    setCurrentUser(
+      {
+        id: authenticatedUser.id,
+        name: authenticatedUser.name,
+        role: authenticatedUser.role,
+        email: authenticatedUser.email,
+        userName: authenticatedUser.userName,
+        initials: authenticatedUser.initials,
+        department: authenticatedUser.department,
+        platformRole: authenticatedUser.platformRole || undefined,
+      },
+      remember,
+    )
+    navigate(authenticatedUser.platformRole ? '/platform' : '/dashboard', { replace: true })
+  }
+
+  const handleForgotPassword = async () => {
+    if (!isMultiTenant()) {
+      setError('Please contact your EchoAI clinic administrator to reset your password.')
+      return
+    }
+    const login = email.trim().toLowerCase()
+    if (!login) {
+      setError('Enter your email address first, then choose "Forgot password?".')
+      return
+    }
+    try {
+      setError(await requestPasswordReset(login))
+    } catch {
+      setError('Could not send a reset link right now. Please try again later.')
+    }
   }
 
   return (
@@ -302,6 +381,22 @@ function Home() {
             <div className="w-full max-w-[490px]">
               <LoginHeader />
 
+              {mfaPending ? (
+                <MfaCodePrompt
+                  error={error}
+                  isSubmitting={isSubmitting}
+                  onSubmit={handleMfaSubmit}
+                  onBack={handleBackToSignIn}
+                />
+              ) : workspaceChoices ? (
+                <WorkspacePicker
+                  workspaces={workspaceChoices}
+                  error={error}
+                  isSubmitting={isSubmitting}
+                  onSelect={handleWorkspaceSelect}
+                  onBack={handleBackToSignIn}
+                />
+              ) : (
               <LoginForm
                 email={email}
                 password={password}
@@ -322,6 +417,7 @@ function Home() {
                 onForgotPassword={handleForgotPassword}
                 onSubmit={handleLogin}
               />
+              )}
             </div>
 
             <ScanCategoryCards />

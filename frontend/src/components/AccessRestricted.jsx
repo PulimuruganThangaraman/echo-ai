@@ -1,6 +1,7 @@
 import { ShieldAlert, UserPlus, Users, Calendar, ArrowRight, RefreshCw } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { getCurrentUser, switchRole } from '../api/authService'
+import { isMultiTenant } from '../api/session'
 
 export default function AccessRestricted({ title = 'Clinical Workspace Restricted', message }) {
   const navigate = useNavigate()
@@ -74,6 +75,7 @@ export default function AccessRestricted({ title = 'Clinical Workspace Restricte
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
 
+          {!isMultiTenant() && (
           <button
             type="button"
             onClick={handleSwitchToDoctor}
@@ -83,6 +85,7 @@ export default function AccessRestricted({ title = 'Clinical Workspace Restricte
             <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
             <span>Switch to Doctor View</span>
           </button>
+          )}
         </div>
       </div>
     </div>

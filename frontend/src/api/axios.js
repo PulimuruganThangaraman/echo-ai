@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { getAccessToken, isMultiTenant, refresh } from './session';
 
 function getApiBaseUrl() {
   const raw = (import.meta.env.VITE_API_URL || '').trim();
@@ -29,6 +30,11 @@ api.interceptors.request.use(
     if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
       delete config.headers['Content-Type'];
     }
+    // Multi-tenant mode: the hospital workspace comes from the access token.
+    const token = getAccessToken();
+    if (token && config.headers) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
     return config;
   },
   (error) => {
@@ -41,7 +47,19 @@ api.interceptors.response.use(
   (response) => {
     return response;
   },
-  (error) => {
+  async (error) => {
+    const original = error?.config;
+    // Multi-tenant mode: an expired access token is renewed once from the refresh cookie.
+    // Requests made before sign-in (no token) are simply rejected.
+    if (isMultiTenant() && error?.response?.status === 401 && original && !original._retried && getAccessToken()) {
+      original._retried = true;
+      try {
+        await refresh();
+        return api(original);
+      } catch {
+        window.dispatchEvent(new Event('echoai_session_expired'));
+      }
+    }
     return Promise.reject(error);
   }
 );

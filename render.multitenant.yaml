@@ -1,0 +1,101 @@
+# Render blueprint for the MULTI-TENANT deployment. Separate from render.yaml, which keeps
+# deploying the existing single-tenant SQLite app. Not applied automatically: create a new
+# Blueprint in Render pointing at this file when you are ready. NOT YET DEPLOYED OR TESTED ON RENDER.
+#
+# After the first deploy:
+#   1. Set FRONTEND_URL / ALLOWED_ORIGINS / DATA_ENCRYPTION_KEY (marked sync: false) in the dashboard.
+#   2. In the frontend service, replace BACKEND_HOST in the /api rewrite with the backend's URL.
+#   3. Create the first platform admin from the backend's Shell:
+#        python scripts/create_super_admin.py --email you@example.com --name "Your Name"
+#   4. Optional legacy import (dry run first):
+#        python scripts/migrate_legacy_sqlite.py --sqlite /path/to/echo.db --tenant-id <uuid>
+databases:
+  - name: echoai-mt-db
+    databaseName: echoai
+    plan: basic-256mb
+    region: singapore
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: echoai-mt-backend
+    runtime: python
+    rootDir: backend
+    plan: starter
+    region: singapore
+    buildCommand: pip install -r requirements-multitenant.txt
+    # Additive schema migrations only; never a downgrade. Review new migrations before deploying.
+    preDeployCommand: alembic upgrade head
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: echoai-mt-db
+          property: connectionString
+      # Recommended: a separate LOGIN role that is only a member of echoai_app for DATABASE_URL,
+      # and the owner connection here for migrations. See MULTI_TENANT_IMPLEMENTATION.md.
+      - key: MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: echoai-mt-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: STORAGE_BACKEND
+        value: local
+      - key: STORAGE_LOCAL_ROOT
+        value: /var/data/storage
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+    disk:
+      name: echoai-mt-files
+      mountPath: /var/data
+      sizeGB: 5
+
+  - type: web
+    name: echoai-mt-frontend
+    runtime: static
+    rootDir: frontend
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeployTrigger: "off"
+    # VITE_API_URL is left unset so the app calls /api on its own origin; the rewrite below
+    # forwards it to the backend. Same origin keeps the HttpOnly refresh cookie first-party
+    # (frontend and backend on two *.onrender.com hosts would be cross-site).
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://BACKEND_HOST/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer

@@ -1,0 +1,57 @@
+# Local multi-tenant stack: PostgreSQL 16 + backend in multi-tenant mode.
+# Development only - the passwords and keys below are placeholders, not for any real deployment.
+#
+#   docker compose -f docker-compose.multitenant.yml up -d db
+#   docker compose -f docker-compose.multitenant.yml run --rm migrate
+#   docker compose -f docker-compose.multitenant.yml up -d backend
+#   docker compose -f docker-compose.multitenant.yml run --rm backend python scripts/create_super_admin.py --email admin@example.com --name "Platform Admin"
+#   cd frontend && npm run dev      # Vite proxies /api to http://127.0.0.1:8002
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: echoai
+      POSTGRES_USER: echoai_owner
+      POSTGRES_PASSWORD: dev-only-owner-password
+    ports:
+      - "5433:5432"
+    volumes:
+      - echoai-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U echoai_owner -d echoai"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.multitenant
+    command: ["alembic", "upgrade", "head"]
+    environment: &backend-env
+      DATABASE_URL: postgresql://echoai_owner:dev-only-owner-password@db:5432/echoai
+      ENVIRONMENT: development
+      FRONTEND_URL: http://127.0.0.1:3000
+      ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["tools"]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.multitenant
+    environment:
+      <<: *backend-env
+      PORT: "8002"
+    ports:
+      - "8002:8002"
+    volumes:
+      - echoai-storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  echoai-pg:
+  echoai-storage:
