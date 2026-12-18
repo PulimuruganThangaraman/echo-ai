@@ -397,6 +397,11 @@
    PRINT MEDIA RULES - ZERO POLLUTION, CLEAN A4 CLINICAL PRINTS
    ========================================================================== */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
   /* 1. HIDE ALL APPLICATION NAVIGATION, HEADER, SIDEBAR, BUTTONS & FORMS */
   .no-print,
   .no-print *,
@@ -434,6 +439,10 @@
     font-size: 10pt !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  body {
+    padding: 10mm 12mm 12mm 12mm !important;
   }
 
   /* 3. NEUTRALIZE SCREEN FLEXBOX / FULLSCREEN WRAPPERS */

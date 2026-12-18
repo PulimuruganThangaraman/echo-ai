@@ -452,10 +452,10 @@ export default function FetalEchoTemplateReport({
         {/* PATIENT & PREGNANCY INFORMATION BOX */}
         {(patientName || resolvedPatientId || ageSex || visitNo || visitDate || referredBy || lmpDate || edd || ga || fetusInfo || indication) && (
           <div className="mb-8 rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5 text-xs sm:text-sm">
+            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 print:items-start gap-x-8 print:gap-x-6 gap-y-2.5 text-xs sm:text-sm print:text-xs">
               {/* Left Column: Patient & Visit */}
               {(patientName || resolvedPatientId || ageSex || visitNo || visitDate || referredBy) && (
-                <div className="space-y-1.5 border-b md:border-b-0 md:border-r border-slate-200 pb-3 md:pb-0 md:pr-6">
+                <div className="space-y-1.5 border-b md:border-b-0 md:border-r print:border-b-0 print:border-r border-slate-200 pb-3 md:pb-0 md:pr-6 print:pb-0 print:pr-5">
                   <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
                     Patient & Visit Identification
                   </div>
@@ -1212,11 +1212,12 @@ export default function FetalEchoTemplateReport({
         @media print {
           @page {
             size: A4 portrait;
-            margin: 10mm 12mm 12mm 12mm;
+            margin: 0;
           }
           body {
             background: white !important;
             color: black !important;
+            padding: 10mm 12mm 12mm 12mm !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
