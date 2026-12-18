@@ -36,7 +36,17 @@ export const scanService = {
     return response.data;
   },
 
-  deleteScan: async (id) => {
+  updateScanPriority: async (id, priority, role) => {
+    const response = await api.patch(
+      `/scans/${id}/priority`,
+      { priority, role },
+      { headers: { 'x-user-role': role || '' } }
+    );
+    invalidateDashboardStats();
+    return response.data;
+  },
+
+    deleteScan: async (id) => {
     const response = await api.delete(`/scans/${id}`);
     invalidateDashboardStats();
     return response.data;

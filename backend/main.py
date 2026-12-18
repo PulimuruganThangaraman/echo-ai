@@ -290,6 +290,12 @@ def init_db():
         'typedBy': 'TEXT',
         'reviewedBy': 'TEXT',
         'icdCode': 'TEXT',
+        # Manual triage priority ('normal' | 'urgent'); NULL means not set yet,
+        # in which case the UI falls back to the AI abnormal flag.
+        'priority': 'TEXT',
+        # Role group that last set priority ('doctor' | 'frontdesk'). Once a
+        # doctor sets it, front desk can no longer change it.
+        'priority_set_by': 'TEXT',
     }
     existing_scan_columns = {
         row[1] for row in c.execute('PRAGMA table_info(scans)').fetchall()
@@ -1419,6 +1425,43 @@ def update_scan(scan_id: int, data: dict):
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=scan_id,
         scan_type=data.get('scan_type') or 'Echo', status=data.get('status') or '',
         abnormal=bool(data.get('abnormal')), is_new=False,
+    )
+    conn.commit()
+    updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": _map_scan_row(updated)}
+
+
+@app.patch('/api/scans/{scan_id}/priority')
+def update_scan_priority(scan_id: int, data: dict, request: Request):
+    caller_role = (
+        data.get('role')
+        or request.headers.get('x-user-role')
+        or ''
+    )
+    priority = str(data.get('priority') or '').strip().lower()
+    if priority not in ('normal', 'urgent'):
+        raise HTTPException(status_code=400, detail="Priority must be 'normal' or 'urgent'.")
+
+    if has_clinical_access(caller_role):
+        set_by = 'doctor'
+    elif is_frontdesk_role(caller_role):
+        set_by = 'frontdesk'
+    else:
+        raise HTTPException(status_code=403, detail="Only doctors and front desk can change priority.")
+
+    conn = get_db()
+    scan = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    if not scan:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Scan not found")
+    if set_by == 'frontdesk' and (dict(scan).get('priority_set_by') or '') == 'doctor':
+        conn.close()
+        raise HTTPException(status_code=403, detail="Priority was set by a doctor and can no longer be changed by front desk.")
+
+    conn.execute(
+        'UPDATE scans SET priority = ?, priority_set_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        (priority, set_by, scan_id),
     )
     conn.commit()
     updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
