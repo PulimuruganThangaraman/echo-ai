@@ -6,7 +6,38 @@ from pydantic import BaseModel, ConfigDict
 from typing import Optional, List, Any, Dict
 import sqlite3
 import json
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timezone, timedelta
+try:
+    from zoneinfo import ZoneInfo
+    IST_TZ = ZoneInfo("Asia/Kolkata")
+except Exception:
+    IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _validate_not_past_ist_date(visit_date_raw):
+    if not visit_date_raw:
+        return
+    raw_str = str(visit_date_raw).strip()
+    if not raw_str:
+        return
+    parsed_date = None
+    if "T" in raw_str and (raw_str.endswith("Z") or "+" in raw_str[10:] or "-" in raw_str[10:]):
+        try:
+            dt = datetime.fromisoformat(raw_str.replace("Z", "+00:00"))
+            parsed_date = dt.astimezone(IST_TZ).date()
+        except ValueError:
+            parsed_date = None
+    if parsed_date is None:
+        try:
+            parsed_date = date.fromisoformat(raw_str[:10])
+        except ValueError:
+            return
+    today_ist = datetime.now(IST_TZ).date()
+    if parsed_date < today_ist:
+        raise HTTPException(
+            status_code=400,
+            detail="Appointment date cannot be in the past (Asia/Kolkata)."
+        )
 import os
 import re
 import shutil
@@ -842,7 +873,7 @@ def _compute_next_patient_id(conn):
             except ValueError:
                 pass
 
-    next_seq = max(configured_next, max_seq + 1)
+    next_seq = max_seq + 1 if max_seq > 0 else configured_next
     while True:
         candidate = f"{prefix}{str(next_seq).zfill(pad_len)}"
         exists = conn.execute(
@@ -1368,8 +1399,7 @@ def convert_to_registered_patient(patient_id: str):
             m = re.match(rf'^{re.escape(prefix)}(\d+)$', str(new_patient_id).strip(), re.IGNORECASE)
             if m:
                 assigned_seq = int(m.group(1))
-                next_val = max(int(setting['next_number'] or 1), assigned_seq + 1)
-                conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
+                conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (assigned_seq + 1,))
             else:
                 next_val = max(int(setting['next_number'] or 1) + 1, seq_num + 1)
                 conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
@@ -1466,7 +1496,7 @@ def revert_to_unregistered_patient(patient_id: str, request: Request = None):
                 detail="Cannot revert: multiple appointments are linked to this registered patient ID.",
             )
 
-        # Revert status and clear patient_id (settings.next_number is preserved so old_pid is not reused)
+        # Revert status and clear patient_id, then sync settings.next_number to the actual next available sequence
         cursor.execute(
             "UPDATE patients SET patient_id = NULL, registration_status = 'pending', converted_from_pending = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (existing['id'],),
@@ -1475,6 +1505,8 @@ def revert_to_unregistered_patient(patient_id: str, request: Request = None):
             'UPDATE scans SET patient_display_id = NULL WHERE patient_id = ?',
             (existing['id'],),
         )
+        _, next_seq_after_revert, _, _, _ = _compute_next_patient_id(conn)
+        cursor.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_seq_after_revert,))
 
         caller_role = (request.headers.get('x-user-role') if request else '') or 'front_desk'
         caller_name = (request.headers.get('x-user-name') if request else '') or 'Front Desk / Staff'
@@ -1527,7 +1559,8 @@ def add_visit(patient_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
     
-    visit_date = data.get('visit_date') or datetime.now().isoformat()
+    visit_date = data.get('visit_date') or datetime.now(IST_TZ).isoformat()
+    _validate_not_past_ist_date(visit_date)
     scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
     visit_type = scan_type
     report_template = data.get('report_template', 'Standard Echo Report')
@@ -1613,6 +1646,9 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
     
+    if data.get('visit_date'):
+        _validate_not_past_ist_date(data.get('visit_date'))
+
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
     scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
     report_template = data.get('report_template', 'Standard Echo Report')
@@ -1676,6 +1712,9 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
 def delete_visit(patient_id: int, visit_id: int):
     conn = get_db()
     cursor = conn.cursor()
+    if data.get('visit_date'):
+        _validate_not_past_ist_date(data.get('visit_date'))
+
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
     pname = _patient_display_name(conn, patient_id)
     scan_type = (existing_visit['scan_type'] or 'Echo') if existing_visit else 'Echo'

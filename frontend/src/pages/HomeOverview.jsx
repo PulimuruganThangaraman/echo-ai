@@ -355,7 +355,7 @@ export default function HomeOverview() {
               <Clock className="h-4 w-4 shrink-0 text-slate-500" />
             </div>
             <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
-              {loading ? '—' : `${stats.pendingLeft} left`}
+              {loading ? '—' : stats.pendingLeft}
             </div>
             <p className="mt-1 text-xs text-slate-500">
               of {stats.todayTotal} today, {stats.doneCount} already done

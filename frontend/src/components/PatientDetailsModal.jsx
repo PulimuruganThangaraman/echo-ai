@@ -3,13 +3,11 @@ import {
   Calendar,
   CalendarCheck,
   CreditCard,
-  Edit3,
   FileText,
   FolderOpen,
   HeartPulse,
   History,
   MapPin,
-  Printer,
   Receipt,
   ShieldCheck,
   StickyNote,
@@ -180,15 +178,6 @@ export default function PatientDetailsModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-              title="Print patient details"
-            >
-              <Printer className="h-3.5 w-3.5 text-slate-500" />
-              <span>Print</span>
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
               aria-label="Close patient details"
@@ -227,57 +216,36 @@ export default function PatientDetailsModal({
           <div className="min-w-0 flex-1 overflow-y-auto bg-[#f8fafb] p-4 sm:p-5 space-y-4">
             {/* Patient Summary Banner */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="flex items-start sm:items-center gap-3.5">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#e9f3f0] text-[#1f6b58] border border-[#cde3db]">
-                    <User className="h-6 w-6" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">{fullName}</h3>
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                          genderLabel === 'Female'
-                            ? 'bg-rose-50 text-rose-700 border-rose-200'
-                            : genderLabel === 'Male'
-                              ? 'bg-sky-50 text-sky-700 border-sky-200'
-                              : 'bg-slate-100 text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        {genderLabel}
-                      </span>
-                      <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {dynamicAge}
-                      </span>
-                      <span className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
-                        {p.blood_group || 'Blood: —'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Patient ID: <strong className="text-slate-800">{patientIdCode}</strong>
-                      <span className="mx-2 text-slate-300">|</span>
-                      Registered: <strong className="text-slate-700">{formatDisplayDateTime(registrationRaw)}</strong>
-                    </p>
-                  </div>
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#e9f3f0] text-[#1f6b58] border border-[#cde3db]">
+                  <User className="h-6 w-6" />
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onEditPatient?.(p.id || visitRecord.patient_id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-                  >
-                    <Edit3 className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Edit</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onScheduleAppointment?.(p.id || visitRecord.patient_id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-4 py-2 text-xs font-semibold text-white shadow-2xs transition cursor-pointer"
-                  >
-                    <CalendarCheck className="h-3.5 w-3.5" />
-                    <span>Schedule Appointment</span>
-                  </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">{fullName}</h3>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                        genderLabel === 'Female'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : genderLabel === 'Male'
+                            ? 'bg-sky-50 text-sky-700 border-sky-200'
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {genderLabel}
+                    </span>
+                    <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                      {dynamicAge}
+                    </span>
+                    <span className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
+                      {p.blood_group || 'Blood: —'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Patient ID: <strong className="text-slate-800">{patientIdCode}</strong>
+                    <span className="mx-2 text-slate-300">|</span>
+                    Registered: <strong className="text-slate-700">{formatDisplayDateTime(registrationRaw)}</strong>
+                  </p>
                 </div>
               </div>
             </div>
