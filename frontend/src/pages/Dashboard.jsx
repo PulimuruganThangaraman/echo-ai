@@ -24,6 +24,8 @@ import { scanService } from '../api/scanService'
 import { patientService } from '../api/patientService'
 import { getCurrentUser } from '../api/authService'
 import { formatPatientAge } from '../data/locationData'
+import { formatISTDate, formatISTTime, parseTimestamp } from '../utils/dateTime'
+import { resolvePatientDisplayId } from '../utils/patientId'
 
 const scanRoutes = {
   'Adult Echo': '/adult-echo-report',
@@ -86,11 +88,11 @@ const formatDemographics = (patient) => {
 }
 
 const formatScanDate = (value) => {
-  const date = value ? new Date(value) : null
-  if (!date || Number.isNaN(date.getTime())) return { dateTime: 'Date not recorded', timeStr: '—', rawDate: null }
+  const { date } = parseTimestamp(value)
+  if (!date) return { dateTime: 'Date not recorded', timeStr: '—', rawDate: null }
   return {
-    dateTime: date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-    timeStr: date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase(),
+    dateTime: formatISTDate(value),
+    timeStr: formatISTTime(value).toLowerCase(),
     rawDate: date,
   }
 }
@@ -174,7 +176,7 @@ export default function Dashboard() {
               patientId: patient?.id || scan.patient_id || scan.patient_display_id,
               visitId: scan.visit_id,
               patientName,
-              patientCode: patient?.patient_id || scan.patient_display_id || `PAT${scan.patient_id}`,
+              patientCode: resolvePatientDisplayId(patient, scan),
               demographics: formatDemographics(patient),
               initials,
               scanType: scan.scan_type || 'Echo',
@@ -194,91 +196,70 @@ export default function Dashboard() {
       .finally(() => setIsLoadingScans(false))
   }, [])
 
-  // 8 Card Stat Section Config matching exact design mockup
+  // 8 KPI Cards (Design 1 – Clean Cards)
   const statCards = [
     {
-      title: 'TOTAL PATIENTS',
+      title: 'Total Patients',
       value: stats.total_patients,
       change: '↑ 12 this week',
       isPositive: true,
       icon: Users,
-      iconBg: 'bg-[#10b981]', // emerald green
-      strokeColor: '#10b981',
-      path: 'M0,22 Q15,28 30,18 T60,20 T90,12 T120,6',
       link: '/patients',
     },
     {
-      title: 'TOTAL SCANS',
+      title: 'Total Scans',
       value: stats.total_scans,
       change: '↑ 18 this week',
       isPositive: true,
       icon: Activity,
-      iconBg: 'bg-[#3b82f6]', // blue
-      strokeColor: '#3b82f6',
-      path: 'M0,24 Q15,20 30,22 T60,14 T90,16 T120,5',
       link: '/visits?filter=scans',
     },
     {
-      title: 'TOTAL VISITS',
+      title: 'Total Visits',
       value: stats.total_visits,
       change: '↑ 14 this week',
       isPositive: true,
       icon: CalendarCheck,
-      iconBg: 'bg-[#8b5cf6]', // purple
-      strokeColor: '#8b5cf6',
-      path: 'M0,20 Q15,24 30,16 T60,22 T90,10 T120,8',
       link: '/visits?filter=all',
     },
     {
-      title: "TODAY'S VISITS",
+      title: "Today's Visits",
       value: stats.todays_visits,
-      change: '~ Same as yesterday',
+      change: 'Same as yesterday',
       isPositive: false,
       icon: Clock,
-      iconBg: 'bg-[#f97316]', // orange
-      strokeColor: '#f97316',
-      path: 'M0,22 Q15,18 30,24 T60,16 T90,20 T120,12',
       link: '/visits?filter=today',
     },
     {
-      title: 'UPCOMING VISITS',
+      title: 'Upcoming Visits',
       value: stats.upcoming_visits,
       change: 'Scheduled',
       isPositive: false,
-      isScheduled: true,
       icon: Calendar,
-      iconBg: 'bg-[#0284c7]', // cyan/blue
-      strokeColor: '#0284c7',
       link: '/visits?filter=upcoming',
     },
     {
-      title: 'ADULT ECHO',
+      title: 'Adult Echo',
       value: stats.adult_echo,
       change: '↑ 10 this week',
       isPositive: true,
       icon: Heart,
-      iconBg: 'bg-[#7c3aed]', // purple
-      strokeColor: '#7c3aed',
       link: '/visits?filter=Adult Echo',
     },
     {
-      title: 'FETAL ECHO',
+      title: 'Fetal Echo',
       value: stats.fetal_echo,
       change: '↑ 4 this week',
       isPositive: true,
       icon: Baby,
-      iconBg: 'bg-[#ec4899]', // pink
-      strokeColor: '#ec4899',
       link: '/visits?filter=Fetal Echo',
     },
     {
-      title: 'PEDIATRIC ECHO',
+      title: 'Pediatric Echo',
       value: stats.pediatric_echo,
       change: '↑ 6 this week',
       isPositive: true,
       icon: Smile,
-      iconBg: 'bg-[#f97316]', // orange
-      strokeColor: '#f97316',
       link: '/visits?filter=Pediatric Echo',
     },
   ]
@@ -387,63 +368,41 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-5 select-none">
-      {/* 8 Stat Cards Grid (4 columns x 2 rows) */}
+      {/* 8 Clean KPI Cards Grid (4 columns x 2 rows) */}
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
         {statCards.map((card) => {
           const Icon = card.icon
           return (
             <div
               key={card.title}
+              tabIndex={0}
+              role="button"
               onClick={() => navigate(card.link)}
-              title={`Click to filter ${card.title} in Appointments & Visits`}
-              className="group relative cursor-pointer overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-all duration-200 hover:shadow-md hover:border-teal-400 hover:-translate-y-0.5"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  navigate(card.link)
+                }
+              }}
+              title={`View ${card.title}`}
+              className="flex h-full cursor-pointer items-center gap-4 rounded-2xl border border-slate-200/85 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-[#0b7a53]/45 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b7a53]"
             >
-              <div className="flex items-center justify-between">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-3">
-                    <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-2xs ${card.iconBg}`}>
-                      <Icon className="h-4.5 w-4.5" />
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">{card.title}</p>
-                      <h3 className="text-2xl font-bold tracking-tight text-slate-900 leading-none mt-1">{card.value}</h3>
-                    </div>
-                  </div>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#eaf5f0] text-[#1f6b58]">
+                <Icon className="h-5 w-5" />
+              </div>
 
-                  <div className="pt-2 text-xs flex items-center justify-between">
-                    {card.isPositive ? (
-                      <span className="font-semibold text-emerald-600">
-                        {card.change}
-                      </span>
-                    ) : card.isScheduled ? (
-                      <span className="font-semibold text-blue-500">
-                        {card.change}
-                      </span>
-                    ) : (
-                      <span className="font-medium text-slate-400">
-                        {card.change}
-                      </span>
-                    )}
-                    <span className="opacity-0 group-hover:opacity-100 text-[10px] font-bold text-teal-600 flex items-center gap-0.5 transition-opacity duration-150">
-                      View →
-                    </span>
-                  </div>
-                </div>
-
-                {/* Sparkline Graphic (for first 4 cards) */}
-                {card.path && (
-                  <div className="w-16 h-8 flex items-center justify-end opacity-80 group-hover:opacity-100 transition-opacity">
-                    <svg className="w-full h-full overflow-visible" viewBox="0 0 120 30">
-                      <path
-                        d={card.path}
-                        fill="none"
-                        stroke={card.strokeColor}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                  </div>
-                )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-slate-600 truncate">{card.title}</p>
+                <h3 className="mt-1 text-2xl sm:text-[26px] font-bold tracking-tight text-[#0f172a] leading-none">
+                  {card.value}
+                </h3>
+                <p
+                  className={`mt-1.5 text-xs truncate ${
+                    card.isPositive ? 'font-semibold text-[#0b7a53]' : 'font-medium text-slate-500'
+                  }`}
+                >
+                  {card.change}
+                </p>
               </div>
             </div>
           )
@@ -451,7 +410,7 @@ export default function Dashboard() {
       </div>
 
       {/* Top 10 Recent Scans Main Section */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+      <div className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
         {/* Section Header & Toolbar */}
         <div className="flex flex-col gap-4 border-b border-slate-200/80 p-4 lg:flex-row lg:items-center lg:justify-between bg-white">
           <div>

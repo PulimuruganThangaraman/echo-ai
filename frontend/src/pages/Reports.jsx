@@ -13,6 +13,7 @@ import {
   ChevronsRight,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
+import { resolvePatientDisplayId } from '../utils/patientId'
 import { scanService } from '../api/scanService'
 
 export default function Reports() {
@@ -194,7 +195,7 @@ export default function Reports() {
                   <tr key={report.id} className="hover:bg-slate-50 transition cursor-pointer" onClick={() => openReport(report)}>
                     <td className="px-4 py-3.5 font-medium text-slate-900">
                       <div>{name}</div>
-                      <div className="text-xs text-slate-500">{p.patient_id || report.patient_display_id}</div>
+                      <div className="text-xs text-slate-500">{resolvePatientDisplayId(p, report)}</div>
                     </td>
                     <td className="px-4 py-3.5">
                       <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold border ${

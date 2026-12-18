@@ -1,51 +1,142 @@
-import { useState, useEffect } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
 import Sidebar from './Sidebar'
-import HeaderActions from './HeaderActions'
-import { getCurrentUser } from '../api/authService'
+import NotificationDropdown from './NotificationDropdown'
+
+const ROUTE_LABELS = {
+  home: 'Home',
+  dashboard: 'Dashboard',
+  visits: 'Appointment',
+  patients: 'Patients',
+  'new-patient': 'New Patient',
+  reports: 'Reports',
+  settings: 'Settings',
+  profile: 'Profile',
+  notifications: 'Notifications',
+  search: 'Search',
+  analytics: 'Analytics',
+  administration: 'Administration',
+  images: 'Images',
+  'echo-studies': 'Report',
+  'echo-scan': 'Echo Scan',
+  'adult-echo-report': 'Adult Echo Report',
+  'fetal-echo-report': 'Fetal Echo Report',
+  'pediatric-echo-report': 'Pediatric Echo Report',
+  'referral-doctors': 'Referral Doctors',
+}
+
+function formatSegmentLabel(segment) {
+  if (!segment) return ''
+  if (ROUTE_LABELS[segment]) return ROUTE_LABELS[segment]
+  return segment
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+function buildBreadcrumbs(pathname, search) {
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.length === 0 || (segments.length === 1 && segments[0] === 'home')) {
+    return [{ label: 'Home', to: '/home' }]
+  }
+
+  const params = new URLSearchParams(search || '')
+  const crumbs = [{ label: 'Home', to: '/home' }]
+  const first = segments[0]
+
+  // Special route mappings for nested/contextual workflows
+  if (first === 'new-patient') {
+    crumbs.push({ label: 'Patients', to: '/patients' })
+    crumbs.push({ label: 'New Patient' })
+    return crumbs
+  }
+
+  if (first === 'patients') {
+    crumbs.push({ label: 'Patients', to: '/patients' })
+    if (segments[1] === 'new') {
+      crumbs.push({ label: 'New Patient' })
+    } else if (segments[1]) {
+      crumbs.push({ label: 'Patient Details' })
+    }
+    return crumbs
+  }
+
+  if (first === 'echo-studies') {
+    const openedFromAppointment = Boolean(params.get('visit')) || params.get('from') === 'appointment'
+    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: '/visits' } : { label: 'Reports', to: '/reports' })
+    crumbs.push({ label: 'Report' })
+    return crumbs
+  }
+
+  if (
+    first === 'adult-echo-report' ||
+    first === 'fetal-echo-report' ||
+    first === 'pediatric-echo-report'
+  ) {
+    const openedFromAppointment = Boolean(params.get('visit')) || params.get('from') === 'appointment'
+    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: '/visits' } : { label: 'Reports', to: '/reports' })
+    crumbs.push({ label: formatSegmentLabel(first) })
+    return crumbs
+  }
+
+  if (first === 'referral-doctors') {
+    crumbs.push({ label: 'Referral Doctors', to: '/referral-doctors' })
+    if (segments[1] === 'new') {
+      crumbs.push({ label: 'New Referral Doctor' })
+    } else if (segments[1] === 'edit') {
+      crumbs.push({ label: 'Edit Referral Doctor' })
+    }
+    return crumbs
+  }
+
+  // Default route-aware mapping for all current & future routes
+  let accPath = ''
+  segments.forEach((seg, idx) => {
+    accPath += `/${seg}`
+    // Skip raw numeric/ID segments as standalone labels if preceded by a named parent
+    if (/^\d+$/.test(seg) && idx > 0) return
+    const label = formatSegmentLabel(seg)
+    if (crumbs[crumbs.length - 1]?.label !== label) {
+      crumbs.push({
+        label,
+        to: idx < segments.length - 1 ? accPath : undefined,
+      })
+    }
+  })
+
+  return crumbs
+}
 
 function Layout({ children }) {
   const location = useLocation()
-  const isHomePage = location.pathname === '/home'
-
-  // Dynamic user profile info (synced with echoai_user and updates)
-  const [currentUser, setCurrentUser] = useState(getCurrentUser())
-
-  useEffect(() => {
-    const handleProfileUpdate = () => {
-      setCurrentUser(getCurrentUser())
-    }
-
-    window.addEventListener('echoai_user_updated', handleProfileUpdate)
-    window.addEventListener('doctor_profile_updated', handleProfileUpdate)
-    return () => {
-      window.removeEventListener('echoai_user_updated', handleProfileUpdate)
-      window.removeEventListener('doctor_profile_updated', handleProfileUpdate)
-    }
-  }, [])
+  const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#f4f6f8] text-slate-900 font-sans">
       <Sidebar />
-      <div className={`flex h-full min-w-0 flex-1 flex-col ${isHomePage ? 'bg-white' : 'px-4 py-4 lg:px-6'}`}>
-        {!isHomePage && (
-          <header className="no-print mb-4 flex shrink-0 items-center justify-between gap-4">
-            {/* Welcome Title (Role badge displayed in Sidebar only) */}
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-                Welcome back, {currentUser.name} 👋
-              </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {currentUser.isFrontDesk
-                  ? 'Patient intake, patient search, and appointment scheduling desk.'
-                  : "Here's what's happening with your echoAI system today."}
-              </p>
-            </div>
+      <div className="flex h-full min-w-0 flex-1 flex-col px-4 pt-3 pb-4 lg:px-6">
+        <header className="no-print mb-2.5 flex shrink-0 items-center justify-between gap-4 bg-transparent">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 min-w-0">
+            {breadcrumbs.map((crumb, idx) => {
+              const isLast = idx === breadcrumbs.length - 1
+              return (
+                <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5 min-w-0">
+                  {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />}
+                  {isLast || !crumb.to ? (
+                    <span className="font-semibold text-slate-900 truncate">{crumb.label}</span>
+                  ) : (
+                    <Link to={crumb.to} className="hover:text-[#0b7a53] font-medium transition truncate">
+                      {crumb.label}
+                    </Link>
+                  )}
+                </span>
+              )
+            })}
+          </nav>
 
-            {/* Right Area: 3-Role Switcher + Notifications */}
-            <HeaderActions />
-          </header>
-        )}
+          <NotificationDropdown />
+        </header>
 
         <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'pb-4'}`}>
           {children}

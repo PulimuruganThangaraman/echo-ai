@@ -162,6 +162,13 @@ let patientsRequest = null;
 const invalidatePatients = () => {
   patientsCache = null;
   patientsRequest = null;
+  try {
+    localStorage.removeItem('echoai_all_visits_cache');
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('echoai_patients_updated'));
+    window.dispatchEvent(new Event('echoai_visits_updated'));
+  }
 };
 
 export const patientService = {
@@ -230,10 +237,14 @@ export const patientService = {
       console.warn('API createPatient error, falling back to local storage:', error.message);
       const list = getLocalPatients();
       const newNumericId = Date.now();
+      const hasValidId =
+        patientData.patient_id &&
+        !['#', 'AUTO', 'PENDING'].includes(String(patientData.patient_id).trim().toUpperCase());
       const createdPatient = {
         ...patientData,
         id: newNumericId,
-        patient_id: patientData.patient_id || `PAT${String(newNumericId).slice(-6)}`,
+        patient_id: hasValidId ? String(patientData.patient_id).trim() : '',
+        registration_status: hasValidId ? 'registered' : 'pending',
         created_at: new Date().toISOString(),
       };
       const updatedList = [createdPatient, ...list];
@@ -348,6 +359,31 @@ export const patientService = {
       saveLocalPatients(current.filter((p) => String(p.id) !== String(id)));
       invalidatePatients();
       return { success: true, message: 'Patient deleted locally' };
+    }
+  },
+
+  convertToPatientVisit: async (patientId) => {
+    const response = await api.post(`/patients/${patientId}/convert-to-registered`);
+    invalidatePatients();
+    return response.data;
+  },
+
+  revertToUnregistered: async (patientId, userMeta = {}) => {
+    const headers = {
+      'X-User-Role': userMeta?.role || '',
+      'X-User-Name': userMeta?.name || '',
+    };
+    const response = await api.post(`/patients/${patientId}/revert-to-unregistered`, {}, { headers });
+    invalidatePatients();
+    return response.data;
+  },
+
+  getNextVisitSerial: async () => {
+    try {
+      const response = await api.get('/visits/next-serial');
+      return response.data;
+    } catch {
+      return { success: true, data: { next_s_no: 1 } };
     }
   },
 
