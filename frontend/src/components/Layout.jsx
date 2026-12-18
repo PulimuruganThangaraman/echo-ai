@@ -27,7 +27,7 @@ function Layout({ children }) {
   return (
     <div className="flex h-screen overflow-hidden bg-[#f4f6f8] text-slate-900 font-sans">
       <Sidebar />
-      <div className="flex h-full min-w-0 flex-1 flex-col px-4 py-4 lg:px-6">
+      <div className={`flex h-full min-w-0 flex-1 flex-col ${isHomePage ? 'bg-white' : 'px-4 py-4 lg:px-6'}`}>
         {!isHomePage && (
           <header className="no-print mb-4 flex shrink-0 items-center justify-between gap-4">
             {/* Welcome Title (Role badge displayed in Sidebar only) */}
@@ -47,7 +47,7 @@ function Layout({ children }) {
           </header>
         )}
 
-        <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar pb-4">
+        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'pb-4'}`}>
           {children}
         </main>
       </div>
