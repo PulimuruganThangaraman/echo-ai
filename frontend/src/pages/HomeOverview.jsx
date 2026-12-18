@@ -282,9 +282,9 @@ export default function HomeOverview() {
 
   return (
     <div className="w-full min-w-0 flex-1 shrink-0 bg-white px-5 py-6 sm:px-8 sm:py-7">
-      <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+      {/* <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
         <NotificationDropdown />
-      </div>
+      </div> */}
 
       <div className="w-full">
         <h1 className="mb-7 text-center font-serif text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
