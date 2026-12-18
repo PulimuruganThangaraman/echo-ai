@@ -316,11 +316,11 @@ export default function FetalEchoTemplateReport({
     },
     {
       group: 'Sagittal Arches',
-      rightList: [
+      right: null,
+      leftList: [
         { label: 'Aortic Arch-sag (mm)', val: resolve('aorticArchSag'), z: resolve('aorticArchSagZScore') },
         { label: 'Aortic Arch Isthmus-sag (mm)', val: resolve('aorticArchIsthmusSag', 'aorticIsthmus'), z: resolve('aorticArchIsthmusSagZScore', 'aorticIsthmusZScore') },
       ],
-      left: null,
     },
   ]
 

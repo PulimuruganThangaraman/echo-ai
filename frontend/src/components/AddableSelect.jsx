@@ -156,7 +156,7 @@ export default function AddableSelect({
 
   return (
     <div ref={containerRef}>
-      <div className="flex gap-1">
+      <div className="flex items-stretch gap-1">
         <div className="relative min-w-0 flex-1">
           <button
             ref={triggerRef}
@@ -292,7 +292,7 @@ export default function AddableSelect({
           disabled={disabled}
           title={`Add ${field.replaceAll('_', ' ')}`}
           onClick={toggleAdding}
-          className={`legacy-plus-button ${disabled ? 'opacity-40 cursor-not-allowed hover:bg-transparent' : ''}`}
+          className={`legacy-plus-button self-stretch !h-auto w-10 rounded-lg ${disabled ? 'opacity-40 cursor-not-allowed hover:bg-transparent' : ''}`}
         >
           {isAdding ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
         </button>

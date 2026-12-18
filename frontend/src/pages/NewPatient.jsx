@@ -1106,11 +1106,11 @@ function NewPatient() {
                       <label className="block text-xs font-medium text-slate-600 whitespace-nowrap">
                         Scan type
                       </label>
-                      {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
+                      {/* {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
                         <span className="text-[11px] font-medium text-teal-700 whitespace-nowrap truncate">
                           Suggested: {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit })}
                         </span>
-                      )}
+                      )} */}
                     </div>
                     <select
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"

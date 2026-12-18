@@ -808,17 +808,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     >
       <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
-          <div className="field-label">
-            <span className="select-none">Patient</span>
-            <SearchableSelect
-              options={patientOptions}
-              value={patientId}
-              onChange={(val) => { setPatientId(val); setVisitId('') }}
-              placeholder="Select"
-              searchPlaceholder="Search patient ID or name..."
-              clearable={false}
+          <label className="field-label">
+            <span className="select-none">Patient ID</span>
+            <input
+              type="text"
+              readOnly
+              className="field-control bg-slate-50 text-slate-700 cursor-default"
+              value={
+                patient
+                  ? `${patient.patient_id || ''}${patient.first_name || patient.last_name ? ` — ${`${patient.first_name || ''} ${patient.last_name || ''}`.trim()}` : ''}`.trim()
+                  : (patientId || '')
+              }
+              placeholder="Patient ID"
             />
-          </div>
+          </label>
           <label className="field-label">
             <span className="select-none">Visit</span>
             <select
@@ -1489,11 +1492,11 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
     },
     {
       label: 'Sagittal Arches',
-      rightList: [
+      right: null,
+      leftList: [
         { key: 'aorticArchSag', label: 'Aortic arch-sag', unit: 'mm', zKey: 'aorticArchSagZScore' },
         { key: 'aorticArchIsthmusSag', label: 'Aortic arch isthmus-sag', unit: 'mm', zKey: 'aorticArchIsthmusSagZScore' },
       ],
-      left: null,
     },
   ]
 
@@ -2212,14 +2215,14 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
                 </div>
 
                 {openTemplateDropdown === 'impression' && (
-                  <div className="absolute left-0 right-0 top-full z-30 mt-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                  <div className="absolute left-0 right-0 top-10 z-40 rounded-lg border border-slate-200 bg-white p-2 shadow-xl">
                     <div className="mb-1.5 flex items-center justify-between px-1">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
                         Saved Final Impression Templates ({impressionTemplates.length})
                       </span>
                     </div>
                     {impressionTemplates.length > 0 ? (
-                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                      <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                         {impressionTemplates.map((tpl) => (
                           <div
                             key={tpl.id}
@@ -2327,14 +2330,14 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
                 </div>
 
                 {openTemplateDropdown === 'disclaimer' && (
-                  <div className="absolute left-0 right-0 top-full z-30 mt-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                  <div className="absolute left-0 right-0 top-10 z-40 rounded-lg border border-slate-200 bg-white p-2 shadow-xl">
                     <div className="mb-1.5 flex items-center justify-between px-1">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
                         Saved Disclaimer Templates ({disclaimerTemplates.length})
                       </span>
                     </div>
                     {disclaimerTemplates.length > 0 ? (
-                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                      <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                         {disclaimerTemplates.map((tpl) => (
                           <div
                             key={tpl.id}

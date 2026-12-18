@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -441,43 +442,45 @@ export default function ReportImagesTab({
       </div>
 
       {/* Full-size Image Preview Modal */}
-      {previewImage && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
-          onClick={() => setPreviewImage(null)}
-        >
+      {previewImage &&
+        createPortal(
           <div
-            className="relative max-w-4xl w-full rounded-2xl bg-white shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+            onClick={() => setPreviewImage(null)}
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900 truncate">
-                  {previewImage.name}
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  {formatFileSize(previewImage.size)} · {previewImage.type || 'Image'}
-                </p>
+            <div
+              className="relative max-w-4xl w-full rounded-2xl bg-white shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 truncate">
+                    {previewImage.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {formatFileSize(previewImage.size)} · {previewImage.type || 'Image'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(null)}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                  aria-label="Close image preview"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewImage(null)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
-                aria-label="Close image preview"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="bg-slate-950 flex items-center justify-center p-4 max-h-[75vh]">
+                <img
+                  src={previewImage.url || previewImage.data_url || ''}
+                  alt={previewImage.name || 'Study image'}
+                  className="max-h-[68vh] max-w-full object-contain"
+                />
+              </div>
             </div>
-            <div className="bg-slate-950 flex items-center justify-center p-4 max-h-[75vh]">
-              <img
-                src={previewImage.url || previewImage.data_url || ''}
-                alt={previewImage.name || 'Study image'}
-                className="max-h-[68vh] max-w-full object-contain"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   )
 }
