@@ -13,7 +13,7 @@ import { referralDoctorService } from '../api/referralDoctorService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import {
-  adult2D, adultDoppler, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
+  adult2D, adultDoppler, adultEchoSections, adultNormalImpressionLines, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
   mMode, mModeFields, pediatricBiometry, pediatricDoppler, pisa,
 } from '../data/clinicalFields'
 
@@ -24,6 +24,12 @@ const FETAL_LAYOUT_TYPES = new Set(['Fetal Echo', 'Adult Echo', 'Pediatric Echo'
 function usesFetalLayout(type) {
   return FETAL_LAYOUT_TYPES.has(type)
 }
+
+// Scan types whose structural/biometry/M-mode/doppler fields follow the EchoAI MOM (8 Dec) field list
+// instead of the fetal ones. Pediatric uses mm (per the MOM pediatric sheet); adult uses cm.
+const MOM_FIELD_TYPES = ['Adult Echo', 'Pediatric Echo']
+const usesMomFields = (type) => MOM_FIELD_TYPES.includes(type)
+const momUnitFor = (type) => (type === 'Pediatric Echo' ? 'mm' : 'cm')
 
 const tabsByType = {
   'Adult Echo': FETAL_LAYOUT_TABS,
@@ -381,11 +387,17 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const rvFsVal = calculateFractionalShortening(data.rvidD, data.rvidS)
       if (rvFsVal !== '') next.rvFs = rvFsVal
 
-      // AoVA (Aortic Valve Annulus) Z-Score: Krishnan et al. (2016), Table 4A
-      next.avAnnulusZScore = calculateAoVAZScore(data.avAnnulus, data.gaWeeks)
+      // Adult Echo: LA/AO ratio from M-mode LA and AO
+      if (usesMomFields(scanType)) {
+        const mmLa = Number(data.mmLa), mmAo = Number(data.mmAo)
+        if (mmLa && mmAo && mmAo > 0) next.laAoRatio = (mmLa / mmAo).toFixed(2)
+      }
 
-      // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured)
-      if (zScoreRefs && typeof zScoreRefs === 'object') {
+      // AoVA (Aortic Valve Annulus) Z-Score: Krishnan et al. (2016), Table 4A — fetal reference, not for adults
+      if (!usesMomFields(scanType)) next.avAnnulusZScore = calculateAoVAZScore(data.avAnnulus, data.gaWeeks)
+
+      // Dynamic Z-Scores from zScoreRefs (fetal references; only when approved clinical Mean and SD > 0 are configured)
+      if (!usesMomFields(scanType) && zScoreRefs && typeof zScoreRefs === 'object') {
         Object.entries(zScoreRefs).forEach(([param, ref]) => {
           if (param === 'avAnnulus') return
           const val = Number(data[param])
@@ -419,7 +431,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const handleScatterNormal = () => {
     setData((prev) => {
       const updated = { ...prev }
-      echoSections.forEach((section) => {
+      echoSectionsFor(scanType).forEach((section) => {
         section.fields.forEach((field) => {
           if (field.type === 'select') {
             if (field.options?.includes('Absent')) {
@@ -433,6 +445,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         })
       })
       updated.rhythm = 'Normal'
+      if (usesMomFields(scanType) && !String(prev.impression || '').trim()) {
+        updated.impression = adultNormalImpressionLines.join('\n')
+      }
       updated.reportType = 'Normal'
       updated.abnormal = false
       updated.ambiguity = false
@@ -600,19 +615,11 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       }
 
       if (!scopeTab || scopeTab === 'Cardiac Biometry' || scopeTab === 'Cardiometry' || scopeTab === 'Biometry') {
-        validateNonNegativeKeys([
-          'bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference',
-          'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength',
-          'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus',
-          'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag',
-        ])
+        validateNonNegativeKeys(biometryKeysFor(scanType))
       }
 
       if (!scopeTab || scopeTab === 'Pulsed Doppler' || scopeTab === 'Doppler') {
-        validateNonNegativeKeys([
-          'mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax',
-          'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr',
-        ])
+        validateNonNegativeKeys(dopplerKeysFor(scanType))
         if (String(data.rhythm || 'Normal').toLowerCase() === 'abnormal') {
           if (!data.rhythmComments || !String(data.rhythmComments).trim()) {
             newErrors.rhythmComments = 'Rhythm comment is required when marked abnormal'
@@ -621,13 +628,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       }
 
       if (!scopeTab || scopeTab === 'M mode' || scopeTab === 'M-Mode') {
-        validateNonNegativeKeys(['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'])
+        validateNonNegativeKeys(mModeKeysFor(scanType))
       }
     }
 
     // Check all echo finding fields: if marked 'Abnormal', the comment is mandatory!
     if (!scopeTab || scopeTab === 'Structural Details' || scopeTab === 'Echo details') {
-      echoSections.forEach((section) => {
+      echoSectionsFor(scanType).forEach((section) => {
         section.fields.forEach((field) => {
           const val = data[field.key]
           if (val && String(val).toLowerCase() === 'abnormal') {
@@ -683,19 +690,19 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           setActiveTab('Gestation Details')
         } else if (
           usesFetalLayout(scanType) &&
-          ['bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference', 'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength', 'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus', 'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag'].some((k) => validationErrors[k]) &&
+          biometryKeysFor(scanType).some((k) => validationErrors[k]) &&
           activeTab !== 'Cardiac Biometry'
         ) {
           setActiveTab('Cardiac Biometry')
         } else if (
           usesFetalLayout(scanType) &&
-          ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr', 'rhythmComments'].some((k) => validationErrors[k]) &&
+          [...dopplerKeysFor(scanType), 'rhythmComments'].some((k) => validationErrors[k]) &&
           activeTab !== 'Pulsed Doppler'
         ) {
           setActiveTab('Pulsed Doppler')
         } else if (
           usesFetalLayout(scanType) &&
-          ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'].some((k) => validationErrors[k]) &&
+          mModeKeysFor(scanType).some((k) => validationErrors[k]) &&
           activeTab !== 'M mode'
         ) {
           setActiveTab('M mode')
@@ -783,7 +790,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }
   }
 
-  const fields = activeTab === '2D measurements' ? adult2D : activeTab === 'M-Mode' ? mMode : activeTab === 'PISA' ? pisa : activeTab === 'Aortic' || activeTab === 'Aortic Stenosis' ? aortic : activeTab === 'Biometry' ? (scanType === 'Fetal Echo' ? fetalBiometry : pediatricBiometry) : activeTab === 'Doppler' ? (scanType === 'Adult Echo' ? adultDoppler : scanType === 'Fetal Echo' ? fetalDoppler : pediatricDoppler) : []
+  const fields = activeTab === '2D measurements' ? adult2D : activeTab === 'M-Mode' ? mMode : activeTab === 'PISA' ? pisa : activeTab === 'Aortic' || activeTab === 'Aortic Stenosis' ? aortic : activeTab === 'Biometry' ? (usesFetalLayout(scanType) ? fetalBiometry : pediatricBiometry) : activeTab === 'Doppler' ? (scanType === 'Adult Echo' ? adultDoppler : usesFetalLayout(scanType) ? fetalDoppler : pediatricDoppler) : []
 
   return (
     <Workspace
@@ -974,7 +981,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       {/* Structural Details / Echo details */}
       {(activeTab === 'Structural Details' || activeTab === 'Echo details') && (
         <div className="space-y-4">
-          {echoSections.map((section) => (
+          {echoSectionsFor(scanType).map((section) => (
             <Section key={section.title} title={section.title}>
               <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
             </Section>
@@ -994,7 +1001,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Cardiac Biometry */}
-      {usesFetalLayout(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+      {usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+        <AdultCardiometry data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
+      )}
+      {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
         <FetalCardiometry
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1004,7 +1014,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Pulsed Doppler */}
-      {usesFetalLayout(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+      {usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+        <AdultPulsedDoppler data={data} setData={setData} errors={errors} />
+      )}
+      {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
         <FetalPulsedDoppler
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1015,7 +1028,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal M Mode */}
-      {usesFetalLayout(scanType) && activeTab === 'M mode' && (
+      {usesMomFields(scanType) && activeTab === 'M mode' && (
+        <AdultMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
+      )}
+      {usesFetalLayout(scanType) && !usesMomFields(scanType) && activeTab === 'M mode' && (
         <FetalMMode
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1049,6 +1065,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           isDoctor={isDoctor}
           isClinician={Boolean(currentUser?.isClinician)}
           onScatterNormal={handleScatterNormal}
+          normalImpressionLines={usesMomFields(scanType) ? adultNormalImpressionLines : []}
         />
       )}
 
@@ -1431,6 +1448,261 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
           )}
         </Section>
       </div>
+    </div>
+  )
+}
+
+// ---- Adult Echo measurement tabs (fields per EchoAI MOM 8 Dec, adult echocardiography list) ----
+
+const adultBodyFields = [
+  { key: 'height', label: 'Height', unit: 'cm' },
+  { key: 'weight', label: 'Weight', unit: 'kg' },
+  { key: 'bsa', label: 'BSA', unit: 'm²', readOnly: true },
+]
+
+// Biometry: Dimension (cm) + Z score
+const adultBiometryRows = [
+  { key: 'tvAnnulus', label: 'TV Annulus' },
+  { key: 'avAnnulus', label: 'AoV Annulus' },
+  { key: 'pvAnnulus', label: 'PV Annulus' },
+  { key: 'mpa', label: 'MPA' },
+  { key: 'rpa', label: 'RPA' },
+  { key: 'lpa', label: 'LPA' },
+  { key: 'aoSinus', label: 'Ao Sinus' },
+  { key: 'stj', label: 'STJ' },
+  { key: 'ascendingAo', label: 'AAO' },
+  { key: 'archProximal', label: 'Arch - Proximal' },
+  { key: 'archDistal', label: 'Arch - Distal' },
+]
+
+// M-Mode: Dimension (cm) + Z score
+const adultMModeRows = [
+  { key: 'rvidD', label: 'RVID d' },
+  { key: 'ivsD', label: 'IVS d' },
+  { key: 'ivsS', label: 'IVS s' },
+  { key: 'lvidD', label: 'LVID d' },
+  { key: 'lvidS', label: 'LVID s' },
+  { key: 'lvpwD', label: 'LVPW d' },
+  { key: 'lvpwS', label: 'LVPW s' },
+  { key: 'mmLa', label: 'LA' },
+  { key: 'mmAo', label: 'AO' },
+  { key: 'laAoRatio', label: 'LA/AO', readOnly: true },
+  { key: 'tapse', label: 'TAPSE' },
+  { key: 'mapse', label: 'MAPSE' },
+]
+
+// Pulsed Doppler
+const adultDopplerSites = [
+  { prefix: 'pdTv', label: 'TV' },
+  { prefix: 'pdTrJet', label: 'TR jet' },
+  { prefix: 'pdMv', label: 'MV' },
+  { prefix: 'pdAoV', label: 'Ao V' },
+  { prefix: 'pdPulV', label: 'Pul. V' },
+]
+const adultDopplerColumns = [
+  { suffix: 'E', label: 'E (m/s)' },
+  { suffix: 'A', label: 'A (m/s)' },
+  { suffix: 'PeakVel', label: 'Peak velocity (m/s)' },
+  { suffix: 'PeakGrad', label: 'Peak gradient (mmHg)' },
+  { suffix: 'MeanGrad', label: 'Mean gradient (mmHg)' },
+]
+const adultTdiSites = [
+  { prefix: 'pdRvWall', label: 'RV Wall' },
+  { prefix: 'pdLvWall', label: 'LV Wall' },
+  { prefix: 'pdSeptal', label: 'Septal' },
+]
+const adultTdiColumns = [
+  { suffix: 'EPrime', label: "E' (m/s)" },
+  { suffix: 'APrime', label: "A' (m/s)" },
+  { suffix: 'S', label: 'S (m/s)' },
+]
+
+const pediatricBiometryRows = [{ key: 'mvAnnulus', label: 'MV Annulus' }, ...adultBiometryRows]
+const adultBiometryKeys = ['height', 'weight', ...pediatricBiometryRows.map((r) => r.key)]
+const adultMModeKeys = adultMModeRows.filter((r) => !r.readOnly).map((r) => r.key)
+const adultDopplerKeys = [
+  ...adultDopplerSites.flatMap((s) => adultDopplerColumns.map((c) => `${s.prefix}${c.suffix}`)),
+  ...adultTdiSites.flatMap((s) => adultTdiColumns.map((c) => `${s.prefix}${c.suffix}`)),
+]
+const fetalBiometryKeys = [
+  'bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference',
+  'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength',
+  'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus',
+  'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag',
+]
+const fetalDopplerKeys = ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr']
+const fetalMModeKeys = ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse']
+const biometryKeysFor = (type) => (usesMomFields(type) ? adultBiometryKeys : fetalBiometryKeys)
+const dopplerKeysFor = (type) => (usesMomFields(type) ? adultDopplerKeys : fetalDopplerKeys)
+const mModeKeysFor = (type) => (usesMomFields(type) ? adultMModeKeys : fetalMModeKeys)
+const echoSectionsFor = (type) => (usesMomFields(type) ? adultEchoSections : echoSections)
+
+function useNonNegativeInput(setData) {
+  const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
+  const updateNonNegative = (key, val) => {
+    if (val !== '' && (String(val).trim().startsWith('-') || Number(val) < 0)) return
+    update(key, val)
+  }
+  const blockNegativeKeyDown = (e) => {
+    if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault()
+  }
+  const blockNegativePaste = (e) => {
+    const pasted = e.clipboardData?.getData('text') ?? ''
+    if (pasted.trim().startsWith('-') || (pasted.trim() !== '' && Number(pasted) < 0)) e.preventDefault()
+  }
+  return { update, updateNonNegative, blockNegativeKeyDown, blockNegativePaste }
+}
+
+function NumberCell({ value, onChange, readOnly = false, placeholder = '', inputs, errorText }) {
+  return (
+    <>
+      <input
+        type={readOnly ? 'text' : 'number'}
+        min={readOnly ? undefined : '0'}
+        step="any"
+        readOnly={readOnly}
+        className={`field-control text-xs py-1 ${readOnly ? 'bg-slate-100 text-teal-800 font-bold' : ''} ${errorText ? 'border-red-500' : ''}`}
+        placeholder={readOnly ? 'Auto' : placeholder}
+        value={value ?? ''}
+        onKeyDown={readOnly ? undefined : inputs.blockNegativeKeyDown}
+        onPaste={readOnly ? undefined : inputs.blockNegativePaste}
+        onChange={readOnly ? undefined : onChange}
+      />
+      {errorText && <span className="text-[10px] text-red-600">{errorText}</span>}
+    </>
+  )
+}
+
+function DimensionZScoreTable({ title, rows, data, setData, errors = {}, unit = 'cm' }) {
+  const inputs = useNonNegativeInput(setData)
+  return (
+    <Section title={title}>
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full text-xs text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
+              <th className="py-2.5 px-3">Parameter</th>
+              <th className="py-2.5 px-3 w-48">Dimension ({unit})</th>
+              <th className="py-2.5 px-3 w-40 text-center">Z score</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((row, idx) => (
+              <tr key={row.key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                <td className="py-2 px-3 font-semibold text-slate-800">{row.label}</td>
+                <td className="py-2 px-3">
+                  <NumberCell
+                    value={data[row.key]}
+                    readOnly={row.readOnly}
+                    placeholder={unit}
+                    inputs={inputs}
+                    errorText={errors[row.key]}
+                    onChange={(e) => inputs.updateNonNegative(row.key, e.target.value)}
+                  />
+                </td>
+                <td className="py-2 px-3">
+                  <input
+                    type="text"
+                    className="field-control text-xs py-1 text-center font-semibold text-teal-800"
+                    placeholder="Z score"
+                    value={data[`${row.key}ZScore`] ?? ''}
+                    onChange={(e) => inputs.update(`${row.key}ZScore`, e.target.value)}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+}
+
+function AdultCardiometry({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
+  const isPediatric = scanType === 'Pediatric Echo'
+  const inputs = useNonNegativeInput(setData)
+  return (
+    <div className="space-y-6">
+      <Section title="Patient measurements">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {adultBodyFields.map((field) => (
+            <div key={field.key} className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs">
+              <label className="block text-xs font-semibold text-slate-700 mb-1 select-none">{field.label} ({field.unit})</label>
+              <NumberCell
+                value={data[field.key]}
+                readOnly={field.readOnly}
+                placeholder={`Enter ${field.label}`}
+                inputs={inputs}
+                errorText={errors[field.key]}
+                onChange={(e) => inputs.updateNonNegative(field.key, e.target.value)}
+              />
+            </div>
+          ))}
+        </div>
+      </Section>
+      <DimensionZScoreTable
+        title={isPediatric ? 'Biometry' : 'Adult Biometry'}
+        rows={isPediatric ? pediatricBiometryRows : adultBiometryRows}
+        unit={momUnitFor(scanType)}
+        data={data}
+        setData={setData}
+        errors={errors}
+      />
+    </div>
+  )
+}
+
+function AdultMMode({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
+  return (
+    <div className="space-y-6">
+      <DimensionZScoreTable title="M-Mode" rows={adultMModeRows} unit={momUnitFor(scanType)} data={data} setData={setData} errors={errors} />
+      {data.lvFs ? (
+        <p className="text-xs text-slate-600">LV fractional shortening (from LVID d / LVID s): <strong className="text-teal-800">{data.lvFs}%</strong></p>
+      ) : null}
+    </div>
+  )
+}
+
+function AdultPulsedDoppler({ data, setData, errors = {} }) {
+  const inputs = useNonNegativeInput(setData)
+  const renderTable = (title, sites, columns) => (
+    <Section title={title}>
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
+              <th className="py-2.5 px-3">Site</th>
+              {columns.map((col) => <th key={col.suffix} className="py-2.5 px-3 text-center">{col.label}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {sites.map((site, idx) => (
+              <tr key={site.prefix} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                <td className="py-2 px-3 font-semibold text-slate-800">{site.label}</td>
+                {columns.map((col) => {
+                  const key = `${site.prefix}${col.suffix}`
+                  return (
+                    <td key={key} className="py-2 px-2">
+                      <NumberCell
+                        value={data[key]}
+                        inputs={inputs}
+                        errorText={errors[key]}
+                        onChange={(e) => inputs.updateNonNegative(key, e.target.value)}
+                      />
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+  return (
+    <div className="space-y-6">
+      {renderTable('Pulsed Doppler', adultDopplerSites, adultDopplerColumns)}
+      {renderTable('Tissue Doppler', adultTdiSites, adultTdiColumns)}
     </div>
   )
 }
@@ -1889,7 +2161,7 @@ function FetalMMode({ data, setData, calculated, errors = {} }) {
   )
 }
 
-function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal }) {
+function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal, normalImpressionLines = [] }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
   const [disclaimerTemplates, setDisclaimerTemplates] = useState([])
@@ -2183,6 +2455,31 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
         </Section>
 
         <Section title="Final Impression & Sign-Off">
+          {normalImpressionLines.length > 0 && (
+            <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <span className="block text-xs font-semibold text-slate-700 mb-2 select-none">Normal impression statements</span>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {normalImpressionLines.map((line) => {
+                  const lines = String(data.impression || '').split('\n').map((l) => l.trim())
+                  const checked = lines.includes(line)
+                  return (
+                    <label key={line} className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const current = String(data.impression || '').split('\n').filter((l) => l.trim() !== '')
+                          const next = checked ? current.filter((l) => l.trim() !== line) : [...current, line]
+                          update('impression', next.join('\n'))
+                        }}
+                      />
+                      {line}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          )}
           <div ref={impressionDropdownRef}>
             <div className="field-label">
               <span className="select-none">
