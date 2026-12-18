@@ -110,6 +110,7 @@ function buildBreadcrumbs(pathname, search) {
 
 function Layout({ children }) {
   const location = useLocation()
+  const isHomePage = location.pathname.replace(/\/+$/, '') === '/home'
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
