@@ -7,7 +7,7 @@ import FetalEchoTemplateReport from '../components/FetalEchoTemplateReport'
 import ReportImagesTab from '../components/ReportImagesTab'
 import IcdCommentsInput from '../components/IcdCommentsInput'
 import { normalizeIcdEntries } from '../data/icd10Codes'
-import { calculateAoVAZScore } from '../utils/zScoreCalculations'
+import { TABLE_4A_EQUATIONS, calculateTable4AZScore, hasTable4AEquation } from '../utils/zScoreCalculations'
 import { patientService } from '../api/patientService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { workspaceService } from '../api/workspaceService'
@@ -387,19 +387,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const rvFsVal = calculateFractionalShortening(data.rvidD, data.rvidS)
       if (rvFsVal !== '') next.rvFs = rvFsVal
 
-      // Adult Echo: LA/AO ratio from M-mode LA and AO
-      if (usesMomFields(scanType)) {
-        const mmLa = Number(data.mmLa), mmAo = Number(data.mmAo)
-        if (mmLa && mmAo && mmAo > 0) next.laAoRatio = (mmLa / mmAo).toFixed(2)
-      }
+      // Krishnan et al. (2016) Table 4A Z-Scores using EGA = gaWeeks + (gaDays / 7)
+      Object.keys(TABLE_4A_EQUATIONS).forEach((paramKey) => {
+        next[`${paramKey}ZScore`] = calculateTable4AZScore(
+          paramKey,
+          data[paramKey],
+          data.gaWeeks,
+          data.gaDays,
+        )
+      })
 
-      // AoVA (Aortic Valve Annulus) Z-Score: Krishnan et al. (2016), Table 4A — fetal reference, not for adults
-      if (!usesMomFields(scanType)) next.avAnnulusZScore = calculateAoVAZScore(data.avAnnulus, data.gaWeeks)
-
-      // Dynamic Z-Scores from zScoreRefs (fetal references; only when approved clinical Mean and SD > 0 are configured)
-      if (!usesMomFields(scanType) && zScoreRefs && typeof zScoreRefs === 'object') {
+      // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured, for parameters without Table 4A equations)
+      if (zScoreRefs && typeof zScoreRefs === 'object') {
         Object.entries(zScoreRefs).forEach(([param, ref]) => {
-          if (param === 'avAnnulus') return
+          if (hasTable4AEquation(param)) return
           const val = Number(data[param])
           const rawMean = ref?.mean
           const rawSd = ref?.standard_deviation ?? ref?.sd
@@ -421,9 +422,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     return next
   }, [
     data.weight, data.height, data.lvedd, data.lvesd, data.avVmax, data.aorticValveVmax, data.trVmax, data.rap,
-    scanType, data.gaWeeks, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
+    scanType, data.gaWeeks, data.gaDays, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
     data.tvAnnulus, data.mvAnnulus, data.pvAnnulus, data.avAnnulus, data.raWidth, data.laWidth,
-    data.rvWidth, data.lvWidth, data.mpa, data.ascendingAorta, data.ductalArch3vt, data.aorticArch3vt,
+    data.rvWidth, data.lvWidth, data.rvLength, data.lvLength, data.mpa, data.ascendingAorta, data.ductalArch3vt, data.aorticArch3vt, data.aorticArchIsthmusSag,
     data.mvE, data.mvA, data.tvE, data.tvA, data.lvidD, data.lvidS, data.rvidD, data.rvidS,
     zScoreRefs, data
   ])
@@ -1889,28 +1890,40 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     {pair.rightList ? (
                       <div className="space-y-2">
-                        {pair.rightList.map((item) => (
-                          <div key={item.zKey}>
-                            <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
-                            <input
-                              type="text"
-                              className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                              placeholder="Z-score"
-                              value={data[item.zKey] ?? calculated[item.zKey] ?? ''}
-                              onChange={(e) => update(item.zKey, e.target.value)}
-                            />
-                          </div>
-                        ))}
+                        {pair.rightList.map((item) => {
+                          const isAuto = hasTable4AEquation(item.key)
+                          return (
+                            <div key={item.zKey}>
+                              <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
+                              <input
+                                type="text"
+                                readOnly={isAuto}
+                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                                  isAuto ? 'bg-slate-50 cursor-default' : ''
+                                }`}
+                                placeholder={isAuto ? 'Auto' : 'Z-score'}
+                                value={isAuto ? (calculated[item.zKey] ?? '') : (data[item.zKey] ?? calculated[item.zKey] ?? '')}
+                                onChange={isAuto ? undefined : (e) => update(item.zKey, e.target.value)}
+                              />
+                            </div>
+                          )
+                        })}
                       </div>
-                    ) : pair.right ? (
-                      <input
-                        type="text"
-                        className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                        placeholder="Z-score"
-                        value={data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? ''}
-                        onChange={(e) => update(pair.right.zKey, e.target.value)}
-                      />
-                    ) : (
+                    ) : pair.right ? (() => {
+                      const isAuto = hasTable4AEquation(pair.right.key)
+                      return (
+                        <input
+                          type="text"
+                          readOnly={isAuto}
+                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                            isAuto ? 'bg-slate-50 cursor-default' : ''
+                          }`}
+                          placeholder={isAuto ? 'Auto' : 'Z-score'}
+                          value={isAuto ? (calculated[pair.right.zKey] ?? '') : (data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? '')}
+                          onChange={isAuto ? undefined : (e) => update(pair.right.zKey, e.target.value)}
+                        />
+                      )
+                    })() : (
                       <span className="text-slate-300">—</span>
                     )}
                   </td>
@@ -1956,39 +1969,40 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     {pair.leftList ? (
                       <div className="space-y-2">
-                        {pair.leftList.map((item) => (
-                          <div key={item.zKey}>
-                            <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
-                            <input
-                              type="text"
-                              className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                              placeholder="Z-score"
-                              value={data[item.zKey] ?? calculated[item.zKey] ?? ''}
-                              onChange={(e) => update(item.zKey, e.target.value)}
-                            />
-                          </div>
-                        ))}
+                        {pair.leftList.map((item) => {
+                          const isAuto = hasTable4AEquation(item.key)
+                          return (
+                            <div key={item.zKey}>
+                              <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
+                              <input
+                                type="text"
+                                readOnly={isAuto}
+                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                                  isAuto ? 'bg-slate-50 cursor-default' : ''
+                                }`}
+                                placeholder={isAuto ? 'Auto' : 'Z-score'}
+                                value={isAuto ? (calculated[item.zKey] ?? '') : (data[item.zKey] ?? calculated[item.zKey] ?? '')}
+                                onChange={isAuto ? undefined : (e) => update(item.zKey, e.target.value)}
+                              />
+                            </div>
+                          )
+                        })}
                       </div>
-                    ) : pair.left ? (
-                      <input
-                        type="text"
-                        readOnly={pair.left.zKey === 'avAnnulusZScore'}
-                        className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                          pair.left.zKey === 'avAnnulusZScore' ? 'bg-slate-50 cursor-default' : ''
-                        }`}
-                        placeholder={pair.left.zKey === 'avAnnulusZScore' ? 'Auto' : 'Z-score'}
-                        value={
-                          pair.left.zKey === 'avAnnulusZScore'
-                            ? (calculated.avAnnulusZScore ?? '')
-                            : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')
-                        }
-                        onChange={
-                          pair.left.zKey === 'avAnnulusZScore'
-                            ? undefined
-                            : (e) => update(pair.left.zKey, e.target.value)
-                        }
-                      />
-                    ) : (
+                    ) : pair.left ? (() => {
+                      const isAuto = hasTable4AEquation(pair.left.key)
+                      return (
+                        <input
+                          type="text"
+                          readOnly={isAuto}
+                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                            isAuto ? 'bg-slate-50 cursor-default' : ''
+                          }`}
+                          placeholder={isAuto ? 'Auto' : 'Z-score'}
+                          value={isAuto ? (calculated[pair.left.zKey] ?? '') : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')}
+                          onChange={isAuto ? undefined : (e) => update(pair.left.zKey, e.target.value)}
+                        />
+                      )
+                    })() : (
                       <span className="text-slate-300">—</span>
                     )}
                   </td>
