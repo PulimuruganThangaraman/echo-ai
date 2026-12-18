@@ -49,6 +49,7 @@ import { getCurrentUser } from '../api/authService'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import PatientDetailsModal from '../components/PatientDetailsModal'
 import BookAppointmentModal from '../components/BookAppointmentModal'
+import DoctorVisitsView from '../components/DoctorVisitsView'
 import SearchableSelect from '../components/SearchableSelect'
 
 const getLocalISOString = () => `${getISTTodayDateStr()}T${getISTCurrentTimeStr()}`
@@ -73,7 +74,8 @@ export default function Visits() {
   const [status, setStatus] = useState('')
   const [templates, setTemplates] = useState([])
   const [referralOpen, setReferralOpen] = useState(false)
-  const [bookingModalOpen, setBookingModalOpen] = useState(Boolean(patientParam))
+  const [bookingModalOpen, setBookingModalOpen] = useState(Boolean(patientParam) && getCurrentUser().isFrontDesk)
+  const [schedulePatientId, setSchedulePatientId] = useState('')
   const [patientDetailsState, setPatientDetailsState] = useState({
     open: false,
     visit: null,
@@ -372,11 +374,14 @@ export default function Visits() {
     if (patientRecord) {
       setActivePatientRecord(patientRecord)
       const docName = patientRecord.family_doctor || patientRecord.referral_doctor || patientRecord.referred_by || ''
+      setVisitData({
+        visit_date: getLocalISOString(),
+        scan_type: '',
+        referral_doctor: docName || 'Self',
+        report_template_id: '',
+        notes: '',
+      })
       if (docName) {
-        setVisitData((prev) => ({
-          ...prev,
-          referral_doctor: prev.referral_doctor || docName,
-        }))
         setReferralOptions((prev) => (prev.includes(docName) ? prev : [docName, ...prev]))
       }
     }
@@ -872,6 +877,72 @@ export default function Visits() {
     )
   }
 
+  if (!currentUser.isFrontDesk) {
+    return (
+      <div className="w-full">
+        <DoctorVisitsView
+          patient={patient}
+          selectedPatient={selectedPatient}
+          selectPatient={selectPatient}
+          allVisits={allVisits}
+          activeFilter={activeFilter}
+          handleFilterClick={handleFilterClick}
+          filterTabs={filterTabs}
+          paginatedVisits={paginatedVisits}
+          filteredVisits={filteredVisits}
+          currentPage={currentPage}
+          setCurrentPage={setCurrentPage}
+          pageSize={pageSize}
+          totalPages={totalPages}
+          activeTabMeta={activeTabMeta}
+          getScanBadge={getScanBadge}
+          status={status}
+          onClearStatus={() => setStatus('')}
+          onSchedulePatient={(visit) => {
+            selectPatient(visit.patient_id, true)
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }}
+          onOpenReport={(visit) => {
+            navigate(
+              `/echo-studies?patient=${visit.patient_id}&visit=${visit.id || ''}&type=${encodeURIComponent(
+                visit.scanType || 'Adult Echo'
+              )}`
+            )
+          }}
+          onDeleteVisit={deleteVisit}
+          onEditPatient={(pid) => navigate(`/patients/${pid}/edit`)}
+          visitData={visitData}
+          setVisitData={setVisitData}
+          defaultScanType={defaultScanType}
+          referralOptions={referralOptions}
+          onOpenReferralModal={() => setReferralOpen(true)}
+          addVisit={addVisit}
+          saving={saving}
+          currentUser={currentUser}
+        />
+
+        <ReferralDoctorModal
+          open={referralOpen}
+          onClose={() => setReferralOpen(false)}
+          onSaved={loadReferralDoctors}
+          onSelect={(record) => {
+            const docName =
+              record.doctor_type === 'hospital'
+                ? record.institution_name
+                : `${record.first_name || ''} ${record.last_name || ''}`.trim()
+            setVisitData((prev) => ({
+              ...prev,
+              referral_doctor: docName,
+            }))
+            if (docName) {
+              setReferralOptions((prev) => (prev.includes(docName) ? prev : [docName, ...prev]))
+            }
+          }}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="w-full">
       {/* Main White Appointments & Visits Directory Container */}
@@ -1252,10 +1323,13 @@ export default function Visits() {
       {/* 5-Section Book an Appointment Modal */}
       <BookAppointmentModal
         open={bookingModalOpen}
-        onClose={() => setBookingModalOpen(false)}
+        onClose={() => {
+          setBookingModalOpen(false)
+          setSchedulePatientId('')
+        }}
         patients={patients}
         patientOptions={patientOptions}
-        initialPatientId={selectedPatient}
+        initialPatientId={schedulePatientId || selectedPatient}
         initialCategory={appointmentCategory}
         referralOptions={referralOptions}
         consultantDoctors={consultantDoctors}
