@@ -24,7 +24,9 @@ export default function FetalEchoTemplateReport({
   onPrevious = null,
   report = null,
   images = [],
+  scanType = 'Fetal Echo',
 }) {
+  const reportHeading = `${String(scanType || 'Fetal Echo').replace(/\s*Echo$/i, '')} Echocardiography Report`
   const [zoom, setZoom] = useState(100)
   const [printSections, setPrintSections] = useState({
     gestation: true,
@@ -445,7 +447,7 @@ export default function FetalEchoTemplateReport({
         {/* REPORT TITLE */}
         <div className="border-b-2 border-slate-900 pb-3 mb-6 text-center">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 uppercase">
-            Fetal Echocardiography Report
+            {reportHeading}
           </h1>
         </div>
 
