@@ -17,14 +17,22 @@ import {
   mMode, mModeFields, pediatricBiometry, pediatricDoppler, pisa,
 } from '../data/clinicalFields'
 
+// Adult and Pediatric reports use the same tabs, fields and preview as Fetal.
+const FETAL_LAYOUT_TABS = ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview']
+const FETAL_LAYOUT_TYPES = new Set(['Fetal Echo', 'Adult Echo', 'Pediatric Echo'])
+
+function usesFetalLayout(type) {
+  return FETAL_LAYOUT_TYPES.has(type)
+}
+
 const tabsByType = {
-  'Adult Echo': ['Echo details', '2D measurements', 'M-Mode', 'Doppler', 'PISA', 'Aortic Stenosis', 'Impression', 'Preview'],
-  'Pediatric Echo': ['Echo details', 'Biometry', 'Doppler', 'Custom measurements', 'Impression', 'Preview'],
-  'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview'],
+  'Adult Echo': FETAL_LAYOUT_TABS,
+  'Pediatric Echo': FETAL_LAYOUT_TABS,
+  'Fetal Echo': FETAL_LAYOUT_TABS,
 }
 
 function normalizeTabName(tab, type) {
-  if (type === 'Fetal Echo') {
+  if (usesFetalLayout(type)) {
     if (tab === 'LMP details') return 'Gestation Details'
     if (tab === 'Echo details') return 'Structural Details'
     if (tab === 'Biometry' || tab === 'Cardiometry') return 'Cardiac Biometry'
@@ -299,7 +307,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
   // Recalculate gestational age if visit date changes and LMP is present
   useEffect(() => {
-    if (data.lmp && scanType === 'Fetal Echo') {
+    if (data.lmp && usesFetalLayout(scanType)) {
       const selectedVisit = visits.find((v) => String(v.id) === String(visitId))
       const ga = calculateGAFromLmp(data.lmp, selectedVisit?.visit_date)
       if (ga.weeks !== '' && (data.gaWeeks === undefined || data.gaWeeks === '')) {
@@ -324,7 +332,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     if (tr) next.rvsp = (4 * tr * tr + Number(data.rap || 3)).toFixed(1)
 
     // Fetal Echo calculations
-    if (scanType === 'Fetal Echo') {
+    if (usesFetalLayout(scanType)) {
       // Cardiothoracic ratio:
       const ha = Number(data.heartArea), ta = Number(data.thoraxArea)
       const cc = Number(data.cardiacCircumference), tc = Number(data.thoracicCircumference)
@@ -574,7 +582,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       })
     }
 
-    if (scanType === 'Fetal Echo') {
+    if (usesFetalLayout(scanType)) {
       if (!scopeTab || scopeTab === 'Gestation Details') {
         const hasLmp = Boolean(data.lmp && String(data.lmp).trim())
         const hasEdd = Boolean(data.edd && String(data.edd).trim())
@@ -644,7 +652,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       if (!data.impression || !String(data.impression).trim()) {
         newErrors.impression = 'Final impression is required'
       }
-      if (scanType === 'Fetal Echo' && (!data.disclaimer || !String(data.disclaimer).trim())) {
+      if (usesFetalLayout(scanType) && (!data.disclaimer || !String(data.disclaimer).trim())) {
         newErrors.disclaimer = 'Disclaimer is required'
       }
       if (isCompleted && !isDoctor) {
@@ -671,22 +679,22 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const firstErrorMsg = validationErrors[errorKeys[0]] || 'Please resolve the highlighted validation errors.'
       setSaveError(firstErrorMsg)
       if (!scopeTab) {
-        if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate || validationErrors.fetuses) && scanType === 'Fetal Echo' && activeTab !== 'Gestation Details') {
+        if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate || validationErrors.fetuses) && usesFetalLayout(scanType) && activeTab !== 'Gestation Details') {
           setActiveTab('Gestation Details')
         } else if (
-          scanType === 'Fetal Echo' &&
+          usesFetalLayout(scanType) &&
           ['bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference', 'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength', 'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus', 'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag'].some((k) => validationErrors[k]) &&
           activeTab !== 'Cardiac Biometry'
         ) {
           setActiveTab('Cardiac Biometry')
         } else if (
-          scanType === 'Fetal Echo' &&
+          usesFetalLayout(scanType) &&
           ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr', 'rhythmComments'].some((k) => validationErrors[k]) &&
           activeTab !== 'Pulsed Doppler'
         ) {
           setActiveTab('Pulsed Doppler')
         } else if (
-          scanType === 'Fetal Echo' &&
+          usesFetalLayout(scanType) &&
           ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'].some((k) => validationErrors[k]) &&
           activeTab !== 'M mode'
         ) {
@@ -694,9 +702,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         } else {
           const hasEchoCommentError = errorKeys.some((k) => k.endsWith('Comment'))
           if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
-            setActiveTab(scanType === 'Fetal Echo' ? 'Structural Details' : 'Echo details')
+            setActiveTab(usesFetalLayout(scanType) ? 'Structural Details' : 'Echo details')
           } else if ((validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft || validationErrors.disclaimer || validationErrors.reportDone) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
-            setActiveTab(scanType === 'Fetal Echo' ? 'Final Impression' : 'Impression')
+            setActiveTab(usesFetalLayout(scanType) ? 'Final Impression' : 'Impression')
           }
         }
       }
@@ -783,7 +791,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       description="Patient-linked measurements, images, impression, referral letter and report output."
       actions={
         <>
-          {scanType === 'Fetal Echo' && (
+          {usesFetalLayout(scanType) && (
             <button
               type="button"
               className="secondary-button inline-flex items-center gap-1.5"
@@ -986,7 +994,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Cardiac Biometry */}
-      {scanType === 'Fetal Echo' && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+      {usesFetalLayout(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
         <FetalCardiometry
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -996,7 +1004,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Pulsed Doppler */}
-      {scanType === 'Fetal Echo' && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+      {usesFetalLayout(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
         <FetalPulsedDoppler
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1007,7 +1015,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal M Mode */}
-      {scanType === 'Fetal Echo' && activeTab === 'M mode' && (
+      {usesFetalLayout(scanType) && activeTab === 'M mode' && (
         <FetalMMode
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1017,7 +1025,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Images */}
-      {scanType === 'Fetal Echo' && activeTab === 'Images' && (
+      {usesFetalLayout(scanType) && activeTab === 'Images' && (
         <ReportImagesTab
           patientId={patientId}
           visitId={visitId}
@@ -1031,7 +1039,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Final Impression */}
-      {scanType === 'Fetal Echo' && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
+      {usesFetalLayout(scanType) && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
         <FetalFinalImpression
           data={data}
           setData={setData}
@@ -1045,7 +1053,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Non-Fetal Echo tabs */}
-      {scanType !== 'Fetal Echo' && fields.length > 0 && (
+      {!usesFetalLayout(scanType) && fields.length > 0 && (
         <Section title={activeTab} description="All blank measurements are omitted from the final report. Calculated fields update when their source measurements are entered.">
           {['Biometry', 'Aortic'].includes(activeTab) ? (
             <ZScoreGrid fields={fields} data={{ ...data, ...calculated }} setData={setData} />
@@ -1064,8 +1072,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </Section>
       )}
 
-      {scanType !== 'Fetal Echo' && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
-      {scanType !== 'Fetal Echo' && activeTab === 'Impression' && <Impression data={data} setData={setData} doctors={doctors} errors={errors} setErrors={setErrors} isClinician={Boolean(currentUser?.isClinician)} />}
+      {!usesFetalLayout(scanType) && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
+      {!usesFetalLayout(scanType) && activeTab === 'Impression' && <Impression data={data} setData={setData} doctors={doctors} errors={errors} setErrors={setErrors} isClinician={Boolean(currentUser?.isClinician)} />}
       {activeTab === 'Referral letter' && <ReferralLetter data={data} setData={setData} doctors={doctors} patient={patient} />}
       {activeTab === 'Preview' && (
         <ReportPreview
@@ -2526,9 +2534,10 @@ function ReferralLetter({ data, setData, doctors, patient }) {
 }
 
 function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, images = [], onNavigateTab, onPrevious }) {
-  if (scanType === 'Fetal Echo') {
+  if (usesFetalLayout(scanType)) {
     return (
       <FetalEchoTemplateReport
+        scanType={scanType}
         data={data}
         setData={setData}
         patient={patient}
