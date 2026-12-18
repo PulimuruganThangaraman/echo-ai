@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, FileDown, FileText, Mail, Pencil, Plus, Printer, Save, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, FileDown, FileText, Mail, Pencil, Plus, Printer, Save, Sparkles, Trash2, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import SearchableSelect from '../components/SearchableSelect'
@@ -7,24 +7,38 @@ import FetalEchoTemplateReport from '../components/FetalEchoTemplateReport'
 import ReportImagesTab from '../components/ReportImagesTab'
 import IcdCommentsInput from '../components/IcdCommentsInput'
 import { normalizeIcdEntries } from '../data/icd10Codes'
-import { calculateAoVAZScore } from '../utils/zScoreCalculations'
+import { TABLE_4A_EQUATIONS, calculateTable4AZScore, hasTable4AEquation } from '../utils/zScoreCalculations'
 import { patientService } from '../api/patientService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import {
-  adult2D, adultDoppler, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
+  adult2D, adultDoppler, adultEchoSections, adultNormalImpressionLines, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
   mMode, mModeFields, pediatricBiometry, pediatricDoppler, pisa,
 } from '../data/clinicalFields'
 
+// Adult and Pediatric reports use the same tabs, fields and preview as Fetal.
+const FETAL_LAYOUT_TABS = ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview']
+const FETAL_LAYOUT_TYPES = new Set(['Fetal Echo', 'Adult Echo', 'Pediatric Echo'])
+
+function usesFetalLayout(type) {
+  return FETAL_LAYOUT_TYPES.has(type)
+}
+
+// Scan types whose structural/biometry/M-mode/doppler fields follow the EchoAI MOM (8 Dec) field list
+// instead of the fetal ones. Pediatric uses mm (per the MOM pediatric sheet); adult uses cm.
+const MOM_FIELD_TYPES = ['Adult Echo', 'Pediatric Echo']
+const usesMomFields = (type) => MOM_FIELD_TYPES.includes(type)
+const momUnitFor = (type) => (type === 'Pediatric Echo' ? 'mm' : 'cm')
+
 const tabsByType = {
-  'Adult Echo': ['Echo details', '2D measurements', 'M-Mode', 'Doppler', 'PISA', 'Aortic Stenosis', 'Impression', 'Preview'],
-  'Pediatric Echo': ['Echo details', 'Biometry', 'Doppler', 'Custom measurements', 'Impression', 'Preview'],
-  'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview'],
+  'Adult Echo': FETAL_LAYOUT_TABS,
+  'Pediatric Echo': FETAL_LAYOUT_TABS,
+  'Fetal Echo': FETAL_LAYOUT_TABS,
 }
 
 function normalizeTabName(tab, type) {
-  if (type === 'Fetal Echo') {
+  if (usesFetalLayout(type)) {
     if (tab === 'LMP details') return 'Gestation Details'
     if (tab === 'Echo details') return 'Structural Details'
     if (tab === 'Biometry' || tab === 'Cardiometry') return 'Cardiac Biometry'
@@ -299,7 +313,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
   // Recalculate gestational age if visit date changes and LMP is present
   useEffect(() => {
-    if (data.lmp && scanType === 'Fetal Echo') {
+    if (data.lmp && usesFetalLayout(scanType)) {
       const selectedVisit = visits.find((v) => String(v.id) === String(visitId))
       const ga = calculateGAFromLmp(data.lmp, selectedVisit?.visit_date)
       if (ga.weeks !== '' && (data.gaWeeks === undefined || data.gaWeeks === '')) {
@@ -324,7 +338,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     if (tr) next.rvsp = (4 * tr * tr + Number(data.rap || 3)).toFixed(1)
 
     // Fetal Echo calculations
-    if (scanType === 'Fetal Echo') {
+    if (usesFetalLayout(scanType)) {
       // Cardiothoracic ratio:
       const ha = Number(data.heartArea), ta = Number(data.thoraxArea)
       const cc = Number(data.cardiacCircumference), tc = Number(data.thoracicCircumference)
@@ -344,8 +358,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const raw = Number(data.raWidth), law = Number(data.laWidth)
       if (raw && law && law > 0) next.raLaRatio = (raw / law).toFixed(2)
 
+      const ral = Number(data.raLength), lal = Number(data.laLength)
+      if (ral && lal && lal > 0) next.raLaLengthRatio = (ral / lal).toFixed(2)
+
       const rvw = Number(data.rvWidth), lvw = Number(data.lvWidth)
       if (rvw && lvw && lvw > 0) next.rvLvRatio = (rvw / lvw).toFixed(2)
+
+      const rvl = Number(data.rvLength), lvl = Number(data.lvLength)
+      if (rvl && lvl && lvl > 0) next.rvLvLengthRatio = (rvl / lvl).toFixed(2)
 
       const mpa = Number(data.mpa), ascAo = Number(data.ascendingAorta)
       if (mpa && ascAo && ascAo > 0) next.mpaAoRatio = (mpa / ascAo).toFixed(2)
@@ -367,13 +387,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const rvFsVal = calculateFractionalShortening(data.rvidD, data.rvidS)
       if (rvFsVal !== '') next.rvFs = rvFsVal
 
-      // AoVA (Aortic Valve Annulus) Z-Score: Krishnan et al. (2016), Table 4A
-      next.avAnnulusZScore = calculateAoVAZScore(data.avAnnulus, data.gaWeeks)
+      // Krishnan et al. (2016) Table 4A Z-Scores using EGA = gaWeeks + (gaDays / 7)
+      Object.keys(TABLE_4A_EQUATIONS).forEach((paramKey) => {
+        next[`${paramKey}ZScore`] = calculateTable4AZScore(
+          paramKey,
+          data[paramKey],
+          data.gaWeeks,
+          data.gaDays,
+        )
+      })
 
-      // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured)
+      // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured, for parameters without Table 4A equations)
       if (zScoreRefs && typeof zScoreRefs === 'object') {
         Object.entries(zScoreRefs).forEach(([param, ref]) => {
-          if (param === 'avAnnulus') return
+          if (hasTable4AEquation(param)) return
           const val = Number(data[param])
           const rawMean = ref?.mean
           const rawSd = ref?.standard_deviation ?? ref?.sd
@@ -395,9 +422,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     return next
   }, [
     data.weight, data.height, data.lvedd, data.lvesd, data.avVmax, data.aorticValveVmax, data.trVmax, data.rap,
-    scanType, data.gaWeeks, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
+    scanType, data.gaWeeks, data.gaDays, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
     data.tvAnnulus, data.mvAnnulus, data.pvAnnulus, data.avAnnulus, data.raWidth, data.laWidth,
-    data.rvWidth, data.lvWidth, data.mpa, data.ascendingAorta, data.ductalArch3vt, data.aorticArch3vt,
+    data.rvWidth, data.lvWidth, data.rvLength, data.lvLength, data.mpa, data.ascendingAorta, data.ductalArch3vt, data.aorticArch3vt, data.aorticArchIsthmusSag,
     data.mvE, data.mvA, data.tvE, data.tvA, data.lvidD, data.lvidS, data.rvidD, data.rvidS,
     zScoreRefs, data
   ])
@@ -405,7 +432,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const handleScatterNormal = () => {
     setData((prev) => {
       const updated = { ...prev }
-      echoSections.forEach((section) => {
+      echoSectionsFor(scanType).forEach((section) => {
         section.fields.forEach((field) => {
           if (field.type === 'select') {
             if (field.options?.includes('Absent')) {
@@ -419,10 +446,17 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         })
       })
       updated.rhythm = 'Normal'
+      if (usesMomFields(scanType) && !String(prev.impression || '').trim()) {
+        updated.impression = adultNormalImpressionLines.join('\n')
+      }
       updated.reportType = 'Normal'
       updated.abnormal = false
       updated.ambiguity = false
-      updated.impression = 'Fetal Echocardiography did not reveal any abnormality in the structure, function, rate or rhythm of the fetal heart.'
+      updated.headerComments = ''
+      updated.footerComments = ''
+      updated.finalAdditionalComments = ''
+      updated.dopplerComments = ''
+      updated.comments = ''
       return updated
     })
   }
@@ -564,7 +598,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       })
     }
 
-    if (scanType === 'Fetal Echo') {
+    if (usesFetalLayout(scanType)) {
       if (!scopeTab || scopeTab === 'Gestation Details') {
         const hasLmp = Boolean(data.lmp && String(data.lmp).trim())
         const hasEdd = Boolean(data.edd && String(data.edd).trim())
@@ -582,19 +616,11 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       }
 
       if (!scopeTab || scopeTab === 'Cardiac Biometry' || scopeTab === 'Cardiometry' || scopeTab === 'Biometry') {
-        validateNonNegativeKeys([
-          'bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference',
-          'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength',
-          'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus',
-          'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag',
-        ])
+        validateNonNegativeKeys(biometryKeysFor(scanType))
       }
 
       if (!scopeTab || scopeTab === 'Pulsed Doppler' || scopeTab === 'Doppler') {
-        validateNonNegativeKeys([
-          'mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax',
-          'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr',
-        ])
+        validateNonNegativeKeys(dopplerKeysFor(scanType))
         if (String(data.rhythm || 'Normal').toLowerCase() === 'abnormal') {
           if (!data.rhythmComments || !String(data.rhythmComments).trim()) {
             newErrors.rhythmComments = 'Rhythm comment is required when marked abnormal'
@@ -603,13 +629,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       }
 
       if (!scopeTab || scopeTab === 'M mode' || scopeTab === 'M-Mode') {
-        validateNonNegativeKeys(['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'])
+        validateNonNegativeKeys(mModeKeysFor(scanType))
       }
     }
 
     // Check all echo finding fields: if marked 'Abnormal', the comment is mandatory!
     if (!scopeTab || scopeTab === 'Structural Details' || scopeTab === 'Echo details') {
-      echoSections.forEach((section) => {
+      echoSectionsFor(scanType).forEach((section) => {
         section.fields.forEach((field) => {
           const val = data[field.key]
           if (val && String(val).toLowerCase() === 'abnormal') {
@@ -631,13 +657,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       if (!data.primaryConsultant || !String(data.primaryConsultant).trim()) {
         newErrors.primaryConsultant = 'Primary consultant is required'
       }
-      if (!data.signedByLeft || !String(data.signedByLeft).trim()) {
-        newErrors.signedByLeft = 'Report signed by (L) is required.'
-      }
       if (!data.impression || !String(data.impression).trim()) {
         newErrors.impression = 'Final impression is required'
       }
-      if (scanType === 'Fetal Echo' && (!data.disclaimer || !String(data.disclaimer).trim())) {
+      if (usesFetalLayout(scanType) && (!data.disclaimer || !String(data.disclaimer).trim())) {
         newErrors.disclaimer = 'Disclaimer is required'
       }
       if (isCompleted && !isDoctor) {
@@ -664,32 +687,32 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const firstErrorMsg = validationErrors[errorKeys[0]] || 'Please resolve the highlighted validation errors.'
       setSaveError(firstErrorMsg)
       if (!scopeTab) {
-        if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate || validationErrors.fetuses) && scanType === 'Fetal Echo' && activeTab !== 'Gestation Details') {
+        if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate || validationErrors.fetuses) && usesFetalLayout(scanType) && activeTab !== 'Gestation Details') {
           setActiveTab('Gestation Details')
         } else if (
-          scanType === 'Fetal Echo' &&
-          ['bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference', 'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength', 'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus', 'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag'].some((k) => validationErrors[k]) &&
+          usesFetalLayout(scanType) &&
+          biometryKeysFor(scanType).some((k) => validationErrors[k]) &&
           activeTab !== 'Cardiac Biometry'
         ) {
           setActiveTab('Cardiac Biometry')
         } else if (
-          scanType === 'Fetal Echo' &&
-          ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr', 'rhythmComments'].some((k) => validationErrors[k]) &&
+          usesFetalLayout(scanType) &&
+          [...dopplerKeysFor(scanType), 'rhythmComments'].some((k) => validationErrors[k]) &&
           activeTab !== 'Pulsed Doppler'
         ) {
           setActiveTab('Pulsed Doppler')
         } else if (
-          scanType === 'Fetal Echo' &&
-          ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse'].some((k) => validationErrors[k]) &&
+          usesFetalLayout(scanType) &&
+          mModeKeysFor(scanType).some((k) => validationErrors[k]) &&
           activeTab !== 'M mode'
         ) {
           setActiveTab('M mode')
         } else {
           const hasEchoCommentError = errorKeys.some((k) => k.endsWith('Comment'))
           if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
-            setActiveTab(scanType === 'Fetal Echo' ? 'Structural Details' : 'Echo details')
+            setActiveTab(usesFetalLayout(scanType) ? 'Structural Details' : 'Echo details')
           } else if ((validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft || validationErrors.disclaimer || validationErrors.reportDone) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
-            setActiveTab(scanType === 'Fetal Echo' ? 'Final Impression' : 'Impression')
+            setActiveTab(usesFetalLayout(scanType) ? 'Final Impression' : 'Impression')
           }
         }
       }
@@ -768,7 +791,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }
   }
 
-  const fields = activeTab === '2D measurements' ? adult2D : activeTab === 'M-Mode' ? mMode : activeTab === 'PISA' ? pisa : activeTab === 'Aortic' || activeTab === 'Aortic Stenosis' ? aortic : activeTab === 'Biometry' ? (scanType === 'Fetal Echo' ? fetalBiometry : pediatricBiometry) : activeTab === 'Doppler' ? (scanType === 'Adult Echo' ? adultDoppler : scanType === 'Fetal Echo' ? fetalDoppler : pediatricDoppler) : []
+  const fields = activeTab === '2D measurements' ? adult2D : activeTab === 'M-Mode' ? mMode : activeTab === 'PISA' ? pisa : activeTab === 'Aortic' || activeTab === 'Aortic Stenosis' ? aortic : activeTab === 'Biometry' ? (usesFetalLayout(scanType) ? fetalBiometry : pediatricBiometry) : activeTab === 'Doppler' ? (scanType === 'Adult Echo' ? adultDoppler : usesFetalLayout(scanType) ? fetalDoppler : pediatricDoppler) : []
 
   return (
     <Workspace
@@ -776,7 +799,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       description="Patient-linked measurements, images, impression, referral letter and report output."
       actions={
         <>
-          {scanType === 'Fetal Echo' && (
+          {usesFetalLayout(scanType) && (
             <button
               type="button"
               className="secondary-button inline-flex items-center gap-1.5"
@@ -787,9 +810,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               Scatter Normal
             </button>
           )}
-          <select className="field-control w-44" value={scanType} onChange={(e) => changeType(e.target.value)}>
-            {Object.keys(tabsByType).map((type) => <option key={type}>{type}</option>)}
-          </select>
           <button className="primary-button" onClick={save} disabled={saving}>
             <Save className="h-4 w-4" />
             {saving ? 'Saving…' : 'Save report'}
@@ -804,17 +824,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     >
       <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
-          <div className="field-label">
-            <span className="select-none">Patient</span>
-            <SearchableSelect
-              options={patientOptions}
-              value={patientId}
-              onChange={(val) => { setPatientId(val); setVisitId('') }}
-              placeholder="Select"
-              searchPlaceholder="Search patient ID or name..."
-              clearable={false}
+          <label className="field-label">
+            <span className="select-none">Patient ID</span>
+            <input
+              type="text"
+              readOnly
+              className="field-control bg-slate-50 text-slate-700 cursor-default"
+              value={
+                patient
+                  ? `${patient.patient_id || ''}${patient.first_name || patient.last_name ? ` — ${`${patient.first_name || ''} ${patient.last_name || ''}`.trim()}` : ''}`.trim()
+                  : (patientId || '')
+              }
+              placeholder="Patient ID"
             />
-          </div>
+          </label>
           <label className="field-label">
             <span className="select-none">Visit</span>
             <select
@@ -959,7 +982,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       {/* Structural Details / Echo details */}
       {(activeTab === 'Structural Details' || activeTab === 'Echo details') && (
         <div className="space-y-4">
-          {echoSections.map((section) => (
+          {echoSectionsFor(scanType).map((section) => (
             <Section key={section.title} title={section.title}>
               <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
             </Section>
@@ -979,7 +1002,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Cardiac Biometry */}
-      {scanType === 'Fetal Echo' && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+      {usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+        <AdultCardiometry data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
+      )}
+      {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
         <FetalCardiometry
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -989,7 +1015,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Pulsed Doppler */}
-      {scanType === 'Fetal Echo' && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+      {usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+        <AdultPulsedDoppler data={data} setData={setData} errors={errors} />
+      )}
+      {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
         <FetalPulsedDoppler
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1000,7 +1029,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal M Mode */}
-      {scanType === 'Fetal Echo' && activeTab === 'M mode' && (
+      {usesMomFields(scanType) && activeTab === 'M mode' && (
+        <AdultMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
+      )}
+      {usesFetalLayout(scanType) && !usesMomFields(scanType) && activeTab === 'M mode' && (
         <FetalMMode
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1010,19 +1042,21 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Images */}
-      {scanType === 'Fetal Echo' && activeTab === 'Images' && (
+      {usesFetalLayout(scanType) && activeTab === 'Images' && (
         <ReportImagesTab
           patientId={patientId}
           visitId={visitId}
           images={reportImages}
           setImages={setReportImages}
+          selectedImageIds={data.selectedImageIds}
+          onSelectedImageIdsChange={(ids) => setData((prev) => ({ ...prev, selectedImageIds: ids }))}
           currentUser={currentUser}
           loading={loadingImages}
         />
       )}
 
       {/* Fetal Final Impression */}
-      {scanType === 'Fetal Echo' && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
+      {usesFetalLayout(scanType) && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
         <FetalFinalImpression
           data={data}
           setData={setData}
@@ -1032,11 +1066,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           isDoctor={isDoctor}
           isClinician={Boolean(currentUser?.isClinician)}
           onScatterNormal={handleScatterNormal}
+          normalImpressionLines={usesMomFields(scanType) ? adultNormalImpressionLines : []}
         />
       )}
 
       {/* Non-Fetal Echo tabs */}
-      {scanType !== 'Fetal Echo' && fields.length > 0 && (
+      {!usesFetalLayout(scanType) && fields.length > 0 && (
         <Section title={activeTab} description="All blank measurements are omitted from the final report. Calculated fields update when their source measurements are entered.">
           {['Biometry', 'Aortic'].includes(activeTab) ? (
             <ZScoreGrid fields={fields} data={{ ...data, ...calculated }} setData={setData} />
@@ -1055,8 +1090,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </Section>
       )}
 
-      {scanType !== 'Fetal Echo' && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
-      {scanType !== 'Fetal Echo' && activeTab === 'Impression' && <Impression data={data} setData={setData} doctors={doctors} errors={errors} setErrors={setErrors} isClinician={Boolean(currentUser?.isClinician)} />}
+      {!usesFetalLayout(scanType) && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
+      {!usesFetalLayout(scanType) && activeTab === 'Impression' && <Impression data={data} setData={setData} doctors={doctors} errors={errors} setErrors={setErrors} isClinician={Boolean(currentUser?.isClinician)} />}
       {activeTab === 'Referral letter' && <ReferralLetter data={data} setData={setData} doctors={doctors} patient={patient} />}
       {activeTab === 'Preview' && (
         <ReportPreview
@@ -1268,7 +1303,6 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
       const isMissingRequired =
         !updated.indication?.trim() ||
         !updated.primaryConsultant?.trim() ||
-        !updated.signedByLeft?.trim() ||
         !updated.headerComments?.trim() ||
         !updated.impression?.trim()
       if (isMissingRequired) {
@@ -1290,9 +1324,6 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
     }
     if (updated.primaryConsultant && String(updated.primaryConsultant).trim()) {
       setErrors?.((prev) => ({ ...prev, primaryConsultant: '' }))
-    }
-    if (updated.signedByLeft && String(updated.signedByLeft).trim()) {
-      setErrors?.((prev) => ({ ...prev, signedByLeft: '' }))
     }
     setData(updated)
   }
@@ -1362,6 +1393,18 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
             error={errors.impression}
           />
           <div className="mt-3">
+            <IcdCommentsInput
+              value={data.icdComments}
+              onChange={(entries) =>
+                setData((prev) => ({
+                  ...prev,
+                  icdComments: entries,
+                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
+                }))
+              }
+            />
+          </div>
+          <div className="mt-3">
             <Field
               type="textarea"
               rows={4}
@@ -1377,18 +1420,6 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
               label="Disclaimer comments"
               value={data.disclaimer}
               onChange={(value) => setData((prev) => ({ ...prev, disclaimer: value }))}
-            />
-          </div>
-          <div className="mt-3">
-            <IcdCommentsInput
-              value={data.icdComments}
-              onChange={(entries) =>
-                setData((prev) => ({
-                  ...prev,
-                  icdComments: entries,
-                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
-                }))
-              }
             />
           </div>
           <div className="mt-3">
@@ -1418,6 +1449,261 @@ function Impression({ data, setData, doctors, errors = {}, setErrors, isClinicia
           )}
         </Section>
       </div>
+    </div>
+  )
+}
+
+// ---- Adult Echo measurement tabs (fields per EchoAI MOM 8 Dec, adult echocardiography list) ----
+
+const adultBodyFields = [
+  { key: 'height', label: 'Height', unit: 'cm' },
+  { key: 'weight', label: 'Weight', unit: 'kg' },
+  { key: 'bsa', label: 'BSA', unit: 'm²', readOnly: true },
+]
+
+// Biometry: Dimension (cm) + Z score
+const adultBiometryRows = [
+  { key: 'tvAnnulus', label: 'TV Annulus' },
+  { key: 'avAnnulus', label: 'AoV Annulus' },
+  { key: 'pvAnnulus', label: 'PV Annulus' },
+  { key: 'mpa', label: 'MPA' },
+  { key: 'rpa', label: 'RPA' },
+  { key: 'lpa', label: 'LPA' },
+  { key: 'aoSinus', label: 'Ao Sinus' },
+  { key: 'stj', label: 'STJ' },
+  { key: 'ascendingAo', label: 'AAO' },
+  { key: 'archProximal', label: 'Arch - Proximal' },
+  { key: 'archDistal', label: 'Arch - Distal' },
+]
+
+// M-Mode: Dimension (cm) + Z score
+const adultMModeRows = [
+  { key: 'rvidD', label: 'RVID d' },
+  { key: 'ivsD', label: 'IVS d' },
+  { key: 'ivsS', label: 'IVS s' },
+  { key: 'lvidD', label: 'LVID d' },
+  { key: 'lvidS', label: 'LVID s' },
+  { key: 'lvpwD', label: 'LVPW d' },
+  { key: 'lvpwS', label: 'LVPW s' },
+  { key: 'mmLa', label: 'LA' },
+  { key: 'mmAo', label: 'AO' },
+  { key: 'laAoRatio', label: 'LA/AO', readOnly: true },
+  { key: 'tapse', label: 'TAPSE' },
+  { key: 'mapse', label: 'MAPSE' },
+]
+
+// Pulsed Doppler
+const adultDopplerSites = [
+  { prefix: 'pdTv', label: 'TV' },
+  { prefix: 'pdTrJet', label: 'TR jet' },
+  { prefix: 'pdMv', label: 'MV' },
+  { prefix: 'pdAoV', label: 'Ao V' },
+  { prefix: 'pdPulV', label: 'Pul. V' },
+]
+const adultDopplerColumns = [
+  { suffix: 'E', label: 'E (m/s)' },
+  { suffix: 'A', label: 'A (m/s)' },
+  { suffix: 'PeakVel', label: 'Peak velocity (m/s)' },
+  { suffix: 'PeakGrad', label: 'Peak gradient (mmHg)' },
+  { suffix: 'MeanGrad', label: 'Mean gradient (mmHg)' },
+]
+const adultTdiSites = [
+  { prefix: 'pdRvWall', label: 'RV Wall' },
+  { prefix: 'pdLvWall', label: 'LV Wall' },
+  { prefix: 'pdSeptal', label: 'Septal' },
+]
+const adultTdiColumns = [
+  { suffix: 'EPrime', label: "E' (m/s)" },
+  { suffix: 'APrime', label: "A' (m/s)" },
+  { suffix: 'S', label: 'S (m/s)' },
+]
+
+const pediatricBiometryRows = [{ key: 'mvAnnulus', label: 'MV Annulus' }, ...adultBiometryRows]
+const adultBiometryKeys = ['height', 'weight', ...pediatricBiometryRows.map((r) => r.key)]
+const adultMModeKeys = adultMModeRows.filter((r) => !r.readOnly).map((r) => r.key)
+const adultDopplerKeys = [
+  ...adultDopplerSites.flatMap((s) => adultDopplerColumns.map((c) => `${s.prefix}${c.suffix}`)),
+  ...adultTdiSites.flatMap((s) => adultTdiColumns.map((c) => `${s.prefix}${c.suffix}`)),
+]
+const fetalBiometryKeys = [
+  'bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference',
+  'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength',
+  'rvWidth', 'lvWidth', 'rvLength', 'lvLength', 'avAnnulus', 'pvAnnulus',
+  'mpa', 'ductalArch3vt', 'aorticArch3vt', 'aorticArchSag', 'aorticArchIsthmusSag',
+]
+const fetalDopplerKeys = ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr']
+const fetalMModeKeys = ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse']
+const biometryKeysFor = (type) => (usesMomFields(type) ? adultBiometryKeys : fetalBiometryKeys)
+const dopplerKeysFor = (type) => (usesMomFields(type) ? adultDopplerKeys : fetalDopplerKeys)
+const mModeKeysFor = (type) => (usesMomFields(type) ? adultMModeKeys : fetalMModeKeys)
+const echoSectionsFor = (type) => (usesMomFields(type) ? adultEchoSections : echoSections)
+
+function useNonNegativeInput(setData) {
+  const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
+  const updateNonNegative = (key, val) => {
+    if (val !== '' && (String(val).trim().startsWith('-') || Number(val) < 0)) return
+    update(key, val)
+  }
+  const blockNegativeKeyDown = (e) => {
+    if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault()
+  }
+  const blockNegativePaste = (e) => {
+    const pasted = e.clipboardData?.getData('text') ?? ''
+    if (pasted.trim().startsWith('-') || (pasted.trim() !== '' && Number(pasted) < 0)) e.preventDefault()
+  }
+  return { update, updateNonNegative, blockNegativeKeyDown, blockNegativePaste }
+}
+
+function NumberCell({ value, onChange, readOnly = false, placeholder = '', inputs, errorText }) {
+  return (
+    <>
+      <input
+        type={readOnly ? 'text' : 'number'}
+        min={readOnly ? undefined : '0'}
+        step="any"
+        readOnly={readOnly}
+        className={`field-control text-xs py-1 ${readOnly ? 'bg-slate-100 text-teal-800 font-bold' : ''} ${errorText ? 'border-red-500' : ''}`}
+        placeholder={readOnly ? 'Auto' : placeholder}
+        value={value ?? ''}
+        onKeyDown={readOnly ? undefined : inputs.blockNegativeKeyDown}
+        onPaste={readOnly ? undefined : inputs.blockNegativePaste}
+        onChange={readOnly ? undefined : onChange}
+      />
+      {errorText && <span className="text-[10px] text-red-600">{errorText}</span>}
+    </>
+  )
+}
+
+function DimensionZScoreTable({ title, rows, data, setData, errors = {}, unit = 'cm' }) {
+  const inputs = useNonNegativeInput(setData)
+  return (
+    <Section title={title}>
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full text-xs text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
+              <th className="py-2.5 px-3">Parameter</th>
+              <th className="py-2.5 px-3 w-48">Dimension ({unit})</th>
+              <th className="py-2.5 px-3 w-40 text-center">Z score</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((row, idx) => (
+              <tr key={row.key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                <td className="py-2 px-3 font-semibold text-slate-800">{row.label}</td>
+                <td className="py-2 px-3">
+                  <NumberCell
+                    value={data[row.key]}
+                    readOnly={row.readOnly}
+                    placeholder={unit}
+                    inputs={inputs}
+                    errorText={errors[row.key]}
+                    onChange={(e) => inputs.updateNonNegative(row.key, e.target.value)}
+                  />
+                </td>
+                <td className="py-2 px-3">
+                  <input
+                    type="text"
+                    className="field-control text-xs py-1 text-center font-semibold text-teal-800"
+                    placeholder="Z score"
+                    value={data[`${row.key}ZScore`] ?? ''}
+                    onChange={(e) => inputs.update(`${row.key}ZScore`, e.target.value)}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+}
+
+function AdultCardiometry({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
+  const isPediatric = scanType === 'Pediatric Echo'
+  const inputs = useNonNegativeInput(setData)
+  return (
+    <div className="space-y-6">
+      <Section title="Patient measurements">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {adultBodyFields.map((field) => (
+            <div key={field.key} className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs">
+              <label className="block text-xs font-semibold text-slate-700 mb-1 select-none">{field.label} ({field.unit})</label>
+              <NumberCell
+                value={data[field.key]}
+                readOnly={field.readOnly}
+                placeholder={`Enter ${field.label}`}
+                inputs={inputs}
+                errorText={errors[field.key]}
+                onChange={(e) => inputs.updateNonNegative(field.key, e.target.value)}
+              />
+            </div>
+          ))}
+        </div>
+      </Section>
+      <DimensionZScoreTable
+        title={isPediatric ? 'Biometry' : 'Adult Biometry'}
+        rows={isPediatric ? pediatricBiometryRows : adultBiometryRows}
+        unit={momUnitFor(scanType)}
+        data={data}
+        setData={setData}
+        errors={errors}
+      />
+    </div>
+  )
+}
+
+function AdultMMode({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
+  return (
+    <div className="space-y-6">
+      <DimensionZScoreTable title="M-Mode" rows={adultMModeRows} unit={momUnitFor(scanType)} data={data} setData={setData} errors={errors} />
+      {data.lvFs ? (
+        <p className="text-xs text-slate-600">LV fractional shortening (from LVID d / LVID s): <strong className="text-teal-800">{data.lvFs}%</strong></p>
+      ) : null}
+    </div>
+  )
+}
+
+function AdultPulsedDoppler({ data, setData, errors = {} }) {
+  const inputs = useNonNegativeInput(setData)
+  const renderTable = (title, sites, columns) => (
+    <Section title={title}>
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+          <thead>
+            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
+              <th className="py-2.5 px-3">Site</th>
+              {columns.map((col) => <th key={col.suffix} className="py-2.5 px-3 text-center">{col.label}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {sites.map((site, idx) => (
+              <tr key={site.prefix} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                <td className="py-2 px-3 font-semibold text-slate-800">{site.label}</td>
+                {columns.map((col) => {
+                  const key = `${site.prefix}${col.suffix}`
+                  return (
+                    <td key={key} className="py-2 px-2">
+                      <NumberCell
+                        value={data[key]}
+                        inputs={inputs}
+                        errorText={errors[key]}
+                        onChange={(e) => inputs.updateNonNegative(key, e.target.value)}
+                      />
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+  return (
+    <div className="space-y-6">
+      {renderTable('Pulsed Doppler', adultDopplerSites, adultDopplerColumns)}
+      {renderTable('Tissue Doppler', adultTdiSites, adultTdiColumns)}
     </div>
   )
 }
@@ -1459,6 +1745,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
       label: 'Atrial Dimensions (Length)',
       right: { key: 'raLength', label: 'Right atrial length', unit: 'mm', zKey: 'raLengthZScore' },
       left: { key: 'laLength', label: 'Left atrial length', unit: 'mm', zKey: 'laLengthZScore' },
+      ratio: { key: 'raLaLengthRatio', label: 'RA / LA length ratio' },
     },
     {
       label: 'Ventricular Dimensions (Width)',
@@ -1470,6 +1757,7 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
       label: 'Ventricular Dimensions (Length)',
       right: { key: 'rvLength', label: 'Right ventricular length', unit: 'mm', zKey: 'rvLengthZScore' },
       left: { key: 'lvLength', label: 'Left ventricular length', unit: 'mm', zKey: 'lvLengthZScore' },
+      ratio: { key: 'rvLvLengthRatio', label: 'RV / LV length ratio' },
     },
     {
       label: 'Great Arteries',
@@ -1485,11 +1773,11 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
     },
     {
       label: 'Sagittal Arches',
-      rightList: [
+      right: null,
+      leftList: [
         { key: 'aorticArchSag', label: 'Aortic arch-sag', unit: 'mm', zKey: 'aorticArchSagZScore' },
         { key: 'aorticArchIsthmusSag', label: 'Aortic arch isthmus-sag', unit: 'mm', zKey: 'aorticArchIsthmusSagZScore' },
       ],
-      left: null,
     },
   ]
 
@@ -1602,28 +1890,40 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     {pair.rightList ? (
                       <div className="space-y-2">
-                        {pair.rightList.map((item) => (
-                          <div key={item.zKey}>
-                            <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
-                            <input
-                              type="text"
-                              className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                              placeholder="Z-score"
-                              value={data[item.zKey] ?? calculated[item.zKey] ?? ''}
-                              onChange={(e) => update(item.zKey, e.target.value)}
-                            />
-                          </div>
-                        ))}
+                        {pair.rightList.map((item) => {
+                          const isAuto = hasTable4AEquation(item.key)
+                          return (
+                            <div key={item.zKey}>
+                              <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
+                              <input
+                                type="text"
+                                readOnly={isAuto}
+                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                                  isAuto ? 'bg-slate-50 cursor-default' : ''
+                                }`}
+                                placeholder={isAuto ? 'Auto' : 'Z-score'}
+                                value={isAuto ? (calculated[item.zKey] ?? '') : (data[item.zKey] ?? calculated[item.zKey] ?? '')}
+                                onChange={isAuto ? undefined : (e) => update(item.zKey, e.target.value)}
+                              />
+                            </div>
+                          )
+                        })}
                       </div>
-                    ) : pair.right ? (
-                      <input
-                        type="text"
-                        className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                        placeholder="Z-score"
-                        value={data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? ''}
-                        onChange={(e) => update(pair.right.zKey, e.target.value)}
-                      />
-                    ) : (
+                    ) : pair.right ? (() => {
+                      const isAuto = hasTable4AEquation(pair.right.key)
+                      return (
+                        <input
+                          type="text"
+                          readOnly={isAuto}
+                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                            isAuto ? 'bg-slate-50 cursor-default' : ''
+                          }`}
+                          placeholder={isAuto ? 'Auto' : 'Z-score'}
+                          value={isAuto ? (calculated[pair.right.zKey] ?? '') : (data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? '')}
+                          onChange={isAuto ? undefined : (e) => update(pair.right.zKey, e.target.value)}
+                        />
+                      )
+                    })() : (
                       <span className="text-slate-300">—</span>
                     )}
                   </td>
@@ -1669,39 +1969,40 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                   <td className="py-2 px-3 text-center">
                     {pair.leftList ? (
                       <div className="space-y-2">
-                        {pair.leftList.map((item) => (
-                          <div key={item.zKey}>
-                            <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
-                            <input
-                              type="text"
-                              className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                              placeholder="Z-score"
-                              value={data[item.zKey] ?? calculated[item.zKey] ?? ''}
-                              onChange={(e) => update(item.zKey, e.target.value)}
-                            />
-                          </div>
-                        ))}
+                        {pair.leftList.map((item) => {
+                          const isAuto = hasTable4AEquation(item.key)
+                          return (
+                            <div key={item.zKey}>
+                              <span className="block text-[10px] text-transparent mb-0.5 select-none" aria-hidden="true">{item.label}</span>
+                              <input
+                                type="text"
+                                readOnly={isAuto}
+                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                                  isAuto ? 'bg-slate-50 cursor-default' : ''
+                                }`}
+                                placeholder={isAuto ? 'Auto' : 'Z-score'}
+                                value={isAuto ? (calculated[item.zKey] ?? '') : (data[item.zKey] ?? calculated[item.zKey] ?? '')}
+                                onChange={isAuto ? undefined : (e) => update(item.zKey, e.target.value)}
+                              />
+                            </div>
+                          )
+                        })}
                       </div>
-                    ) : pair.left ? (
-                      <input
-                        type="text"
-                        readOnly={pair.left.zKey === 'avAnnulusZScore'}
-                        className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                          pair.left.zKey === 'avAnnulusZScore' ? 'bg-slate-50 cursor-default' : ''
-                        }`}
-                        placeholder={pair.left.zKey === 'avAnnulusZScore' ? 'Auto' : 'Z-score'}
-                        value={
-                          pair.left.zKey === 'avAnnulusZScore'
-                            ? (calculated.avAnnulusZScore ?? '')
-                            : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')
-                        }
-                        onChange={
-                          pair.left.zKey === 'avAnnulusZScore'
-                            ? undefined
-                            : (e) => update(pair.left.zKey, e.target.value)
-                        }
-                      />
-                    ) : (
+                    ) : pair.left ? (() => {
+                      const isAuto = hasTable4AEquation(pair.left.key)
+                      return (
+                        <input
+                          type="text"
+                          readOnly={isAuto}
+                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
+                            isAuto ? 'bg-slate-50 cursor-default' : ''
+                          }`}
+                          placeholder={isAuto ? 'Auto' : 'Z-score'}
+                          value={isAuto ? (calculated[pair.left.zKey] ?? '') : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')}
+                          onChange={isAuto ? undefined : (e) => update(pair.left.zKey, e.target.value)}
+                        />
+                      )
+                    })() : (
                       <span className="text-slate-300">—</span>
                     )}
                   </td>
@@ -1874,7 +2175,7 @@ function FetalMMode({ data, setData, calculated, errors = {} }) {
   )
 }
 
-function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal }) {
+function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal, normalImpressionLines = [] }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
   const [disclaimerTemplates, setDisclaimerTemplates] = useState([])
@@ -1886,6 +2187,30 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
   const [templateContent, setTemplateContent] = useState('')
   const [templateError, setTemplateError] = useState('')
   const [savingTemplate, setSavingTemplate] = useState(false)
+  const [openTemplateDropdown, setOpenTemplateDropdown] = useState(null)
+  const impressionDropdownRef = useRef(null)
+  const disclaimerDropdownRef = useRef(null)
+
+  useEffect(() => {
+    if (!openTemplateDropdown) return
+    const handleClickOutside = (event) => {
+      const targetRef = openTemplateDropdown === 'impression' ? impressionDropdownRef : disclaimerDropdownRef
+      if (targetRef.current && !targetRef.current.contains(event.target)) {
+        setOpenTemplateDropdown(null)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpenTemplateDropdown(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [openTemplateDropdown])
 
   useEffect(() => {
     let active = true
@@ -2061,26 +2386,6 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             onChange={(v) => update('secondConsultant', v)}
           />
           <Field
-            label="Report signed by (L) *"
-            type="select"
-            options={doctorNames}
-            addable
-            optionField="signedByLeft"
-            value={data.signedByLeft}
-            onChange={(v) => update('signedByLeft', v)}
-            hasError={Boolean(errors.signedByLeft)}
-            error={errors.signedByLeft}
-          />
-          <Field
-            label="Report signed by (R)"
-            type="select"
-            options={doctorNames}
-            addable
-            optionField="signedByRight"
-            value={data.signedByRight}
-            onChange={(v) => update('signedByRight', v)}
-          />
-          <Field
             label="Audit done"
             type="select"
             options={['No', 'Yes']}
@@ -2164,161 +2469,247 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
         </Section>
 
         <Section title="Final Impression & Sign-Off">
-          <div>
-            <div className="field-label">
-              <div className="flex items-center justify-between gap-2">
-                <span className="select-none">
-                  Final impression <span className="text-red-500 font-bold">*</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openCreateTemplateModal('impression')}
-                  title="Save current final impression as reusable template"
-                  aria-label="Add final impression template"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+          {normalImpressionLines.length > 0 && (
+            <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <span className="block text-xs font-semibold text-slate-700 mb-2 select-none">Normal impression statements</span>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {normalImpressionLines.map((line) => {
+                  const lines = String(data.impression || '').split('\n').map((l) => l.trim())
+                  const checked = lines.includes(line)
+                  return (
+                    <label key={line} className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const current = String(data.impression || '').split('\n').filter((l) => l.trim() !== '')
+                          const next = checked ? current.filter((l) => l.trim() !== line) : [...current, line]
+                          update('impression', next.join('\n'))
+                        }}
+                      />
+                      {line}
+                    </label>
+                  )
+                })}
               </div>
-              <textarea
-                rows={5}
-                className={`field-control h-auto py-2 ${errors.impression ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
-                placeholder="Comprehensive clinical impression..."
-                value={data.impression ?? ''}
-                onChange={(e) => update('impression', e.target.value)}
-              />
+            </div>
+          )}
+          <div ref={impressionDropdownRef}>
+            <div className="field-label">
+              <span className="select-none">
+                Final impression <span className="text-red-500 font-bold">*</span>
+              </span>
+              <div className="relative">
+                <textarea
+                  rows={5}
+                  className={`field-control h-auto py-2 pr-16 ${errors.impression ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
+                  placeholder="Comprehensive clinical impression..."
+                  value={data.impression ?? ''}
+                  onChange={(e) => update('impression', e.target.value)}
+                />
+                <div className="absolute right-2 top-2 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openCreateTemplateModal('impression')}
+                    title="Save current final impression as reusable template"
+                    aria-label="Add final impression template"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenTemplateDropdown((prev) => (prev === 'impression' ? null : 'impression'))}
+                    title="Select saved final impression template"
+                    aria-label="Toggle final impression templates"
+                    aria-expanded={openTemplateDropdown === 'impression'}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        openTemplateDropdown === 'impression' ? 'rotate-180 text-teal-600' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {openTemplateDropdown === 'impression' && (
+                  <div className="absolute left-0 right-0 top-10 z-40 rounded-lg border border-slate-200 bg-white p-2 shadow-xl">
+                    <div className="mb-1.5 flex items-center justify-between px-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
+                        Saved Final Impression Templates ({impressionTemplates.length})
+                      </span>
+                    </div>
+                    {impressionTemplates.length > 0 ? (
+                      <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                        {impressionTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              update('impression', tpl.content)
+                              setOpenTemplateDropdown(null)
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                update('impression', tpl.content)
+                                setOpenTemplateDropdown(null)
+                              }
+                            }}
+                            className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => openEditTemplateModal('impression', tpl, e)}
+                                title="Edit template"
+                                aria-label={`Edit ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteTemplate('impression', tpl.id, e)}
+                                title="Delete template"
+                                aria-label={`Delete ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="px-2 py-2 text-xs text-slate-500">No saved final impression templates yet.</p>
+                    )}
+                  </div>
+                )}
+              </div>
               {errors.impression && <span className="text-xs text-red-600 font-medium">{errors.impression}</span>}
             </div>
-
-            {impressionTemplates.length > 0 && (
-              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
-                <div className="mb-1.5 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
-                    Saved Final Impression Templates ({impressionTemplates.length})
-                  </span>
-                </div>
-                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                  {impressionTemplates.map((tpl) => (
-                    <div
-                      key={tpl.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => update('impression', tpl.content)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          update('impression', tpl.content)
-                        }
-                      }}
-                      className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => openEditTemplateModal('impression', tpl, e)}
-                          title="Edit template"
-                          aria-label={`Edit ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteTemplate('impression', tpl.id, e)}
-                          title="Delete template"
-                          aria-label={`Delete ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="mt-4">
+            <IcdCommentsInput
+              value={data.icdComments}
+              onChange={(entries) => {
+                setData((prev) => ({
+                  ...prev,
+                  icdComments: entries,
+                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
+                }))
+              }}
+            />
+          </div>
+
+          <div className="mt-4" ref={disclaimerDropdownRef}>
             <div className="field-label">
-              <div className="flex items-center justify-between gap-2">
-                <span className="select-none">
-                  Disclaimer comments <span className="text-red-500 font-bold">*</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openCreateTemplateModal('disclaimer')}
-                  title="Save current disclaimer as reusable template"
-                  aria-label="Add disclaimer template"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+              <span className="select-none">
+                Disclaimer comments <span className="text-red-500 font-bold">*</span>
+              </span>
+              <div className="relative">
+                <textarea
+                  rows={3}
+                  className={`field-control h-auto py-2 pr-16 ${errors.disclaimer ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
+                  value={data.disclaimer ?? ''}
+                  onChange={(e) => update('disclaimer', e.target.value)}
+                />
+                <div className="absolute right-2 top-2 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openCreateTemplateModal('disclaimer')}
+                    title="Save current disclaimer as reusable template"
+                    aria-label="Add disclaimer template"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenTemplateDropdown((prev) => (prev === 'disclaimer' ? null : 'disclaimer'))}
+                    title="Select saved disclaimer template"
+                    aria-label="Toggle disclaimer templates"
+                    aria-expanded={openTemplateDropdown === 'disclaimer'}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        openTemplateDropdown === 'disclaimer' ? 'rotate-180 text-teal-600' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {openTemplateDropdown === 'disclaimer' && (
+                  <div className="absolute left-0 right-0 top-10 z-40 rounded-lg border border-slate-200 bg-white p-2 shadow-xl">
+                    <div className="mb-1.5 flex items-center justify-between px-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
+                        Saved Disclaimer Templates ({disclaimerTemplates.length})
+                      </span>
+                    </div>
+                    {disclaimerTemplates.length > 0 ? (
+                      <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                        {disclaimerTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              update('disclaimer', tpl.content)
+                              setOpenTemplateDropdown(null)
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                update('disclaimer', tpl.content)
+                                setOpenTemplateDropdown(null)
+                              }
+                            }}
+                            className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => openEditTemplateModal('disclaimer', tpl, e)}
+                                title="Edit template"
+                                aria-label={`Edit ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteTemplate('disclaimer', tpl.id, e)}
+                                title="Delete template"
+                                aria-label={`Delete ${tpl.name}`}
+                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="px-2 py-2 text-xs text-slate-500">No saved disclaimer templates yet.</p>
+                    )}
+                  </div>
+                )}
               </div>
-              <textarea
-                rows={3}
-                className={`field-control h-auto py-2 ${errors.disclaimer ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''}`}
-                value={data.disclaimer ?? ''}
-                onChange={(e) => update('disclaimer', e.target.value)}
-              />
               {errors.disclaimer && <span className="text-xs text-red-600 font-medium">{errors.disclaimer}</span>}
             </div>
-
-            {disclaimerTemplates.length > 0 && (
-              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
-                <div className="mb-1.5 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 select-none">
-                    Saved Disclaimer Templates ({disclaimerTemplates.length})
-                  </span>
-                </div>
-                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                  {disclaimerTemplates.map((tpl) => (
-                    <div
-                      key={tpl.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => update('disclaimer', tpl.content)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          update('disclaimer', tpl.content)
-                        }
-                      }}
-                      className="group flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:border-teal-300 hover:bg-teal-50/40 cursor-pointer"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-800 truncate">{tpl.name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-2">{tpl.content}</div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => openEditTemplateModal('disclaimer', tpl, e)}
-                          title="Edit template"
-                          aria-label={`Edit ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-teal-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteTemplate('disclaimer', tpl.id, e)}
-                          title="Delete template"
-                          aria-label={`Delete ${tpl.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           {templateModalOpen && (
@@ -2394,19 +2785,6 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
           )}
 
           <div className="mt-4">
-            <IcdCommentsInput
-              value={data.icdComments}
-              onChange={(entries) => {
-                setData((prev) => ({
-                  ...prev,
-                  icdComments: entries,
-                  icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
-                }))
-              }}
-            />
-          </div>
-
-          <div className="mt-4">
             <Field
               type="textarea"
               rows={3}
@@ -2467,9 +2845,10 @@ function ReferralLetter({ data, setData, doctors, patient }) {
 }
 
 function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, images = [], onNavigateTab, onPrevious }) {
-  if (scanType === 'Fetal Echo') {
+  if (usesFetalLayout(scanType)) {
     return (
       <FetalEchoTemplateReport
+        scanType={scanType}
         data={data}
         setData={setData}
         patient={patient}
@@ -2502,8 +2881,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
     { key: 'pageNumberDate', label: 'Page number and date', type: 'checkbox' },
     { key: 'printFooterText', label: 'Print footer text', type: 'checkbox' }
   ]
-  const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode'].includes(key) && typeof value !== 'object').slice(0, 90)
-  const previewIcdEntries = normalizeIcdEntries(data.icdComments || data.icdCode)
+  const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode', 'signedByLeft', 'signedByRight', 'impression', 'recommendations', 'headerComments', 'footerComments', 'auditorComments', 'internalComments'].includes(key) && typeof value !== 'object').slice(0, 90)
   return (
     <div className="grid gap-4 xl:grid-cols-[340px_1fr]">
       <Section title="Report layout and print options">
@@ -2536,35 +2914,6 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
             </div>
           ))}
         </div>
-        {(data.finalAdditionalComments?.trim() || previewIcdEntries.length > 0) && (
-          <div
-            className={`mt-6 grid grid-cols-1 ${
-              data.finalAdditionalComments?.trim() && previewIcdEntries.length > 0
-                ? 'md:grid-cols-2 print:grid-cols-2'
-                : ''
-            } gap-4 items-start`}
-          >
-            {data.finalAdditionalComments?.trim() && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-sm">
-                <p className="font-semibold text-slate-800 mb-1">Additional Comments</p>
-                <p className="whitespace-pre-line text-slate-700">{data.finalAdditionalComments}</p>
-              </div>
-            )}
-            {previewIcdEntries.length > 0 && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-sm">
-                <p className="font-semibold text-slate-800 mb-1">ICD-10 Comments</p>
-                <ul className="space-y-1 text-slate-700">
-                  {previewIcdEntries.map((item, idx) => (
-                    <li key={`${item.code || 'icd'}-${idx}`} className="flex items-baseline gap-2">
-                      {item.code && <span className="font-mono font-bold text-teal-800">{item.code}</span>}
-                      <span>{item.description}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
         {data.disclaimer && <p className="mt-8 border-t pt-3 text-xs text-slate-500">{data.disclaimer}</p>}
       </div>
     </div>

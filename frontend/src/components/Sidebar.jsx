@@ -64,9 +64,9 @@ function Sidebar() {
     ? [
         { path: '/home', icon: Home, label: 'Home' },
         { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/visits', icon: Calendar, label: 'Appointment' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
-        { path: '/visits', icon: Calendar, label: 'Appointment' },
       ]
     : [
         { path: '/home', icon: Home, label: 'Home' },
@@ -98,7 +98,7 @@ function Sidebar() {
   }
 
   return (
-    <aside className="no-print sticky top-0 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-[#d4e5df] bg-[#e9f3f0] p-4 font-sans text-slate-700 select-none">
+    <aside className="no-print sticky top-0 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-[#d4e5df] bg-white p-4 font-sans text-slate-700 select-none">
       {/* Top: Logo + Navigation */}
       <div className="flex min-h-0 flex-1 flex-col space-y-5 overflow-y-auto no-scrollbar">
         <div className="px-2 pt-1">

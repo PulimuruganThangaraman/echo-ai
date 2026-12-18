@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react'
 import { Printer, Edit, Eye, CheckCircle2, ArrowLeft } from 'lucide-react'
 import { formatPatientAgeYearsAndMonths } from '../data/locationData'
-import { normalizeIcdEntries } from '../data/icd10Codes'
 
 // Value empty check helper: distinguishes actual values (0, '0', false, 'No') from missing values
 function isEmptyValue(val) {
@@ -25,7 +24,9 @@ export default function FetalEchoTemplateReport({
   onPrevious = null,
   report = null,
   images = [],
+  scanType = 'Fetal Echo',
 }) {
+  const reportHeading = `${String(scanType || 'Fetal Echo').replace(/\s*Echo$/i, '')} Echocardiography Report`
   const [zoom, setZoom] = useState(100)
   const [printSections, setPrintSections] = useState({
     gestation: true,
@@ -60,10 +61,14 @@ export default function FetalEchoTemplateReport({
   const p = patient || (patients && patients.find((item) => String(item.id) === String(patientId))) || data.patient || {}
   const v = visit || data.visit || {}
   const d = report || data || {}
-  const reportImages = useMemo(
-    () => (Array.isArray(images) && images.length > 0 ? images : Array.isArray(d.images) ? d.images : []),
-    [images, d.images]
-  )
+  const reportImages = useMemo(() => {
+    const allImages = Array.isArray(images) && images.length > 0 ? images : Array.isArray(d.images) ? d.images : []
+    if (!Array.isArray(d.selectedImageIds)) return allImages
+    const selectedSet = new Set(d.selectedImageIds.map(String))
+    return allImages.filter((img) =>
+      selectedSet.has(String(img?.id || img?.url || img?.data_url || img?.name || ''))
+    )
+  }, [images, d.images, d.selectedImageIds])
 
   // Helper resolvers
   const resolve = (...keys) => {
@@ -285,6 +290,7 @@ export default function FetalEchoTemplateReport({
       group: 'Atrial Dimensions (Length)',
       right: { label: 'Right Atrial Length (mm)', val: resolve('raLength', 'biometry.b_mode.right_atrial_length'), z: resolve('raLengthZScore') },
       left: { label: 'Left Atrial Length (mm)', val: resolve('laLength', 'biometry.b_mode.left_atrial_length'), z: resolve('laLengthZScore') },
+      ratio: { label: 'RA / LA Length Ratio', val: resolve('raLaLengthRatio') },
     },
     {
       group: 'Ventricular Dimensions (Width)',
@@ -296,6 +302,7 @@ export default function FetalEchoTemplateReport({
       group: 'Ventricular Dimensions (Length)',
       right: { label: 'Right Ventricular Length (mm)', val: resolve('rvLength'), z: resolve('rvLengthZScore') },
       left: { label: 'Left Ventricular Length (mm)', val: resolve('lvLength'), z: resolve('lvLengthZScore') },
+      ratio: { label: 'RV / LV Length Ratio', val: resolve('rvLvLengthRatio') },
     },
     {
       group: 'Great Arteries',
@@ -311,11 +318,11 @@ export default function FetalEchoTemplateReport({
     },
     {
       group: 'Sagittal Arches',
-      rightList: [
+      right: null,
+      leftList: [
         { label: 'Aortic Arch-sag (mm)', val: resolve('aorticArchSag'), z: resolve('aorticArchSagZScore') },
         { label: 'Aortic Arch Isthmus-sag (mm)', val: resolve('aorticArchIsthmusSag', 'aorticIsthmus'), z: resolve('aorticArchIsthmusSagZScore', 'aorticIsthmusZScore') },
       ],
-      left: null,
     },
   ]
 
@@ -371,8 +378,6 @@ export default function FetalEchoTemplateReport({
     }) || null
   }, [secondConsultant, doctors])
   const reportDone = resolve('reportDone', 'report_done') || (d.reportCompleted ? 'Completed' : 'In progress')
-  const finalAdditionalComments = resolve('finalAdditionalComments')
-  const icdEntries = normalizeIcdEntries(d.icdComments || d.icdCode)
   const disclaimer = resolve('disclaimer', 'disclaimerComments') ||
     'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.'
 
@@ -442,17 +447,17 @@ export default function FetalEchoTemplateReport({
         {/* REPORT TITLE */}
         <div className="border-b-2 border-slate-900 pb-3 mb-6 text-center">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 uppercase">
-            Fetal Echocardiography Report
+            {reportHeading}
           </h1>
         </div>
 
         {/* PATIENT & PREGNANCY INFORMATION BOX */}
         {(patientName || resolvedPatientId || ageSex || visitNo || visitDate || referredBy || lmpDate || edd || ga || fetusInfo || indication) && (
           <div className="mb-8 rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5 text-xs sm:text-sm">
+            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 print:items-start gap-x-8 print:gap-x-6 gap-y-2.5 text-xs sm:text-sm print:text-xs">
               {/* Left Column: Patient & Visit */}
               {(patientName || resolvedPatientId || ageSex || visitNo || visitDate || referredBy) && (
-                <div className="space-y-1.5 border-b md:border-b-0 md:border-r border-slate-200 pb-3 md:pb-0 md:pr-6">
+                <div className="space-y-1.5 border-b md:border-b-0 md:border-r print:border-b-0 print:border-r border-slate-200 pb-3 md:pb-0 md:pr-6 print:pb-0 print:pr-5">
                   <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
                     Patient & Visit Identification
                   </div>
@@ -535,30 +540,37 @@ export default function FetalEchoTemplateReport({
           </div>
         )}
 
-        {/* INDICATION - FIRST LINE OF REPORT BODY */}
-        {indication && (
-          <div className="mb-6 rounded-lg border border-teal-200/80 bg-teal-50/40 p-4 avoid-break">
-            <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wider mb-0.5">
-              Indication
-            </div>
-            <div className="text-xs font-semibold text-slate-900 leading-relaxed">
-              {indication}
-            </div>
-          </div>
-        )}
-
-        {/* HEADER COMMENTS */}
-        {headerComments && (
-          <div className={`mb-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                Header Comments
+        {/* INDICATION & HEADER COMMENTS - SIDE BY SIDE */}
+        {(indication || headerComments) && (
+          <div
+            className={`mb-6 grid grid-cols-1 ${
+              indication && headerComments ? 'md:grid-cols-2 print:grid-cols-2' : ''
+            } gap-4 items-stretch`}
+          >
+            {indication && (
+              <div className="rounded-lg border border-teal-200/80 bg-teal-50/40 p-4 avoid-break flex flex-col">
+                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wider mb-1">
+                  Indication
+                </div>
+                <div className="text-xs font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
+                  {indication}
+                </div>
               </div>
-              {renderSectionEditIcon('Final Impression', 'Final Impression')}
-            </div>
-            <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-              {headerComments}
-            </div>
+            )}
+
+            {headerComments && (
+              <div className={`rounded-lg border border-slate-200 bg-slate-50/70 p-4 avoid-break flex flex-col ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                    Header Comments
+                  </div>
+                  {renderSectionEditIcon('Final Impression', 'Final Impression')}
+                </div>
+                <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                  {headerComments}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -627,7 +639,7 @@ export default function FetalEchoTemplateReport({
             <div key="2.1-inline" className={`avoid-break ${!printSections.biometry ? 'print:hidden' : ''}`}>
               <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-1.5 mb-3">
                 <h2 className="text-base sm:text-lg font-bold text-slate-950 uppercase tracking-wide">
-                  2. Cardiac Biometry
+                  Cardiac Biometry
                 </h2>
                 {renderSectionEditIcon('Cardiac Biometry', 'Cardiac Biometry')}
               </div>
@@ -673,7 +685,7 @@ export default function FetalEchoTemplateReport({
                 <section className={`mb-10 ${!printSections.structural ? 'print:hidden' : ''}`}>
                   <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
                     <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                      1. Structural Details
+                      Structural Details
                     </h2>
                     {renderSectionEditIcon('Structural Details', 'Structural Details')}
                   </div>
@@ -709,7 +721,7 @@ export default function FetalEchoTemplateReport({
                   {!placeBiometryInShorterCol && (
                     <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
                       <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                        2. Cardiac Biometry
+                        Cardiac Biometry
                       </h2>
                       {renderSectionEditIcon('Cardiac Biometry', 'Cardiac Biometry')}
                     </div>
@@ -885,7 +897,7 @@ export default function FetalEchoTemplateReport({
           <section className={`mb-10 avoid-break ${!printSections.doppler ? 'print:hidden' : ''}`}>
             <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                3. Pulsed Doppler
+                Pulsed Doppler
               </h2>
               {renderSectionEditIcon('Pulsed Doppler', 'Pulsed Doppler')}
             </div>
@@ -987,7 +999,7 @@ export default function FetalEchoTemplateReport({
           <section className={`mb-10 avoid-break ${!printSections.mMode ? 'print:hidden' : ''}`}>
             <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                4. M Mode
+                M Mode
               </h2>
               {renderSectionEditIcon('M mode', 'M Mode')}
             </div>
@@ -1027,7 +1039,7 @@ export default function FetalEchoTemplateReport({
           <section className={`mb-10 ${!printSections.images ? 'print:hidden' : ''}`}>
             <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                5. Images
+                Images
               </h2>
               {renderSectionEditIcon('Images', 'Images')}
             </div>
@@ -1064,51 +1076,6 @@ export default function FetalEchoTemplateReport({
         {/* DISCLAIMER & DOCTOR SIGNATURE                                             */}
         {/* ========================================================================= */}
         <section className={`mb-8 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-          {(!isEmptyValue(finalAdditionalComments) || icdEntries.length > 0) && (
-            <div
-              className={`mb-6 grid grid-cols-1 ${
-                !isEmptyValue(finalAdditionalComments) && icdEntries.length > 0
-                  ? 'md:grid-cols-2 print:grid-cols-2'
-                  : ''
-              } gap-4 items-start`}
-            >
-              {!isEmptyValue(finalAdditionalComments) && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4 avoid-break">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5 mb-2">
-                    <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
-                      Additional Comments
-                    </h3>
-                    {renderSectionEditIcon('Final Impression', 'Final Impression')}
-                  </div>
-                  <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                    {finalAdditionalComments}
-                  </p>
-                </div>
-              )}
-
-              {icdEntries.length > 0 && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4 avoid-break">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5 mb-2">
-                    <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wide">
-                      ICD-10 Comments
-                    </h3>
-                    {renderSectionEditIcon('Final Impression', 'Final Impression')}
-                  </div>
-                  <ul className="space-y-1 text-xs text-slate-800">
-                    {icdEntries.map((entry, idx) => (
-                      <li key={`${entry.code || 'icd'}-${idx}`} className="flex items-baseline gap-2">
-                        {entry.code && (
-                          <span className="font-mono font-bold text-teal-800 shrink-0">{entry.code}</span>
-                        )}
-                        <span>{entry.description}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Disclaimer & Statutory Registration */}
           <div className="pt-6 border-t border-slate-300 space-y-2 avoid-break">
             <div className="flex items-start justify-between gap-3">
@@ -1155,12 +1122,15 @@ export default function FetalEchoTemplateReport({
                 className="font-serif italic text-2xl text-slate-800 tracking-wider mb-1 select-none"
                 style={{ fontFamily: 'Georgia, "Brush Script MT", cursive' }}
               >
-                Dr. Shanthi
+                {primaryConsultant || 'Dr. Shanthi'}
               </div>
-              <div className="text-xs font-bold text-slate-950 uppercase">
+              <div className="text-base font-bold text-slate-950 uppercase tracking-wide leading-snug">
                 {primaryConsultant || 'DR C.SHANTHI'}
               </div>
-              <div className="text-[11px] font-medium text-slate-600">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 mt-1">
+                PRIMARY CONSULTANT
+              </div>
+              <div className="text-[11px] font-medium text-slate-600 mt-0.5">
                 MBBS, DCH, DNB(PED) FNB(PED CARDIO)
               </div>
               <div className="text-[10px] text-slate-400 mt-0.5">
@@ -1244,11 +1214,12 @@ export default function FetalEchoTemplateReport({
         @media print {
           @page {
             size: A4 portrait;
-            margin: 10mm 12mm 12mm 12mm;
+            margin: 0;
           }
           body {
             background: white !important;
             color: black !important;
+            padding: 10mm 12mm 12mm 12mm !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -1286,7 +1257,7 @@ function EchoSubsection({ title, items }) {
       </div>
       <div className="grid grid-cols-[1fr_110px] items-center gap-3 border-b border-slate-100 bg-slate-50/60 px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
         <span>Parameter</span>
-        <span className="text-right">Finding</span>
+        <span className="text-center">Finding</span>
       </div>
       <div className="divide-y divide-slate-100 text-xs">
         {populatedItems.map((item, idx) => (
@@ -1296,7 +1267,7 @@ function EchoSubsection({ title, items }) {
           >
             <div className="grid grid-cols-[1fr_110px] items-center gap-3">
               <span className="font-medium text-slate-900 break-words">{item.label}</span>
-              <div className="text-right">{fmtEchoVal(item.val)}</div>
+              <div className="flex justify-center text-center">{fmtEchoVal(item.val)}</div>
             </div>
             {!isEmptyValue(item.comment) && (
               <div className="mt-1 text-[11px] text-slate-600 leading-relaxed whitespace-pre-line">
@@ -1316,8 +1287,8 @@ function fmtEchoVal(val) {
   const str = String(val).trim()
   const isAbnormal = str.toLowerCase() === 'abnormal'
   return (
-    <span className={`inline-block font-semibold px-2 py-0.5 rounded text-[11px] ${
-      isAbnormal ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'text-slate-800'
+    <span className={`inline-block font-semibold px-2 py-0.5 rounded text-[11px] border ${
+      isAbnormal ? 'bg-rose-50 text-rose-700 border-rose-200' : 'border-transparent text-slate-800'
     }`}>
       {str}
     </span>

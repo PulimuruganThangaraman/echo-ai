@@ -156,42 +156,54 @@ export default function AddableSelect({
 
   return (
     <div ref={containerRef}>
-      <div className="flex gap-1">
-        {searchable ? (
-          <div className="relative min-w-0 flex-1">
-            <button
-              ref={triggerRef}
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                if (disabled) return
-                setIsDropdownOpen((prev) => !prev)
+      <div className="flex items-stretch gap-1">
+        <div className="relative min-w-0 flex-1">
+          <button
+            ref={triggerRef}
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              if (disabled) return
+              setIsDropdownOpen((prev) => !prev)
+              setSearchQuery('')
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setIsDropdownOpen(false)
                 setSearchQuery('')
-              }}
-              className={`${className} flex items-center justify-between gap-2 text-left pr-3 ${
-                disabled ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-80' : 'cursor-pointer'
+              }
+            }}
+            className={`${className} flex items-center justify-between gap-2 text-left pr-3 ${
+              disabled ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-80' : 'cursor-pointer'
+            } ${isDropdownOpen ? 'border-teal-500 ring-2 ring-teal-500/20' : ''}`}
+            aria-expanded={isDropdownOpen}
+            aria-haspopup="listbox"
+          >
+            <span className={`truncate ${value ? 'text-slate-900' : 'text-slate-400'}`}>
+              {value || 'Select'}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                isDropdownOpen ? 'rotate-180 text-teal-600' : ''
               }`}
-              aria-expanded={isDropdownOpen}
-            >
-              <span className={`truncate ${value ? 'text-slate-900' : 'text-slate-400'}`}>
-                {value || 'Select'}
-              </span>
-              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
-            </button>
+            />
+          </button>
 
-            {isDropdownOpen &&
-              createPortal(
-                <div
-                  ref={menuRef}
-                  style={{
-                    position: 'fixed',
-                    top: `${menuStyle.top}px`,
-                    left: `${menuStyle.left}px`,
-                    width: `${menuStyle.width}px`,
-                    zIndex: 9999,
-                  }}
-                  className="rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
-                >
+          {isDropdownOpen &&
+            createPortal(
+              <div
+                ref={menuRef}
+                role="listbox"
+                style={{
+                  position: 'fixed',
+                  top: `${menuStyle.top}px`,
+                  left: `${menuStyle.left}px`,
+                  width: `${menuStyle.width}px`,
+                  zIndex: 9999,
+                }}
+                className="rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+              >
+                {searchable && (
                   <div className="border-b border-slate-100 p-2 bg-slate-50/70">
                     <div className="relative flex items-center">
                       <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
@@ -226,71 +238,61 @@ export default function AddableSelect({
                       )}
                     </div>
                   </div>
+                )}
 
-                  <div className="max-h-56 overflow-y-auto p-1 text-xs">
-                    {value && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onChange('')
-                          setIsDropdownOpen(false)
-                          setSearchQuery('')
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-500 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <span>Select</span>
-                      </button>
-                    )}
-                    {filteredOptions.length > 0 ? (
-                      filteredOptions.map((option) => {
-                        const isSelected = option === value
-                        return (
-                          <button
-                            key={option}
-                            type="button"
-                            onClick={() => {
-                              onChange(option)
-                              setIsDropdownOpen(false)
-                              setSearchQuery('')
-                            }}
-                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition cursor-pointer ${
-                              isSelected
-                                ? 'bg-teal-50 font-semibold text-teal-800'
-                                : 'text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <span className="truncate">{option}</span>
-                            {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-teal-600" />}
-                          </button>
-                        )
-                      })
-                    ) : (
-                      <div className="px-3 py-4 text-center text-slate-400">
-                        No matching options found
-                      </div>
-                    )}
-                  </div>
-                </div>,
-                document.body
-              )}
-          </div>
-        ) : (
-          <select
-            disabled={disabled}
-            className={`${className} ${disabled ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-80' : ''}`}
-            value={value || ''}
-            onChange={(event) => onChange(event.target.value)}
-          >
-            <option value="">Select</option>
-            {allOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
-        )}
+                <div className="max-h-56 overflow-y-auto p-1 text-xs">
+                  {value && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChange('')
+                        setIsDropdownOpen(false)
+                        setSearchQuery('')
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-slate-500 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <span>Select</span>
+                    </button>
+                  )}
+                  {filteredOptions.length > 0 ? (
+                    filteredOptions.map((option) => {
+                      const isSelected = option === value
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => {
+                            onChange(option)
+                            setIsDropdownOpen(false)
+                            setSearchQuery('')
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-teal-50 font-semibold text-teal-800'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="truncate">{option}</span>
+                          {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-teal-600" />}
+                        </button>
+                      )
+                    })
+                  ) : (
+                    <div className="px-3 py-4 text-center text-slate-400">
+                      No matching options found
+                    </div>
+                  )}
+                </div>
+              </div>,
+              document.body
+            )}
+        </div>
         <button
           type="button"
           disabled={disabled}
           title={`Add ${field.replaceAll('_', ' ')}`}
           onClick={toggleAdding}
-          className={`legacy-plus-button ${disabled ? 'opacity-40 cursor-not-allowed hover:bg-transparent' : ''}`}
+          className={`legacy-plus-button self-stretch !h-auto w-10 rounded-lg ${disabled ? 'opacity-40 cursor-not-allowed hover:bg-transparent' : ''}`}
         >
           {isAdding ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
         </button>

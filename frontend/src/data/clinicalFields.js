@@ -188,10 +188,53 @@ export const impressionFields = [
   t('firstLine', 'First line of report'),
   t('primaryConsultant', 'Primary consultant *'),
   t('secondConsultant', 'Second consultant (optional)'),
-  t('signedByLeft', 'Report signed by (L) *'),
-  t('signedByRight', 'Report signed by (R)'),
   s('auditDone', 'Audit done', ['No', 'Yes']),
   s('reportDone', 'Report done', ['Not completed', 'In progress', 'Completed']),
   t('auditedBy', 'Audited by'),
   t('typedBy', 'Report typed by'),
+]
+
+// Adult Echo structural details — per EchoAI MOM (8 Dec) adult echocardiography field list.
+const NA = 'Not visualised'
+export const adultEchoSections = [
+  {
+    title: 'Situs & cardiac connections',
+    fields: [
+      s('situs', 'Abdominal/Cardiac situs', ['Solitus', 'Inversus', 'Ambiguous', NA]),
+      s('cardiacPosition', 'Cardiac position', ['Levocardia', 'Dextrocardia', 'Mesocardia', NA]),
+      s('systemicVenous', 'Systemic veins', ['Normal', 'Abnormal', NA]),
+      s('pulmonaryVenous', 'Pulmonary veins', ['Normal', 'Abnormal', NA]),
+      s('atria', 'Atria (LA/RA)', ['Normal', 'Abnormal', NA]),
+      s('atrialSeptum', 'Atrial septum (Prim/Sec/Sinus)', ['Normal', 'Defective', NA]),
+      s('avJunction', 'AV junction', ['Normal', 'Concordant', 'Discordant', NA]),
+    ],
+  },
+  {
+    title: 'Valves & ventricular function',
+    fields: [
+      s('tricuspidValve', 'Tricuspid valve', ['Normal', 'Abnormal', NA]),
+      s('mitralValve', 'Mitral valve', ['Normal', 'Abnormal', NA]),
+      s('rightVentricle', 'RV size & contractility', ['Normal', 'Abnormal', NA]),
+      s('leftVentricle', 'LV size & contractility', ['Normal', 'Abnormal', NA]),
+      s('interventricularSeptum', 'Ventricular septum', ['Intact', 'VSD Present', NA]),
+      s('vaConnection', 'Ventriculo-arterial connection', ['Concordant', 'Discordant', 'DORV', NA]),
+      s('aorticValve', 'Aortic valve', ['Normal', 'Abnormal', NA]),
+      s('ascendingAorta', 'Aorta'),
+      s('coronaries', 'Coronaries', ['Normal', 'Abnormal', NA]),
+      s('pulmonaryValve', 'Pulmonary valve'),
+      s('mainPulmonaryArtery', 'Pulmonary artery (main)', ['Normal', 'Small', 'Hypoplastic', NA]),
+      s('branchPulmonaryArteries', 'Pulmonary artery (branches)', ['Normal', 'Small', 'Hypoplastic', NA]),
+      s('aorticArch', 'Aortic arch', ['Normal', 'Left-sided', 'Right-sided', 'CoA', NA]),
+      s('pda', 'PDA', ['Absent', 'Present']),
+    ],
+  },
+]
+
+export const adultNormalImpressionLines = [
+  'NORMAL SITUS, LEVOCARDIA',
+  'NORMAL ANATOMY',
+  'NO DEFECTS/SHUNTS NOTED',
+  'NORMAL VALVULAR FUNCTION',
+  'NORMAL BIVENTRICULAR FUNCTION',
+  'NO PAH, NO EFFUSION',
 ]

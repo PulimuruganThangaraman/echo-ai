@@ -33,10 +33,14 @@ import {
   fetchStatesForCountry,
   getCitiesForState,
   getDialCode,
+  getPhoneRuleForCountry,
+  sanitizePhoneDigits,
+  validatePhoneForCountry,
   lookupPincode,
   calculateAge,
   calculateAgeWithUnit,
   calculateAgeForUnit,
+  computeAgeParts,
 } from '../data/locationData'
 import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 
@@ -73,6 +77,8 @@ function NewPatient() {
 
   const [formErrors, setFormErrors] = useState({})
   const [hasSubmitted, setHasSubmitted] = useState(false)
+  const [visitAddAttempted, setVisitAddAttempted] = useState(false)
+  const [phoneFocused, setPhoneFocused] = useState({ mobile: false, phone1: false })
   const [visitFormError, setVisitFormError] = useState('')
   const [visits, setVisits] = useState([])
   const [templates, setTemplates] = useState([])
@@ -248,6 +254,7 @@ function NewPatient() {
   }, [])
 
   const requiredFieldMessages = {
+    patient_id: 'Patient ID is required',
     salutation: 'Salutation is required',
     first_name: 'First Name is required',
     last_name: 'Parent / Spouse Name is required',
@@ -281,7 +288,6 @@ function NewPatient() {
     if (field === 'age') {
       applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: value, unit: formData.age_unit })
     }
-    if (visitFormError) setVisitFormError('')
   }
 
   const clearFieldError = useCallback((field) => {
@@ -291,18 +297,17 @@ function NewPatient() {
       delete next[field]
       return next
     })
-    setVisitFormError('')
+    if (field === 'referral_doctor') {
+      setVisitFormError('')
+    }
   }, [])
 
-  const validatePatientInfo = () => {
-    setHasSubmitted(true)
+  const computeValidationErrors = useCallback(() => {
     const errors = {}
     if (!formData.salutation?.trim()) errors.salutation = 'Salutation is required'
     const isAutoIdMode = currentUser.isFrontDesk || patientIdConfig.idMode !== 'Manual ID'
     if (!formData.patient_id?.trim()) {
-      if (!isAutoIdMode) {
-        errors.patient_id = 'Patient ID is required'
-      }
+      errors.patient_id = 'Patient ID is required'
     } else {
       const pid = formData.patient_id.trim()
       const isAlphanumeric = /^[a-zA-Z0-9]+$/.test(pid)
@@ -323,13 +328,54 @@ function NewPatient() {
     if (!formData.street?.trim()) errors.street = 'Street Address is required'
     if (!formData.country?.trim()) errors.country = 'Country is required'
     if (!formData.state?.trim()) errors.state = 'State is required'
-    if (!formData.mobile?.trim() && !formData.phone1?.trim()) {
-      errors.mobile = 'Primary Number is required'
+    const currentDialCode = getDialCode(formData.country)
+    const primaryPhoneErr = validatePhoneForCountry(formData.mobile, formData.country, currentDialCode, {
+      required: true,
+      fieldLabel: 'Primary Number',
+    })
+    if (primaryPhoneErr) {
+      errors.mobile = primaryPhoneErr
     }
+    const altPhoneErr = validatePhoneForCountry(formData.phone1, formData.country, currentDialCode, {
+      required: false,
+      fieldLabel: 'Alternate Number',
+    })
+    if (altPhoneErr) {
+      errors.phone1 = altPhoneErr
+    }
+    if (visits.length === 0 && !newVisitInput.referral_doctor?.trim() && !formData.family_doctor?.trim()) {
+      errors.referral_doctor = 'Referral Doctor / Institute is required'
+    }
+    return errors
+  }, [
+    currentUser.isFrontDesk,
+    formData,
+    newVisitInput.referral_doctor,
+    patientIdConfig.idMode,
+    patientIdConfig.prefix,
+    visits.length,
+  ])
 
+  const validatePatientInfo = () => {
+    setHasSubmitted(true)
+    const errors = computeValidationErrors()
     setFormErrors(errors)
+    setSubmitError(Object.keys(errors).length > 0 ? 'Please fill in all mandatory patient fields before saving.' : '')
     return errors
   }
+
+  useEffect(() => {
+    if (!hasSubmitted) return
+    const errors = computeValidationErrors()
+    if (phoneFocused.mobile && formData.mobile) {
+      delete errors.mobile
+    }
+    if (phoneFocused.phone1 && formData.phone1) {
+      delete errors.phone1
+    }
+    setFormErrors(errors)
+    setSubmitError(Object.keys(errors).length > 0 ? 'Please fill in all mandatory patient fields before saving.' : '')
+  }, [hasSubmitted, computeValidationErrors, phoneFocused.mobile, phoneFocused.phone1, formData.mobile, formData.phone1])
 
   const handleDobChange = useCallback((dob) => {
     const calculated = calculateAgeWithUnit(dob)
@@ -345,11 +391,32 @@ function NewPatient() {
   }, [applyAgeBasedScanTypeSuggestion, formData.age_unit, hasSubmitted, syncFieldError])
 
   const handleCountryChange = useCallback((country) => {
+    const nextDialCode = getDialCode(country)
     setFormData(prev => ({ ...prev, country, state: '', district_city: '' }))
     setZipLookupStatus('')
     syncFieldError('country', country, hasSubmitted)
     syncFieldError('state', '', hasSubmitted)
-  }, [hasSubmitted, syncFieldError])
+    setFormErrors((prev) => {
+      const next = { ...prev }
+      if (hasSubmitted || formData.mobile) {
+        const err = validatePhoneForCountry(formData.mobile, country, nextDialCode, {
+          required: hasSubmitted,
+          fieldLabel: 'Primary Number',
+        })
+        if (err) next.mobile = err
+        else delete next.mobile
+      }
+      if (formData.phone1) {
+        const altErr = validatePhoneForCountry(formData.phone1, country, nextDialCode, {
+          required: false,
+          fieldLabel: 'Alternate Number',
+        })
+        if (altErr) next.phone1 = altErr
+        else delete next.phone1
+      }
+      return next
+    })
+  }, [formData.mobile, formData.phone1, hasSubmitted, syncFieldError])
 
   const handleStateChange = useCallback((state) => {
     setFormData(prev => ({ ...prev, state, district_city: '' }))
@@ -372,7 +439,9 @@ function NewPatient() {
 
   const executeSave = async () => {
     if (isSubmitting) return
-    const shouldGoToReport = pendingSubmitMode === 'reporting'
+    const activeUser = getCurrentUser()
+    const isFrontDeskUser = Boolean(activeUser?.isFrontDesk)
+    const shouldGoToReport = !isFrontDeskUser && (pendingSubmitMode === 'reporting' || pendingSubmitMode === 'save')
     const shouldSchedule = pendingSubmitMode === 'schedule'
     setSubmitError('')
     setIsSubmitting(true)
@@ -381,19 +450,34 @@ function NewPatient() {
         ...formData,
         aadhar_number: formData.aadhaar_no,
         abha_number: formData.abha_no,
-        auto_generate_id: currentUser.isFrontDesk || patientIdConfig.idMode !== 'Manual ID',
+        auto_generate_id: isFrontDeskUser || patientIdConfig.idMode !== 'Manual ID',
       }
       const patientResult = await patientService.createPatient(payload)
       const patient = patientResult.data
+
+      const visitsToCreate = visits.filter((item) => item.visit_date)
+      if (visitsToCreate.length === 0 && newVisitInput.visit_date) {
+        visitsToCreate.push({
+          ...newVisitInput,
+          referral_doctor: newVisitInput.referral_doctor || formData.family_doctor || '',
+        })
+      }
+
       const createdVisits = []
-      for (const visit of visits.filter((item) => item.visit_date)) {
+      for (const visit of visitsToCreate) {
         const { id, ...visitPayload } = visit
         const result = await patientService.addVisit(patient.id, visitPayload)
         createdVisits.push(result.data)
       }
 
-      // Collect scan types from added visits or default to Adult Echo
-      const visitScanTypes = Array.from(new Set(visits.map(v => v.scan_type).filter(Boolean)))
+      // Collect scan types from added/staged visits or default to Adult Echo
+      const visitScanTypes = Array.from(
+        new Set(
+          visitsToCreate
+            .map((v) => v.report_template_id || v.scan_type)
+            .filter(Boolean)
+        )
+      )
       const effectiveScans = visitScanTypes.length > 0 ? visitScanTypes : ['Adult Echo']
 
       for (const scanType of effectiveScans) {
@@ -449,7 +533,6 @@ function NewPatient() {
   const handleAddVisitDirect = () => {
     const errors = validatePatientInfo()
     if (Object.keys(errors).length > 0) {
-      setVisitFormError('Please fill in all mandatory patient information before adding a visit.')
       const firstField = Object.keys(errors)[0]
       const el = document.getElementById(`field-${firstField}`)
       if (el) {
@@ -465,9 +548,18 @@ function NewPatient() {
     const entryScanType = newVisitInput.scan_type || selectedTmpl?.scan_type || 'Adult Echo'
     const entryReferralDoctor = newVisitInput.referral_doctor || formData.family_doctor || ''
     if (!entryReferralDoctor.trim()) {
+      setVisitAddAttempted(true)
+      setFormErrors((prev) => ({ ...prev, referral_doctor: 'Referral Doctor / Institute is required' }))
       setVisitFormError('Referral Doctor / Institute is required')
+      const el = document.getElementById('field-referral_doctor')
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus?.()
+      }
       return
     }
+    setVisitAddAttempted(false)
+    clearFieldError('referral_doctor')
     const newEntry = {
       id: Date.now(),
       visit_date: visitDate,
@@ -506,10 +598,18 @@ function NewPatient() {
   const handleUpdateVisit = (id, field, value) => setVisits(visits.map(v => v.id === id ? { ...v, [field]: value } : v))
   const handleDeleteVisit = (id) => setVisits(visits.filter(v => v.id !== id))
 
-  const inputClass = "w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
-  const selectClass = "w-full px-3 py-2 pr-8 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition appearance-none bg-white"
+  const inputClass = "w-full px-3 py-2 border border-slate-300 rounded-lg bg-white hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition"
+  const selectClass = "w-full px-3 py-2 pr-8 border border-slate-300 rounded-lg bg-white hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition appearance-none"
   const labelClass = "block text-xs font-medium text-slate-700 mb-1.5"
   const dialCode = getDialCode(formData.country)
+  const phoneRule = getPhoneRuleForCountry(formData.country)
+
+  const getGenderForSalutation = (salutationValue) => {
+    const normalized = String(salutationValue || '').trim().replace(/\.+$/, '').toLowerCase()
+    if (['ms', 'mrs', 'miss'].includes(normalized)) return 'F'
+    if (['mr', 'master'].includes(normalized)) return 'M'
+    return null
+  }
 
   const getInputClass = (field) =>
     formErrors[field]
@@ -520,6 +620,50 @@ function NewPatient() {
     formErrors[field]
       ? "w-full px-3 py-2 pr-8 border border-red-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-200 focus:border-red-500 transition appearance-none bg-white ring-1 ring-red-500"
       : selectClass
+
+  const formatReviewDob = (dob) => {
+    if (!dob) return '—'
+    const match = String(dob).trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (match) return `${match[3]}-${match[2]}-${match[1]}`
+    return dob
+  }
+
+  const formatReviewAge = () => {
+    if (formData.dob) {
+      const parts = computeAgeParts(formData.dob)
+      if (parts) {
+        if (parts.years >= 1) {
+          const yLabel = parts.years === 1 ? 'Year' : 'Years'
+          const mLabel = parts.months === 1 ? 'Month' : 'Months'
+          return parts.months > 0 ? `${parts.years} ${yLabel} ${parts.months} ${mLabel}` : `${parts.years} ${yLabel}`
+        }
+        return `${parts.months} ${parts.months === 1 ? 'Month' : 'Months'}`
+      }
+    }
+    if (formData.age !== '' && formData.age !== undefined) {
+      const numAge = Number(formData.age)
+      const unit = formData.age_unit || 'Years'
+      if (unit === 'Months' && Number.isFinite(numAge) && numAge >= 12) {
+        const yrs = Math.floor(numAge / 12)
+        const mos = Math.floor(numAge % 12)
+        const yLabel = yrs === 1 ? 'Year' : 'Years'
+        const mLabel = mos === 1 ? 'Month' : 'Months'
+        return mos > 0 ? `${yrs} ${yLabel} ${mos} ${mLabel}` : `${yrs} ${yLabel}`
+      }
+      return `${formData.age} ${unit}`
+    }
+    return '—'
+  }
+
+  const formatReviewVisitDateTime = (val) => {
+    if (!val) return '—'
+    const match = String(val).trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}:\d{2}(?::\d{2})?))?/)
+    if (match) {
+      const datePart = `${match[3]}-${match[2]}-${match[1]}`
+      return match[4] ? `${datePart} ${match[4]}` : datePart
+    }
+    return String(val).replace('T', ' ')
+  }
 
   return (
     <>
@@ -567,8 +711,17 @@ function NewPatient() {
                         options={salutations}
                         value={formData.salutation}
                         onChange={(value) => {
-                          updateFormField('salutation', value)
+                          const mappedGender = getGenderForSalutation(value)
+                          setFormData((prev) => ({
+                            ...prev,
+                            salutation: value,
+                            ...(mappedGender ? { gender: mappedGender } : {}),
+                          }))
+                          syncFieldError('salutation', value, hasSubmitted)
                           clearFieldError('salutation')
+                          if (mappedGender) {
+                            clearFieldError('gender')
+                          }
                         }}
                       />
                       {formErrors.salutation && (
@@ -758,7 +911,7 @@ function NewPatient() {
                       {formErrors.country && (
                         <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.country}</p>
                       )}
-                      {dialCode && <p className="mt-1 text-xs text-slate-500">Dial code: <span className="font-semibold text-slate-700">{dialCode}</span></p>}
+                      {/* {dialCode && <p className="mt-1 text-xs text-slate-500">Dial code: <span className="font-semibold text-slate-700">{dialCode}</span></p>} */}
                     </div>
                     <div>
                       <label className={labelClass}>State *</label>
@@ -801,10 +954,43 @@ function NewPatient() {
                         {dialCode && <span className="flex items-center px-2.5 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-700 whitespace-nowrap select-none">{dialCode}</span>}
                         <input
                           type="tel"
+                          inputMode="numeric"
+                          maxLength={phoneRule.max || 15}
                           className={`${getInputClass('mobile')} flex-1`}
                           value={formData.mobile}
-                          onChange={(e) => updateFormField('mobile', e.target.value)}
-                          placeholder="Primary number"
+                          onFocus={() => setPhoneFocused((prev) => ({ ...prev, mobile: true }))}
+                          onChange={(e) => {
+                            const sanitized = sanitizePhoneDigits(e.target.value, formData.country)
+                            setFormData((prev) => ({ ...prev, mobile: sanitized }))
+                            if (visitFormError) setVisitFormError('')
+                            const err = validatePhoneForCountry(sanitized, formData.country, dialCode, {
+                              required: hasSubmitted,
+                              fieldLabel: 'Primary Number',
+                            })
+                            setFormErrors((prev) => {
+                              const next = { ...prev }
+                              if (!err) {
+                                delete next.mobile
+                              } else if (sanitized.length > 0 && prev.mobile === 'Primary Number is required') {
+                                delete next.mobile
+                              }
+                              return next
+                            })
+                          }}
+                          onBlur={() => {
+                            setPhoneFocused((prev) => ({ ...prev, mobile: false }))
+                            const err = validatePhoneForCountry(formData.mobile, formData.country, dialCode, {
+                              required: hasSubmitted,
+                              fieldLabel: 'Primary Number',
+                            })
+                            setFormErrors((prev) => {
+                              const next = { ...prev }
+                              if (err && (formData.mobile.trim().length > 0 || hasSubmitted)) next.mobile = err
+                              else delete next.mobile
+                              return next
+                            })
+                          }}
+                          placeholder={phoneRule.min === phoneRule.max ? `${phoneRule.min}-digit number` : 'Primary number'}
                         />
                       </div>
                       {formErrors.mobile && (
@@ -813,7 +999,50 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Alternate Number</label>
-                      <input type="tel" className={inputClass} value={formData.phone1} onChange={(e) => updateFormField('phone1', e.target.value)} placeholder="Alternate number" />
+                      <div className="flex gap-1" id="field-phone1">
+                        {dialCode && <span className="flex items-center px-2.5 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-700 whitespace-nowrap select-none">{dialCode}</span>}
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={phoneRule.max || 15}
+                          className={`${getInputClass('phone1')} flex-1`}
+                          value={formData.phone1}
+                          onFocus={() => setPhoneFocused((prev) => ({ ...prev, phone1: true }))}
+                          onChange={(e) => {
+                            const sanitized = sanitizePhoneDigits(e.target.value, formData.country)
+                            setFormData((prev) => ({ ...prev, phone1: sanitized }))
+                            const err = validatePhoneForCountry(sanitized, formData.country, dialCode, {
+                              required: false,
+                              fieldLabel: 'Alternate Number',
+                            })
+                            if (!err) {
+                              setFormErrors((prev) => {
+                                if (!prev.phone1) return prev
+                                const next = { ...prev }
+                                delete next.phone1
+                                return next
+                              })
+                            }
+                          }}
+                          onBlur={() => {
+                            setPhoneFocused((prev) => ({ ...prev, phone1: false }))
+                            const err = validatePhoneForCountry(formData.phone1, formData.country, dialCode, {
+                              required: false,
+                              fieldLabel: 'Alternate Number',
+                            })
+                            setFormErrors((prev) => {
+                              const next = { ...prev }
+                              if (err) next.phone1 = err
+                              else delete next.phone1
+                              return next
+                            })
+                          }}
+                          placeholder="Alternate number"
+                        />
+                      </div>
+                      {formErrors.phone1 && (
+                        <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.phone1}</p>
+                      )}
                     </div>
                     <div>
                       <label className={labelClass}>Email</label>
@@ -855,30 +1084,14 @@ function NewPatient() {
                   </div>
                 )}
 
-                {/* Error Banner: Missing mandatory patient info */}
-                {visitFormError && (
-                  <div className="mx-4 mt-3 p-3 bg-red-50 border border-red-300 rounded-lg text-sm text-red-700 flex items-center justify-between gap-3 shadow-xs">
-                    <div className="flex items-center gap-2">
-                      <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
-                      <span className="font-semibold">{visitFormError}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setVisitFormError('')}
-                      className="text-red-500 hover:text-red-700 p-0.5 rounded"
-                      title="Dismiss"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
-
                 {/* Form Row: Visit date and time, Scan type, Report template (non-FrontDesk), Referral Doctor / Institute, Visit notes, Add visit button */}
-                <div className={`grid gap-3 border-b border-slate-200 bg-slate-50 p-4 ${currentUser.isFrontDesk ? 'xl:grid-cols-[180px_170px_1.4fr_1fr_auto]' : 'xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto]'} md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end`}>
+                <div className={`grid gap-3 border-b border-slate-200 bg-slate-50 p-4 ${currentUser.isFrontDesk ? 'xl:grid-cols-[180px_170px_1.4fr_1fr_auto]' : 'xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto]'} md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-start`}>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Visit date and time *
-                    </label>
+                    <div className="mb-1 flex min-h-[20px] items-center">
+                      <label className="block text-xs font-medium text-slate-600">
+                        Visit date and time *
+                      </label>
+                    </div>
                     <input
                       id="visit-date-input"
                       type="datetime-local"
@@ -889,15 +1102,15 @@ function NewPatient() {
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-medium text-slate-600">
+                    <div className="mb-1 flex min-h-[20px] items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-slate-600 whitespace-nowrap">
                         Scan type
                       </label>
-                      {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
-                        <span className="text-[11px] font-medium text-teal-700">
+                      {/* {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
+                        <span className="text-[11px] font-medium text-teal-700 whitespace-nowrap truncate">
                           Suggested: {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit })}
                         </span>
-                      )}
+                      )} */}
                     </div>
                     <select
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
@@ -920,9 +1133,11 @@ function NewPatient() {
 
                   {!currentUser.isFrontDesk && (
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
-                        Report template
-                      </label>
+                      <div className="mb-1 flex min-h-[20px] items-center">
+                        <label className="block text-xs font-medium text-slate-600">
+                          Report template
+                        </label>
+                      </div>
                       <select
                         className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                         value={newVisitInput.report_template_id}
@@ -942,27 +1157,37 @@ function NewPatient() {
                   )}
 
                   <div className="min-w-[220px]">
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="mb-1 flex min-h-[20px] items-center justify-between">
                       <label className="block text-xs font-medium text-slate-600">
                         Referral Doctor / Institute *
                       </label>
-                      <button
+                      {/* <button
                         type="button"
                         onClick={() => setIsReferralModalOpen(true)}
                         className="text-[11px] font-semibold text-teal-600 hover:text-teal-800 hover:underline"
                         title="Open Referral Doctors & Hospitals manager"
                       >
                         Manage
-                      </button>
+                      </button> */}
                     </div>
                     <div className="flex gap-1.5">
                       <select
-                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 transition"
+                        id="field-referral_doctor"
+                        className={`w-full h-10 px-3 text-sm rounded-lg outline-none transition ${
+                          formErrors.referral_doctor
+                            ? 'border border-red-500 ring-1 ring-red-500 bg-red-50/10 focus:ring-2 focus:ring-red-200 focus:border-red-500'
+                            : 'bg-white border border-slate-300 hover:border-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100'
+                        }`}
                         value={newVisitInput.referral_doctor}
                         onChange={(e) => {
                           const val = e.target.value
                           setNewVisitInput((prev) => ({ ...prev, referral_doctor: val }))
                           setFormData((prev) => ({ ...prev, family_doctor: val }))
+                          if (val.trim()) {
+                            clearFieldError('referral_doctor')
+                          } else if (hasSubmitted || visitAddAttempted) {
+                            setFormErrors((prev) => ({ ...prev, referral_doctor: 'Referral Doctor / Institute is required' }))
+                          }
                         }}
                       >
                         <option value="">Select</option>
@@ -981,12 +1206,17 @@ function NewPatient() {
                         <Plus className="h-4 w-4 text-teal-600" />
                       </button>
                     </div>
+                    {formErrors.referral_doctor && (
+                      <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.referral_doctor}</p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Visit notes
-                    </label>
+                    <div className="mb-1 flex min-h-[20px] items-center">
+                      <label className="block text-xs font-medium text-slate-600">
+                        Visit notes
+                      </label>
+                    </div>
                     <input
                       type="text"
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 placeholder:text-slate-400"
@@ -996,15 +1226,18 @@ function NewPatient() {
                     />
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleAddVisitDirect}
-                    disabled={!newVisitInput.visit_date}
-                    className="h-10 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white font-medium text-sm transition flex items-center justify-center gap-2 shadow-xs disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>Add visit</span>
-                  </button>
+                  <div>
+                    <div className="mb-1 hidden min-h-[20px] md:block" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={handleAddVisitDirect}
+                      disabled={!newVisitInput.visit_date}
+                      className="h-10 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white font-medium text-sm transition flex items-center justify-center gap-2 shadow-xs disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      <Save className="h-4 w-4" />
+                      <span>Add visit</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Visits Table */}
@@ -1166,24 +1399,28 @@ function NewPatient() {
                     <span className="font-semibold text-slate-900">{formData.patient_id || 'Auto-generated'}</span>
                   </div>
                   <div>
-                    <span className="block text-[11px] font-medium text-slate-500">Full Name</span>
-                    <span className="font-semibold text-slate-900">
-                      {[formData.salutation, formData.first_name, formData.middle_name, formData.last_name].filter(Boolean).join(' ') || '—'}
-                    </span>
+                    <span className="block text-[11px] font-medium text-slate-500">Salutation</span>
+                    <span className="font-medium text-slate-800">{formData.salutation || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">First Name</span>
+                    <span className="font-semibold text-slate-900">{formData.first_name || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Middle Name</span>
+                    <span className="font-medium text-slate-800">{formData.middle_name || '—'}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Parent / Spouse Name</span>
-                    <span className="font-medium text-slate-800">{formData.parent_spouse_name || '—'}</span>
+                    <span className="font-medium text-slate-800">{formData.last_name || '—'}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Date of Birth</span>
-                    <span className="font-medium text-slate-800">{formData.dob || '—'}</span>
+                    <span className="font-medium text-slate-800">{formatReviewDob(formData.dob)}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Age</span>
-                    <span className="font-medium text-slate-800">
-                      {formData.age !== '' && formData.age !== undefined ? `${formData.age} ${formData.age_unit || 'Years'}` : '—'}
-                    </span>
+                    <span className="font-medium text-slate-800">{formatReviewAge()}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Gender</span>
@@ -1207,9 +1444,13 @@ function NewPatient() {
                   Address Information
                 </h4>
                 <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2 md:grid-cols-3">
-                  <div className="sm:col-span-2 md:col-span-3">
+                  <div className="sm:col-span-2">
                     <span className="block text-[11px] font-medium text-slate-500">Street Address</span>
-                    <span className="font-medium text-slate-800">{formData.street_address || '—'}</span>
+                    <span className="font-medium text-slate-800">{formData.street || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Area</span>
+                    <span className="font-medium text-slate-800">{formData.area || '—'}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Taluk</span>
@@ -1244,13 +1485,13 @@ function NewPatient() {
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Primary Number</span>
                     <span className="font-semibold text-slate-900">
-                      {formData.primary_number ? `${dialCode ? `${dialCode} ` : ''}${formData.primary_number}` : '—'}
+                      {formData.mobile ? `${dialCode ? `${dialCode} ` : ''}${formData.mobile}` : '—'}
                     </span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Alternate Number</span>
                     <span className="font-medium text-slate-800">
-                      {formData.alternate_number ? `${dialCode ? `${dialCode} ` : ''}${formData.alternate_number}` : '—'}
+                      {formData.phone1 ? `${dialCode ? `${dialCode} ` : ''}${formData.phone1}` : '—'}
                     </span>
                   </div>
                   <div>
@@ -1272,7 +1513,7 @@ function NewPatient() {
                       <div key={visit.id || idx} className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-md border border-slate-200 bg-white p-3 sm:grid-cols-2 md:grid-cols-3">
                         <div>
                           <span className="block text-[11px] font-medium text-slate-500">Visit Date & Time</span>
-                          <span className="font-medium text-slate-800">{visit.visit_date ? visit.visit_date.replace('T', ' ') : '—'}</span>
+                          <span className="font-medium text-slate-800">{formatReviewVisitDateTime(visit.visit_date)}</span>
                         </div>
                         <div>
                           <span className="block text-[11px] font-medium text-slate-500">Scan Type</span>
@@ -1297,7 +1538,7 @@ function NewPatient() {
                   <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2 md:grid-cols-3">
                     <div>
                       <span className="block text-[11px] font-medium text-slate-500">Visit Date & Time</span>
-                      <span className="font-medium text-slate-800">{newVisitInput.visit_date ? newVisitInput.visit_date.replace('T', ' ') : '—'}</span>
+                      <span className="font-medium text-slate-800">{formatReviewVisitDateTime(newVisitInput.visit_date)}</span>
                     </div>
                     <div>
                       <span className="block text-[11px] font-medium text-slate-500">Scan Type</span>
@@ -1364,6 +1605,7 @@ function NewPatient() {
             ''
           setFormData((prev) => ({ ...prev, family_doctor: docName }))
           setNewVisitInput((prev) => ({ ...prev, referral_doctor: docName }))
+          if (docName) clearFieldError('referral_doctor')
           const itemsToAdd = [docName, record.name, record.hospital, record.institution_name].filter(Boolean)
           if (itemsToAdd.length > 0) {
             setReferralOptions((prev) => Array.from(new Set([...prev, ...itemsToAdd])))

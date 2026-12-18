@@ -16,13 +16,31 @@
 
   input:-webkit-autofill,
   input:-webkit-autofill:hover,
-  input:-webkit-autofill:focus,
   input:-webkit-autofill:active {
     -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
     box-shadow: 0 0 0 1000px #ffffff inset !important;
     -webkit-text-fill-color: #102a43 !important;
     caret-color: #102a43;
     transition: background-color 9999s ease-in-out 0s;
+  }
+
+  input:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px #ffffff inset, 0 0 0 2px rgba(20, 184, 166, 0.25) !important;
+    box-shadow: 0 0 0 1000px #ffffff inset, 0 0 0 2px rgba(20, 184, 166, 0.25) !important;
+    -webkit-text-fill-color: #102a43 !important;
+    caret-color: #102a43;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  select:not([multiple]) {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem 1rem;
+    padding-right: 2.25rem;
   }
 
   /* Custom sleek scrollbar for webkit */
@@ -379,6 +397,11 @@
    PRINT MEDIA RULES - ZERO POLLUTION, CLEAN A4 CLINICAL PRINTS
    ========================================================================== */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
   /* 1. HIDE ALL APPLICATION NAVIGATION, HEADER, SIDEBAR, BUTTONS & FORMS */
   .no-print,
   .no-print *,
@@ -416,6 +439,10 @@
     font-size: 10pt !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  body {
+    padding: 10mm 12mm 12mm 12mm !important;
   }
 
   /* 3. NEUTRALIZE SCREEN FLEXBOX / FULLSCREEN WRAPPERS */
