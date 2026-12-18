@@ -13,6 +13,7 @@ import {
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
+import { resolvePatientDisplayId } from '../utils/patientId'
 import { formatPatientAge } from '../data/locationData'
 
 const PAGE_SIZE = 10
@@ -54,6 +55,9 @@ export default function Patients() {
 
   useEffect(() => {
     fetchPatients()
+    const handleSync = () => fetchPatients()
+    window.addEventListener('echoai_patients_updated', handleSync)
+    return () => window.removeEventListener('echoai_patients_updated', handleSync)
   }, [])
 
   useEffect(() => {
@@ -229,7 +233,7 @@ export default function Patients() {
               {paginatedPatients.map((patient, idx) => {
                 const disciplines = patientDisciplines(patient, disciplineMap)
                 const mainDiscipline = disciplines[0] || 'Fetal Echo'
-                const displayId = patient.patient_id || `PAT${String(patient.id).padStart(6, '0')}`
+                const displayId = resolvePatientDisplayId(patient)
 
                 return (
                   <tr

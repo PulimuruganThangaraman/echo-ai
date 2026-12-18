@@ -64,9 +64,9 @@ function Sidebar() {
     ? [
         { path: '/home', icon: Home, label: 'Home' },
         { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { path: '/visits', icon: Calendar, label: 'Appointment' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
-        { path: '/visits', icon: Calendar, label: 'Appointment' },
       ]
     : [
         { path: '/home', icon: Home, label: 'Home' },

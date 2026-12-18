@@ -4,7 +4,6 @@ import { Calendar, Clock, FileCheck2, Search } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
-import HeaderActions from '../components/HeaderActions'
 
 function getGreetingPrefix() {
   const hour = new Date().getHours()
@@ -158,10 +157,6 @@ export default function HomeOverview() {
 
   return (
     <div className="w-full shrink-0 rounded-2xl border border-slate-200/70 bg-white px-5 py-6 sm:px-8 sm:py-7 shadow-2xs">
-      <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
-        <HeaderActions />
-      </div>
-
       <div className="mx-auto max-w-5xl">
         {/* Dynamic Time-Based Greeting */}
         <h1

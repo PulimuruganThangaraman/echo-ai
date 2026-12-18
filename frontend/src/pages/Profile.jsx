@@ -301,20 +301,7 @@ export default function Profile() {
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div>
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-              <span
-                onClick={() => navigate('/dashboard')}
-                className="cursor-pointer hover:text-slate-900 transition flex items-center gap-1"
-              >
-                <span>Dashboard</span>
-              </span>
-              <span className="text-slate-300">/</span>
-              <span className="text-teal-700 font-semibold flex items-center gap-1">
-                <Stethoscope className="h-3 w-3" />
-                <span>Doctor Profile</span>
-              </span>
-            </div>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 mt-0.5 flex items-center gap-2">
+            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
               Doctor Profile & Clinical Credentials
               <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-bold text-teal-700 border border-teal-200">
                 Verified Faculty
