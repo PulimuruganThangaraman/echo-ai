@@ -667,11 +667,11 @@ function NewPatient() {
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="h-full overflow-auto bg-gradient-to-br from-slate-50 to-slate-100 p-2 lg:p-3">
+      <form onSubmit={handleSubmit} className="h-full overflow-auto bg-white p-2 lg:p-3">
         <div className="w-full space-y-6">
           {/* Basic Information */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                     <User className="w-4 h-4 text-teal-600" /> Basic Information
                   </h2>
@@ -859,9 +859,9 @@ function NewPatient() {
 
               {/* Address Information */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-blue-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-blue-600" /> Address Information
+                    <MapPin className="w-4 h-4 text-teal-600" /> Address Information
                   </h2>
                 </div>
                 <div className="p-3">
@@ -941,9 +941,9 @@ function NewPatient() {
 
               {/* Contact Information */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-purple-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                    <Phone className="w-4 h-4 text-purple-600" /> Contact Information
+                    <Phone className="w-4 h-4 text-teal-600" /> Contact Information
                   </h2>
                 </div>
                 <div className="p-3">

@@ -530,7 +530,7 @@ function EditPatient() {
     <>
       <form
         onSubmit={handleSubmit}
-        className="h-full overflow-auto bg-gradient-to-br from-slate-50 to-slate-100 p-2 lg:p-3"
+        className="h-full overflow-auto bg-white p-2 lg:p-3"
       >
         <div className="w-full space-y-6">
           {/* Top Page Header Bar */}
@@ -615,7 +615,7 @@ function EditPatient() {
             <>
               {/* Basic Information Card */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                     <User className="w-4 h-4 text-teal-600" /> Basic Information
                   </h2>
@@ -783,7 +783,7 @@ function EditPatient() {
 
               {/* Address Information Card */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                     <MapPin className="w-4 h-4 text-teal-600" /> Address Information
                   </h2>
@@ -906,7 +906,7 @@ function EditPatient() {
 
               {/* Contact Information Card */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                     <Phone className="w-4 h-4 text-teal-600" /> Contact Information
                   </h2>
@@ -979,7 +979,7 @@ function EditPatient() {
 
               {/* Additional Information Card */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/50">
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                     <Building className="w-4 h-4 text-teal-600" /> Additional Information
                   </h2>
