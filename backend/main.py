@@ -2384,10 +2384,10 @@ def create_report(data: dict, request: Request = None):
     status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or ('In Progress' if str(report_done).strip().lower() == 'in progress' else 'draft')
     is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
-    if is_completed and not has_clinical_access(caller_role):
+    if is_completed and not is_doctor_role(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor or Clinician role can mark report as Completed."
+            detail="Unauthorized: Only users with Doctor role can mark report as Completed."
         )
 
     conn = get_db()
@@ -2403,6 +2403,14 @@ def create_report(data: dict, request: Request = None):
     ))
     
     report_id = cursor.lastrowid
+    target_scan_id = data.get('scan_id')
+    if target_scan_id:
+        cursor.execute('UPDATE scans SET status = ? WHERE id = ?', (status, target_scan_id))
+    elif data.get('patient_id') and data.get('scan_type'):
+        cursor.execute(
+            'UPDATE scans SET status = ? WHERE id = (SELECT id FROM scans WHERE patient_id = ? AND scan_type = ? ORDER BY id DESC LIMIT 1)',
+            (status, data.get('patient_id'), data.get('scan_type'))
+        )
     _emit_clinical_study_notifications(
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=data.get('scan_id'),
         scan_type=data.get('scan_type') or 'Echo', status=status,
@@ -2427,10 +2435,10 @@ def update_report(report_id: int, data: dict, request: Request = None):
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
     is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
-    if is_completed and not has_clinical_access(caller_role):
+    if is_completed and not is_doctor_role(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor or Clinician role can mark report as Completed."
+            detail="Unauthorized: Only users with Doctor role can mark report as Completed."
         )
 
     conn = get_db()
@@ -2444,6 +2452,19 @@ def update_report(report_id: int, data: dict, request: Request = None):
         data.get('scan_type'), data.get('report_title'), data.get('findings'),
         data.get('conclusion'), status or data.get('status'), datetime.now().isoformat(), report_id
     ))
+    synced_status = status or data.get('status')
+    existing_report = conn.execute('SELECT scan_id, patient_id, scan_type FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
+    target_scan_id = data.get('scan_id') or (existing_report['scan_id'] if existing_report else None)
+    if target_scan_id and synced_status:
+        cursor.execute('UPDATE scans SET status = ? WHERE id = ?', (synced_status, target_scan_id))
+    elif synced_status:
+        p_id = data.get('patient_id') or (existing_report['patient_id'] if existing_report else None)
+        s_type = data.get('scan_type') or (existing_report['scan_type'] if existing_report else None)
+        if p_id and s_type:
+            cursor.execute(
+                'UPDATE scans SET status = ? WHERE id = (SELECT id FROM scans WHERE patient_id = ? AND scan_type = ? ORDER BY id DESC LIMIT 1)',
+                (synced_status, p_id, s_type)
+            )
     
     _emit_clinical_study_notifications(
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=data.get('scan_id'),

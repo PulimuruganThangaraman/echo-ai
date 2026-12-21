@@ -379,7 +379,10 @@ export default function FetalEchoTemplateReport({
   const disclaimer = resolve('disclaimer', 'disclaimerComments') ||
     'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.'
 
-  const isReportCompleted = reportDone === 'Completed' || Boolean(d.reportCompleted)
+  const isReportCompleted =
+    d.reportCompleted !== undefined
+      ? Boolean(d.reportCompleted)
+      : reportDone === 'Completed' || String(d.investigationStatus || '').toLowerCase() === 'completed'
 
   const countryStr = String(p.country || d.country || '').trim().toLowerCase()
   const addressStr = String(p.address || d.address || '').trim().toLowerCase()

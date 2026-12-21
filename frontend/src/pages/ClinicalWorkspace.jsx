@@ -23,6 +23,14 @@ const tabsByType = {
   'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview'],
 }
 
+function resolveWorkspaceStudyType(rawType, fallback = 'Adult Echo') {
+  const norm = String(rawType || '').trim().toLowerCase()
+  if (norm.includes('fetal')) return 'Fetal Echo'
+  if (norm.includes('pediatric')) return 'Pediatric Echo'
+  if (norm.includes('adult')) return 'Adult Echo'
+  return tabsByType[fallback] ? fallback : 'Adult Echo'
+}
+
 function normalizeTabName(tab, type) {
   if (type === 'Fetal Echo') {
     if (tab === 'LMP details') return 'Gestation Details'
@@ -39,7 +47,8 @@ const emptyData = (type = 'Adult Echo') => ({
   indication: '',
   reportType: 'Normal',
   auditDone: 'No',
-  reportDone: 'In progress',
+  reportCompleted: false,
+  reportDone: 'Not completed',
   primaryConsultant: 'DR C.SHANTHI',
   secondConsultant: '',
   signedByLeft: 'DR C.SHANTHI',
@@ -59,6 +68,48 @@ const emptyData = (type = 'Adult Echo') => ({
   customMeasurements: [{ name: '', value: '', unit: 'mm' }],
   clips: [],
 })
+
+const DEFAULT_BOILERPLATE_KEYS = new Set([
+  'reportTitle',
+  'reportType',
+  'auditDone',
+  'reportDone',
+  'reportCompleted',
+  'primaryConsultant',
+  'secondConsultant',
+  'signedByLeft',
+  'signedByRight',
+  'disclaimer',
+  'rhythm',
+  'imageColumns',
+  'imageWidth',
+  'imageHeight',
+  'imageRows',
+  'investigationStatus',
+  'patientName',
+  'patientDisplayId',
+  'clips',
+  'customMeasurements',
+])
+
+function hasEnteredReportData(reportData = {}, images = []) {
+  if (Array.isArray(images) && images.length > 0) return true
+  if (Array.isArray(reportData.customMeasurements)) {
+    const hasCustom = reportData.customMeasurements.some(
+      (item) => String(item?.name || '').trim() !== '' || String(item?.value || '').trim() !== '',
+    )
+    if (hasCustom) return true
+  }
+  return Object.entries(reportData).some(([key, value]) => {
+    if (DEFAULT_BOILERPLATE_KEYS.has(key)) return false
+    if (value === null || value === undefined || value === false) return false
+    if (typeof value === 'string') return value.trim() !== ''
+    if (typeof value === 'number') return !Number.isNaN(value)
+    if (Array.isArray(value)) return value.length > 0
+    if (typeof value === 'object') return Object.keys(value).length > 0
+    return Boolean(value)
+  })
+}
 
 function parseDateOnly(str) {
   if (!str) return null
@@ -116,9 +167,20 @@ function calculateGAFromLmp(lmpStr, examDateStr) {
 
 export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [params, setParams] = useSearchParams()
-  const initialScanType = params.get('type') || initialType
+  const initialScanType = resolveWorkspaceStudyType(params.get('type'), initialType)
   const [scanType, setScanType] = useState(initialScanType)
-  const [activeTab, setActiveTab] = useState(() => normalizeTabName(tabsByType[initialScanType]?.[0] || 'Echo details', initialScanType))
+  const [activeTab, setActiveTab] = useState(() => {
+    const requestedTab = params.get('tab')
+    const validTabs = tabsByType[initialScanType] || FETAL_LAYOUT_TABS
+    if (requestedTab) {
+      const normalizedRequested = normalizeTabName(requestedTab, initialScanType)
+      const matchedTab = validTabs.find(
+        (t) => t.toLowerCase() === normalizedRequested.toLowerCase(),
+      )
+      if (matchedTab) return matchedTab
+    }
+    return normalizeTabName(validTabs[0] || 'Echo details', initialScanType)
+  })
   const [data, setData] = useState(() => emptyData(initialScanType))
   const [errors, setErrors] = useState({})
   const [saveError, setSaveError] = useState('')
@@ -131,18 +193,17 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [visitId, setVisitId] = useState(params.get('visit') || '')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [savedTick, setSavedTick] = useState(0)
   const [currentUser, setCurrentUser] = useState(() => getCurrentUser())
   const [zScoreRefs, setZScoreRefs] = useState({})
 
-  const isDoctor = !currentUser?.isFrontDesk && (
-    currentUser?.isClinician ||
+  const isClinician = Boolean(currentUser?.isClinician)
+  const isDoctor = !currentUser?.isFrontDesk && !isClinician && (
     currentUser?.role === 'Doctor' ||
     currentUser?.role === 'Founder' ||
     currentUser?.role === 'Clinical' ||
-    currentUser?.role === 'Clinician' ||
     String(currentUser?.role || '').toLowerCase().includes('doctor') ||
     String(currentUser?.role || '').toLowerCase().includes('clinical') ||
-    String(currentUser?.role || '').toLowerCase().includes('clinician') ||
     String(currentUser?.role || '').toLowerCase().includes('founder')
   )
 
@@ -151,6 +212,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     window.addEventListener('echoai_user_updated', handleUserUpdate)
     return () => window.removeEventListener('echoai_user_updated', handleUserUpdate)
   }, [])
+
+  useEffect(() => {
+    if (!saved) return undefined
+    const timer = setTimeout(() => {
+      setSaved(false)
+    }, 8000)
+    return () => clearTimeout(timer)
+  }, [saved, savedTick])
 
   useEffect(() => {
     workspaceService.getZScoreReferences()
@@ -204,12 +273,23 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               parsedData = { ...parsedData, ...JSON.parse(match.findings) }
             } catch (e) {}
           }
+          const resolvedStatus = match.status || parsedData.investigationStatus || 'Draft'
+          const hasExplicitCompleted = typeof parsedData.reportCompleted === 'boolean'
+          const isCompletedStatus = hasExplicitCompleted
+            ? parsedData.reportCompleted
+            : String(resolvedStatus).toLowerCase() === 'completed' || parsedData.reportDone === 'Completed'
           const mergedData = {
             ...emptyData(scanType),
             indication: parsedData.indication || selectedVisit?.notes || '',
             ...parsedData,
             reportTitle: parsedData.reportTitle || match.report_title || defaultTitle,
-            investigationStatus: match.status || parsedData.investigationStatus || 'Draft',
+            reportCompleted: isCompletedStatus,
+            reportDone: isCompletedStatus
+              ? 'Completed'
+              : parsedData.reportDone === 'Completed'
+                ? 'In progress'
+                : parsedData.reportDone || 'In progress',
+            investigationStatus: isCompletedStatus ? 'Completed' : resolvedStatus,
           }
           setData(mergedData)
         } else {
@@ -670,9 +750,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
   const save = async (options = {}) => {
     if (savingRef.current) return false
-    const { checkImpression = false, scopeTab = null } = options
+    const { checkImpression = false, scopeTab = null, submitForSignOff = false } = options
     setSaveError('')
-    const { isValid, errors: validationErrors } = validateReport(checkImpression, scopeTab)
+    const { isValid, errors: validationErrors } = validateReport(checkImpression || submitForSignOff, scopeTab)
     if (!isValid) {
       const errorKeys = Object.keys(validationErrors)
       const firstErrorMsg = validationErrors[errorKeys[0]] || 'Please resolve the highlighted validation errors.'
@@ -723,18 +803,34 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         patientDisplayId: resolvedPatientId,
         indication: data.indication || visits.find((v) => String(v.id) === String(visitId))?.notes || '',
       }
+      const hasData = hasEnteredReportData(data, reportImages)
+      const isCompleted = isDoctor && Boolean(fullData.reportCompleted)
       const resolvedStatus =
-        fullData.reportCompleted || fullData.reportDone === 'Completed'
+        isClinician && submitForSignOff
+          ? 'Pending Sign-off'
+          : isCompleted
+            ? 'Completed'
+            : hasData
+              ? 'In Progress'
+              : 'Draft'
+
+      fullData.reportCompleted = isCompleted
+      fullData.reportDone =
+        resolvedStatus === 'Completed'
           ? 'Completed'
-          : fullData.reportDone === 'In progress'
-            ? 'In Progress'
-            : fullData.investigationStatus || 'Draft'
+          : resolvedStatus === 'Pending Sign-off'
+            ? 'Pending Sign-off'
+            : hasData
+              ? 'In progress'
+              : 'Not completed'
+      fullData.investigationStatus = resolvedStatus
 
       const payload = {
         patient_id: patientId,
         patient_display_id: resolvedPatientId,
         patient_name: resolvedPatientName,
         visit_id: visitId,
+        scan_id: params.get('scanId') || undefined,
         scan_type: scanType,
         report_title: fullData.reportTitle || `${scanType} Report`,
         findings: JSON.stringify(fullData),
@@ -749,6 +845,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       if (savedId) setReportId(savedId)
       setData(fullData)
       setSaved(true)
+      setSavedTick((t) => t + 1)
       return true
     } catch (err) {
       console.error('Failed to save report', err)
@@ -760,7 +857,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }
   }
 
-  const currentTabs = tabsByType[scanType] || []
+  const currentTabs = tabsByType[scanType] || FETAL_LAYOUT_TABS
   const currentIndex = currentTabs.indexOf(normalizeTabName(activeTab, scanType))
 
   const handlePrevious = () => {
@@ -807,7 +904,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           </button>
           {saved && (
             <span className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700">
-              <CheckCircle2 className="h-4 w-4" />Saved to database
+              <CheckCircle2 className="h-4 w-4" />Saved
             </span>
           )}
         </>
@@ -823,7 +920,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               className="field-control bg-slate-50 text-slate-700 cursor-default"
               value={
                 patient
-                  ? `${patient.patient_id || ''}${patient.first_name || patient.last_name ? ` — ${`${patient.first_name || ''} ${patient.last_name || ''}`.trim()}` : ''}`.trim()
+                  ? (patient.patient_id || String(patient.id || ''))
                   : (patientId || '')
               }
               placeholder="Patient ID"
@@ -889,7 +986,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       </Section>
 
       <div className="mt-4">
-        <Tabs items={tabsByType[scanType]} value={activeTab} onChange={setActiveTab} />
+        <Tabs items={tabsByType[scanType] || FETAL_LAYOUT_TABS} value={activeTab} onChange={setActiveTab} />
       </div>
 
       {activeTab === 'Gestation Details' && (
@@ -1046,7 +1143,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           errors={errors}
           setErrors={setErrors}
           isDoctor={isDoctor}
-          isClinician={Boolean(currentUser?.isClinician)}
+          isClinician={isClinician}
+          onSubmitForSignOff={() => save({ submitForSignOff: true })}
+          saving={saving}
           onScatterNormal={handleScatterNormal}
         />
       )}
@@ -1901,7 +2000,7 @@ function FetalMMode({ data, setData, calculated, errors = {} }) {
   )
 }
 
-function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onScatterNormal }) {
+function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, isDoctor, isClinician = false, onSubmitForSignOff, saving = false, onScatterNormal }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
   const [disclaimerTemplates, setDisclaimerTemplates] = useState([])
@@ -2056,20 +2155,13 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
   const handleReportCompletedToggle = (val) => {
     if (!isDoctor) return
     setData((prev) => {
-      const nextReportDone = val
-        ? 'Completed'
-        : prev.reportDone === 'Completed'
-          ? 'In progress'
-          : prev.reportDone || 'In progress'
+      const hasData = hasEnteredReportData(prev, reportImages)
+      const nextReportDone = val ? 'Completed' : hasData ? 'In progress' : 'Not completed'
       return {
         ...prev,
-        reportCompleted: val,
+        reportCompleted: Boolean(val),
         reportDone: nextReportDone,
-        investigationStatus: val
-          ? 'Completed'
-          : nextReportDone === 'In progress'
-            ? 'In Progress'
-            : 'Draft',
+        investigationStatus: val ? 'Completed' : hasData ? 'In Progress' : 'Draft',
       }
     })
   }
@@ -2499,7 +2591,32 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
             />
           </div>
 
-          {!isClinician && (
+          {isClinician ? (
+            <div className="mt-5 rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-indigo-900">
+                  {data.investigationStatus === 'Pending Sign-off'
+                    ? 'Submitted for Doctor Sign-off'
+                    : 'Ready for Doctor Review?'}
+                </p>
+                <p className="text-[11px] text-indigo-700">
+                  Clinicians submit prepared reports to Pending Sign-off for Doctor approval.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => onSubmitForSignOff?.()}
+                className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
+              >
+                {saving
+                  ? 'Submitting...'
+                  : data.investigationStatus === 'Pending Sign-off'
+                    ? 'Resubmit for Sign-off'
+                    : 'Submit for Sign-off'}
+              </button>
+            </div>
+          ) : (
             <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <Field
                 label={isDoctor ? 'Complete' : 'Complete (Doctor role required to complete report)'}
@@ -2581,6 +2698,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
     { key: 'pageNumberDate', label: 'Page number and date', type: 'checkbox' },
     { key: 'printFooterText', label: 'Print footer text', type: 'checkbox' }
   ]
+  const isReportCompleted = Boolean(data.reportCompleted || data.reportDone === 'Completed')
   const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode', 'signedByLeft', 'signedByRight', 'impression', 'recommendations', 'headerComments', 'footerComments', 'auditorComments', 'internalComments'].includes(key) && typeof value !== 'object').slice(0, 90)
   return (
     <div className="grid gap-4 xl:grid-cols-[340px_1fr]">
@@ -2595,8 +2713,32 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
             <h2 className="text-2xl font-bold">{data.reportTitle || `${scanType} Report`}</h2>
           </div>
           <div className="flex gap-2 print:hidden">
-            <button onClick={() => window.print()} className="secondary-button"><Printer className="h-4 w-4" />Print</button>
-            <button onClick={() => window.print()} className="secondary-button"><FileDown className="h-4 w-4" />PDF</button>
+            <button
+              type="button"
+              disabled={!isReportCompleted}
+              onClick={() => isReportCompleted && window.print()}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                isReportCompleted
+                  ? 'secondary-button cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+              }`}
+              title={isReportCompleted ? 'Print' : 'Mark report as Complete to enable printing'}
+            >
+              <Printer className="h-4 w-4" />Print
+            </button>
+            <button
+              type="button"
+              disabled={!isReportCompleted}
+              onClick={() => isReportCompleted && window.print()}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                isReportCompleted
+                  ? 'secondary-button cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+              }`}
+              title={isReportCompleted ? 'Save as PDF' : 'Mark report as Complete to enable PDF export'}
+            >
+              <FileDown className="h-4 w-4" />PDF
+            </button>
             <button onClick={() => window.location.href = `mailto:?subject=${encodeURIComponent(data.reportTitle || scanType)}`} className="secondary-button">
               <Mail className="h-4 w-4" />Mail
             </button>

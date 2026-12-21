@@ -894,7 +894,7 @@ export default function Visits() {
                   title="Switch to view all clinic appointments across all patients"
                 >
                   <Users className="h-3.5 w-3.5 text-teal-600" />
-                  <span>View All ({allVisits.length})</span>
+                  {/* <span>View All ({allVisits.length})</span> */}
                 </button>
               )}
             </div>
@@ -1337,10 +1337,16 @@ export default function Visits() {
               onClick={() => {
                 const v = contextMenuState.visit
                 setContextMenuState(null)
+                const raw = String(v.scanType || v.scan_type || v.visit_type || '').trim().toLowerCase()
+                const targetType = raw.includes('fetal')
+                  ? 'Fetal Echo'
+                  : raw.includes('pediatric')
+                    ? 'Pediatric Echo'
+                    : raw.includes('adult')
+                      ? 'Adult Echo'
+                      : (defaultScanType || 'Adult Echo')
                 navigate(
-                  `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
-                    v.scanType || 'Adult Echo'
-                  )}`
+                  `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(targetType)}`
                 )
               }}
               className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
