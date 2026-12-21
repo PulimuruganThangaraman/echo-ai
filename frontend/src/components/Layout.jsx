@@ -114,10 +114,10 @@ function Layout({ children }) {
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#f4f6f8] text-slate-900 font-sans">
+    <div className="flex h-screen overflow-hidden bg-white text-slate-900 font-sans">
       <Sidebar />
-      <div className="flex h-full min-w-0 flex-1 flex-col px-4 pt-3 pb-4 lg:px-6">
-        <header className="no-print mb-2.5 flex shrink-0 items-center justify-between gap-4 bg-transparent">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="no-print flex shrink-0 items-center justify-between gap-4 border-b border-slate-100 bg-white px-6 py-3 lg:px-8">
           <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 min-w-0">
             {breadcrumbs.map((crumb, idx) => {
               const isLast = idx === breadcrumbs.length - 1
@@ -139,7 +139,7 @@ function Layout({ children }) {
           <NotificationDropdown />
         </header>
 
-        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'pb-4'}`}>
+        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'px-4 pt-4 pb-4 lg:px-6'}`}>
           {children}
         </main>
       </div>

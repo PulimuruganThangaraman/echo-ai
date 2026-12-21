@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Calendar, Clock, FileCheck2, FileText, Search } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
+import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import NotificationDropdown from '../components/NotificationDropdown'
 
@@ -85,6 +86,33 @@ function getAppointmentDate(scan, visitMap) {
   return parseScanDate(visit?.visit_date) || parseScanDate(scan.scan_date)
 }
 
+// Booked (non-draft, not cancelled/completed) appointment.
+function isActiveAppointment(visit) {
+  if (!visit || Number(visit.is_draft) === 1) return false
+  const status = String(visit.appointment_status || '').toLowerCase()
+  return !['draft', 'cancelled', 'canceled', 'completed', 'no show', 'no-show'].includes(status)
+}
+
+function isConsultationVisit(visit) {
+  return [visit?.appointment_type, visit?.visit_type, visit?.scan_type]
+    .some((t) => String(t || '').toLowerCase().includes('consult'))
+}
+
+function reportKey(patientId, scanType) {
+  return `${patientId}|${String(scanType || '').trim().toLowerCase()}`
+}
+
+function parseReportData(report) {
+  if (report?.findings && typeof report.findings === 'string' && report.findings.trim().startsWith('{')) {
+    try {
+      return JSON.parse(report.findings) || {}
+    } catch {
+      return {}
+    }
+  }
+  return {}
+}
+
 function isSameCalendarDay(value, ref = new Date()) {
   if (!value) return false
   const dt = new Date(value)
@@ -104,6 +132,7 @@ export default function HomeOverview() {
   const [patients, setPatients] = useState([])
   const [scans, setScans] = useState([])
   const [visits, setVisits] = useState([])
+  const [reports, setReports] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [priorityUpdating, setPriorityUpdating] = useState(null)
@@ -139,12 +168,14 @@ export default function HomeOverview() {
       patientService.getPatients(),
       scanService.getScans(),
       patientService.getAllVisits(),
+      workspaceService.getReports(),
     ])
-      .then(([pRes, sRes, vRes]) => {
+      .then(([pRes, sRes, vRes, rRes]) => {
         if (cancelled) return
         setPatients(pRes.status === 'fulfilled' ? pRes.value?.data || [] : [])
         setScans(sRes.status === 'fulfilled' ? sRes.value?.data || [] : [])
         setVisits(vRes.status === 'fulfilled' ? vRes.value?.data || [] : [])
+        setReports(rRes.status === 'fulfilled' ? rRes.value?.data || [] : [])
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -171,22 +202,61 @@ export default function HomeOverview() {
     return map
   }, [visits])
 
+  // Doctor consultations have no scan record, so surface them from visits as table rows.
+  const consultationRows = useMemo(() => {
+    const linkedVisitIds = new Set(
+      scans.filter((s) => s.visit_id !== undefined && s.visit_id !== null).map((s) => String(s.visit_id))
+    )
+    return visits
+      .filter((v) => isActiveAppointment(v) && isConsultationVisit(v) && !linkedVisitIds.has(String(v.id)))
+      .map((v) => ({
+        id: `consult-${v.id}`,
+        isConsultation: true,
+        patient_id: v.patient_id,
+        patient_display_id: v.patient_display_id,
+        visit_id: v.id,
+        scan_type: null,
+        priority: 'normal',
+      }))
+  }, [scans, visits])
+
   const stats = useMemo(() => {
-    const now = new Date()
-    const todayScans = scans.filter((s) => isSameCalendarDay(getScanDate(s), now))
+    const nowDate = new Date(now)
+    const todayScans = scans.filter((s) => isSameCalendarDay(getScanDate(s), nowDate))
     const activeSet = todayScans.length > 0 ? todayScans : scans
     const doneCount = activeSet.filter((s) => String(s.status || '').toLowerCase() === 'completed').length
     const pendingScans = activeSet.filter((s) => String(s.status || '').toLowerCase() !== 'completed')
 
     const waitingSignOff = scans.filter((s) => String(s.status || '').toLowerCase() !== 'completed')
     const urgentCount = waitingSignOff.filter((s) => Boolean(s.abnormal)).length
+    // Reports are keyed by patient + scan type (same match ClinicalWorkspace uses).
+    //  - Doctor ticks "Complete"          -> signed off  -> leaves "Waiting for Signature"
+    //  - Report done set to "Completed"   -> written up  -> leaves "Report to be Completed"
+    const signedKeys = new Set()
+    const doneKeys = new Set()
+    reports.forEach((r) => {
+      const d = parseReportData(r)
+      const key = reportKey(r.patient_id, r.scan_type)
+      const signed = d.doctorSignedOff ?? Boolean(d.reportCompleted) // legacy fallback
+      if (signed) signedKeys.add(key)
+      if (d.reportDone === 'Completed') doneKeys.add(key)
+    })
+    const awaitingSignature = waitingSignOff.filter(
+      (s) => !signedKeys.has(reportKey(s.patient_id, s.scan_type))
+    )
+    const toBeCompleted = waitingSignOff.filter(
+      (s) => !doneKeys.has(reportKey(s.patient_id, s.scan_type))
+    )
 
+    // Same grace window as the table, so an appointment booked for "now" still counts.
+    const cutoff = now - APPOINTMENT_GRACE_MS
     const upcomingVisits = visits
       .filter((v) => {
-        const dt = v.visit_date ? new Date(v.visit_date) : null
-        return dt && !Number.isNaN(dt.getTime()) && dt.getTime() >= now.getTime()
+        if (!isActiveAppointment(v)) return false
+        const dt = parseScanDate(v.visit_date)
+        return dt && dt.getTime() >= cutoff
       })
-      .sort((a, b) => new Date(a.visit_date) - new Date(b.visit_date))
+      .sort((a, b) => parseScanDate(a.visit_date) - parseScanDate(b.visit_date))
 
     const nextVisit = upcomingVisits[0] || null
     const nextPatient = nextVisit ? patientMap.get(String(nextVisit.patient_id)) : null
@@ -197,21 +267,21 @@ export default function HomeOverview() {
       doneCount,
       scheduledCount: upcomingVisits.length,
       nextVisitTime: nextVisit ? formatTimeOnly(nextVisit.visit_date) : null,
-      nextVisitDate: nextVisit && !isSameCalendarDay(nextVisit.visit_date, now)
-        ? new Date(nextVisit.visit_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+      nextVisitDate: nextVisit && !isSameCalendarDay(parseScanDate(nextVisit.visit_date), nowDate)
+        ? parseScanDate(nextVisit.visit_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
         : null,
       nextPatientName: nextPatient ? formatShortPatientName(nextPatient) : null,
-      waitingSignOffCount: waitingSignOff.length,
-      reportsToCompleteCount: waitingSignOff.length,
+      waitingSignOffCount: awaitingSignature.length,
+      reportsToCompleteCount: toBeCompleted.length,
       urgentCount,
     }
-  }, [scans, visits, patientMap])
+  }, [scans, visits, reports, patientMap, now])
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
     const cutoff = now - APPOINTMENT_GRACE_MS
     const today = new Date(now)
-    const list = scans.filter((scan) => {
+    const list = [...scans, ...consultationRows].filter((scan) => {
       const apptDate = getAppointmentDate(scan, visitMap)
       if (!apptDate || !isSameCalendarDay(apptDate, today)) return false
       if (apptDate.getTime() < cutoff) return false
@@ -219,7 +289,7 @@ export default function HomeOverview() {
       const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
       const name = formatPatientName(p).toLowerCase()
       const pid = String(p?.patient_id || scan.patient_display_id || '').toLowerCase()
-      const scanType = String(scan.scan_type || '').toLowerCase()
+      const scanType = String(scan.isConsultation ? 'consultation' : scan.scan_type || '').toLowerCase()
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
     return list
@@ -229,10 +299,10 @@ export default function HomeOverview() {
         (Number(a.id) || 0) - (Number(b.id) || 0)
       ))
       .slice(0, HOME_SCAN_LIMIT)
-  }, [scans, patientMap, visitMap, searchQuery, now])
+  }, [scans, consultationRows, patientMap, visitMap, searchQuery, now])
 
   const handleReviewScan = (scan) => {
-    if (currentUser?.isFrontDesk) {
+    if (currentUser?.isFrontDesk || scan.isConsultation) {
       navigate(`/visits?patient=${scan.patient_id}`)
       return
     }
@@ -244,6 +314,7 @@ export default function HomeOverview() {
   }
 
   const canChangePriority = (scan) => {
+    if (scan.isConsultation) return false // no scan record to store priority on
     if (currentUser?.isFrontDesk) return scan.priority_set_by !== 'doctor'
     return true
   }
@@ -421,8 +492,8 @@ export default function HomeOverview() {
         </div>
 
         {/* Today's Scans Table */}
-        <div className="mt-9">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+        <div className="mt-9 overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center justify-between border-b border-slate-200/80 p-4">
             <h2 className="text-base font-bold text-slate-900">Today&apos;s scans</h2>
             {scans.length > HOME_SCAN_LIMIT && (
               <button
@@ -436,19 +507,19 @@ export default function HomeOverview() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[760px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-100 text-xs font-medium text-slate-500">
-                  <th className="py-3 pr-4 w-16 whitespace-nowrap">S.No</th>
+                <tr className="border-b border-slate-200/80 bg-slate-50/50 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <th className="py-3 px-4 w-16 whitespace-nowrap">S.No</th>
                   <th className="py-3 px-4 w-24">Time</th>
                   <th className="py-3 px-4 whitespace-nowrap">Patient ID</th>
                   <th className="py-3 px-4">Patient</th>
                   <th className="py-3 px-4 whitespace-nowrap">Scan type</th>
                   <th className="py-3 px-4 w-40">Priority</th>
-                  <th className="py-3 pl-4 text-right w-28">Actions</th>
+                  <th className="py-3 px-4 text-right w-28">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 text-slate-700">
                 {displayedScans.map((scan, index) => {
                   const patient =
                     patientMap.get(String(scan.patient_id)) ||
@@ -457,10 +528,12 @@ export default function HomeOverview() {
                   const { value: priority, byAi } = getScanPriority(scan)
                   const isUrgent = priority === 'urgent'
                   const editable = canChangePriority(scan)
-                  const lockedTitle = 'Priority set by doctor; front desk cannot change it'
+                  const lockedTitle = scan.isConsultation
+                    ? 'Doctor consultation — no scan priority'
+                    : 'Priority set by doctor; front desk cannot change it'
                   return (
-                    <tr key={scan.id} className="hover:bg-slate-50/60 transition">
-                      <td className="py-3.5 pr-4 font-medium text-slate-500 whitespace-nowrap">
+                    <tr key={scan.id} className="transition hover:bg-slate-50/80">
+                      <td className="py-3.5 px-4 font-semibold text-slate-400 whitespace-nowrap">
                         {index + 1}
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
@@ -473,7 +546,7 @@ export default function HomeOverview() {
                         {patientName}
                       </td>
                       <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
-                        {scan.scan_type || '—'}
+                        {scan.isConsultation ? '—' : scan.scan_type || '—'}
                       </td>
                       <td className="py-3.5 px-4">
                         <button
@@ -496,7 +569,7 @@ export default function HomeOverview() {
                           {isUrgent ? (byAi ? 'Urgent by AI' : 'Urgent') : 'Normal'}
                         </button>
                       </td>
-                      <td className="py-3.5 pl-4 text-right">
+                      <td className="py-3.5 px-4 text-right">
                         <button
                           type="button"
                           onClick={() => handleReviewScan(scan)}
@@ -511,7 +584,7 @@ export default function HomeOverview() {
 
                 {!loading && displayedScans.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                    <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
                       {searchQuery.trim()
                         ? 'No scans found matching your search.'
                         : 'No upcoming scans for today.'}

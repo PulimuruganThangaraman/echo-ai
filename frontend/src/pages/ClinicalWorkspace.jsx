@@ -54,6 +54,8 @@ const emptyData = (type = 'Adult Echo') => ({
   reportType: 'Normal',
   auditDone: 'No',
   reportDone: 'In progress',
+  // Doctor's "Complete" tick = sign-off. Independent of reportDone (clinician's completion).
+  doctorSignedOff: false,
   primaryConsultant: 'DR C.SHANTHI',
   secondConsultant: '',
   signedByLeft: 'DR C.SHANTHI',
@@ -223,6 +225,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             indication: parsedData.indication || selectedVisit?.notes || '',
             ...parsedData,
             reportTitle: parsedData.reportTitle || match.report_title || defaultTitle,
+            // Reports saved before the flag existed: the old tick set reportCompleted.
+            doctorSignedOff: parsedData.doctorSignedOff ?? Boolean(parsedData.reportCompleted),
             investigationStatus: match.status || parsedData.investigationStatus || 'Draft',
           }
           setData(mergedData)
@@ -649,7 +653,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       })
     }
 
-    const isCompleted = data.reportDone === 'Completed' || data.reportCompleted
+    const isCompleted = data.reportDone === 'Completed' || data.reportCompleted || data.doctorSignedOff
     if (
       (!scopeTab || scopeTab === 'Final Impression' || scopeTab === 'Impression') &&
       (checkImpression || activeTab === 'Impression' || activeTab === 'Final Impression' || activeTab === 'Preview' || isCompleted)
@@ -2327,25 +2331,10 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
     if (errors[key]) setErrors((prev) => ({ ...prev, [key]: '' }))
   }
 
+  // Sign-off only: leaves reportDone / "Report to be Completed" untouched.
   const handleReportCompletedToggle = (val) => {
     if (!isDoctor) return
-    setData((prev) => {
-      const nextReportDone = val
-        ? 'Completed'
-        : prev.reportDone === 'Completed'
-          ? 'In progress'
-          : prev.reportDone || 'In progress'
-      return {
-        ...prev,
-        reportCompleted: val,
-        reportDone: nextReportDone,
-        investigationStatus: val
-          ? 'Completed'
-          : nextReportDone === 'In progress'
-            ? 'In Progress'
-            : 'Draft',
-      }
-    })
+    setData((prev) => ({ ...prev, doctorSignedOff: Boolean(val) }))
   }
 
   return (
@@ -2803,7 +2792,7 @@ function FetalFinalImpression({ data, setData, doctors, errors = {}, setErrors, 
               <Field
                 label={isDoctor ? 'Complete' : 'Complete (Doctor role required to complete report)'}
                 type="checkbox"
-                value={data.reportCompleted || data.reportDone === 'Completed'}
+                value={Boolean(data.doctorSignedOff)}
                 disabled={!isDoctor}
                 onChange={handleReportCompletedToggle}
               />
