@@ -1020,7 +1020,7 @@ export default function Visits() {
                   title="Switch to view all clinic appointments across all patients"
                 >
                   <Users className="h-3.5 w-3.5 text-teal-600" />
-                  <span>View All ({allVisits.length})</span>
+                  {/* <span>View All ({allVisits.length})</span> */}
                 </button>
               )}
             </div>

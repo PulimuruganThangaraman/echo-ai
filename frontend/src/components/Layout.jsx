@@ -63,7 +63,11 @@ function buildBreadcrumbs(pathname, search) {
   }
 
   if (first === 'echo-studies') {
-    const openedFromAppointment = Boolean(params.get('visit')) || params.get('from') === 'appointment'
+    const fromParam = String(params.get('from') || '').trim().toLowerCase()
+    const openedFromAppointment =
+      fromParam === 'appointment' ||
+      fromParam === 'visits' ||
+      (fromParam !== 'reports' && Boolean(params.get('visit')))
     crumbs.push(openedFromAppointment ? { label: 'Appointment', to: '/visits' } : { label: 'Reports', to: '/reports' })
     crumbs.push({ label: 'Report' })
     return crumbs

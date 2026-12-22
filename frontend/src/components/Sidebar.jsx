@@ -80,7 +80,39 @@ function Sidebar() {
         { path: '/settings', icon: Settings, label: 'Settings' },
       ]
 
+  const resolveReportParentPath = () => {
+    const isReportRoute =
+      currentPath === '/echo-studies' ||
+      currentPath.startsWith('/adult-echo-report') ||
+      currentPath.startsWith('/pediatric-echo-report') ||
+      currentPath.startsWith('/fetal-echo-report')
+
+    if (!isReportRoute) return null
+
+    const params = new URLSearchParams(location.search || '')
+    const fromSource = String(params.get('from') || location.state?.from || '')
+      .trim()
+      .toLowerCase()
+
+    if (fromSource === 'reports') return '/reports'
+    if (fromSource === 'appointment' || fromSource === 'visits') return '/visits'
+    if (fromSource === 'patients') return '/patients'
+    if (fromSource === 'new-patient') return '/patients/new'
+    if (fromSource === 'home') return '/home'
+    if (fromSource === 'dashboard') return '/dashboard'
+
+    if (currentPath === '/echo-studies' && params.get('visit')) {
+      return '/visits'
+    }
+    return '/reports'
+  }
+
+  const reportParentPath = resolveReportParentPath()
+
   const isItemActive = (itemPath) => {
+    if (reportParentPath) {
+      return itemPath === reportParentPath
+    }
     if (itemPath === '/home') {
       return currentPath === '/home'
     }

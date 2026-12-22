@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   Save,
@@ -38,12 +38,17 @@ import {
   getStatesForCountry,
   getCitiesForState,
   getDialCode,
-  lookupPincode,
   calculateAge,
   calculateAgeWithUnit,
   calculateAgeForUnit,
   COUNTRY_DIAL_CODES,
 } from '../data/locationData'
+import {
+  findMatchingOption,
+  lookupPostalCode,
+  validatePostalCodeFormat,
+  validatePostalMatch,
+} from '../utils/postalCodeLookup'
 
 function EditPatient() {
   const navigate = useNavigate()
@@ -89,6 +94,13 @@ function EditPatient() {
   const [submitError, setSubmitError] = useState('')
   const [isReferralModalOpen, setIsReferralModalOpen] = useState(false)
   const [zipLookupStatus, setZipLookupStatus] = useState('')
+  const [zipLookupMessage, setZipLookupMessage] = useState('')
+  const autoFilledAddressRef = useRef({
+    taluk: false,
+    area_po: false,
+    district_city: false,
+    state: false,
+  })
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
   const [activePatientTab, setActivePatientTab] = useState(() => {
     const params = new URLSearchParams(window.location.search)
@@ -260,6 +272,9 @@ function EditPatient() {
   }, [id])
 
   const updateFormField = (field, value) => {
+    if (field === 'taluk' || field === 'area_po' || field === 'district_city') {
+      autoFilledAddressRef.current[field] = false
+    }
     setFormData((prev) => ({ ...prev, [field]: value }))
     if (formErrors[field]) {
       setFormErrors((prev) => {
@@ -323,6 +338,8 @@ function EditPatient() {
   }, [])
 
   const handleCountryChange = useCallback((country) => {
+    autoFilledAddressRef.current.state = false
+    autoFilledAddressRef.current.district_city = false
     setFormData((prev) => ({
       ...prev,
       country,
@@ -330,34 +347,129 @@ function EditPatient() {
       district_city: '',
     }))
     setZipLookupStatus('')
+    setZipLookupMessage('')
     clearFieldError('country')
   }, [])
 
   const handleStateChange = useCallback((state) => {
+    autoFilledAddressRef.current.state = false
+    autoFilledAddressRef.current.district_city = false
     setFormData((prev) => ({ ...prev, state, district_city: '' }))
     clearFieldError('state')
   }, [])
 
   const handleZipChange = useCallback((zip) => {
     setFormData((prev) => ({ ...prev, zip_code: zip }))
-    if (zip.trim().length === 6) {
-      const info = lookupPincode(zip.trim())
-      if (info) {
-        setFormData((prev) => ({
-          ...prev,
-          zip_code: zip,
-          taluk: info.taluk,
-          area_po: info.post,
-          district_city: info.district || prev.district_city,
-        }))
-        setZipLookupStatus('found')
-      } else {
-        setZipLookupStatus('notfound')
-      }
-    } else {
+    if (!String(zip || '').trim()) {
       setZipLookupStatus('')
+      setZipLookupMessage('')
     }
   }, [])
+
+  useEffect(() => {
+    const formatCheck = validatePostalCodeFormat(formData.zip_code, formData.country)
+    if (!formatCheck.supported || !formatCheck.valid) {
+      setZipLookupStatus('')
+      setZipLookupMessage('')
+      return undefined
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setZipLookupStatus('loading')
+      setZipLookupMessage('')
+      try {
+        const result = await lookupPostalCode({
+          postalCode: formData.zip_code,
+          country: formData.country,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted) return
+
+        if (result.status === 'not_found' || result.status === 'invalid_format') {
+          setZipLookupStatus('')
+          setZipLookupMessage('')
+          return
+        }
+
+        if (result.status === 'error') {
+          setZipLookupStatus('error')
+          setZipLookupMessage('Unable to auto-fill postal code — please enter address manually')
+          return
+        }
+
+        const match = validatePostalMatch({
+          selectedCountry: formData.country,
+          selectedState: formData.state,
+          selectedDistrict: formData.district_city,
+          lookupData: result.data,
+        })
+
+        if (!match.matched) {
+          const fieldLabel =
+            match.reason === 'country'
+              ? 'Country'
+              : match.reason === 'state'
+                ? 'State'
+                : 'District/City'
+          setZipLookupStatus('mismatch')
+          setZipLookupMessage(
+            `Postal code belongs to ${match.expectedValue}, which differs from selected ${fieldLabel}`,
+          )
+          return
+        }
+
+        const autoFilled = autoFilledAddressRef.current
+        setFormData((prev) => {
+          const next = { ...prev }
+
+          if (result.data.state && (!prev.state || autoFilled.state)) {
+            const matchedState = findMatchingOption(
+              getStatesForCountry(prev.country),
+              result.data.state,
+            )
+            if (matchedState) {
+              next.state = matchedState
+              autoFilled.state = true
+            }
+          }
+
+          if (result.data.district && (!prev.district_city || autoFilled.district_city)) {
+            const stateForCities = next.state || prev.state
+            const cityOptions = getCitiesForState(stateForCities, prev.country)
+            const matchedCity =
+              findMatchingOption(cityOptions, result.data.district) || result.data.district
+            next.district_city = matchedCity
+            autoFilled.district_city = true
+          }
+
+          if (result.data.taluk && (!prev.taluk || autoFilled.taluk)) {
+            next.taluk = result.data.taluk
+            autoFilled.taluk = true
+          }
+
+          if (result.data.area && (!prev.area_po || autoFilled.area_po)) {
+            next.area_po = result.data.area
+            autoFilled.area_po = true
+          }
+
+          return next
+        })
+
+        setZipLookupStatus('found')
+        setZipLookupMessage('✓ Address details auto-filled')
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setZipLookupStatus('error')
+        setZipLookupMessage('Unable to auto-fill postal code — please enter address manually')
+      }
+    }, 400)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [formData.zip_code, formData.country, formData.state, formData.district_city])
 
   const handleAddVisitDirect = () => {
     const errors = validatePatientInfo()
@@ -840,17 +952,27 @@ function EditPatient() {
                         className={inputClass}
                         value={formData.zip_code}
                         onChange={(e) => handleZipChange(e.target.value)}
-                        maxLength={10}
+                        maxLength={12}
                         placeholder="Enter zip / pincode"
                       />
-                      {zipLookupStatus === 'found' && (
-                        <p className="mt-1 text-xs text-teal-600 font-medium">
-                          Taluk and Post auto-filled
+                      {zipLookupStatus === 'loading' && (
+                        <p className="mt-1 text-xs text-slate-500 font-medium">
+                          Looking up postal code...
                         </p>
                       )}
-                      {zipLookupStatus === 'notfound' && (
-                        <p className="mt-1 text-xs text-amber-500 font-medium">
-                          Pincode not in database - fill manually
+                      {zipLookupStatus === 'found' && zipLookupMessage && (
+                        <p className="mt-1 text-xs text-teal-600 font-medium">
+                          {zipLookupMessage}
+                        </p>
+                      )}
+                      {zipLookupStatus === 'mismatch' && zipLookupMessage && (
+                        <p className="mt-1 text-xs text-amber-600 font-medium">
+                          {zipLookupMessage}
+                        </p>
+                      )}
+                      {zipLookupStatus === 'error' && zipLookupMessage && (
+                        <p className="mt-1 text-xs text-slate-500 font-medium">
+                          {zipLookupMessage}
                         </p>
                       )}
                     </div>
