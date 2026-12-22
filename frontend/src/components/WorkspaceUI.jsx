@@ -2,12 +2,19 @@ import { Check, ChevronDown, Save } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AddableSelect from './AddableSelect'
+import { useDropdownPosition } from '../utils/useDropdownPosition'
 
 function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = false, className = 'field-control', id }) {
   const [isOpen, setIsOpen] = useState(false)
-  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 220, openAbove: false })
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
+  const menuStyle = useDropdownPosition({
+    isOpen,
+    triggerRef,
+    menuRef,
+    onClose: () => setIsOpen(false),
+    maxMenuHeight: 240,
+  })
 
   useEffect(() => {
     if (!isOpen) return
@@ -32,32 +39,6 @@ function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = f
       document.removeEventListener('keydown', handleEscape)
     }
   }, [isOpen, onBlur])
-
-  useEffect(() => {
-    if (!isOpen || !triggerRef.current) return
-    const updatePosition = () => {
-      if (!triggerRef.current) return
-      const rect = triggerRef.current.getBoundingClientRect()
-      const spaceBelow = window.innerHeight - rect.bottom
-      const itemCount = (options?.length || 0) + (value ? 1 : 0)
-      const estimatedMenuHeight = Math.min(232, Math.max(48, itemCount * 36 + 10))
-      const openAbove = spaceBelow < estimatedMenuHeight + 8 && rect.top > spaceBelow
-      setMenuStyle({
-        top: openAbove ? undefined : rect.bottom + 4,
-        bottom: openAbove ? window.innerHeight - rect.top + 4 : undefined,
-        left: rect.left,
-        width: rect.width,
-        openAbove,
-      })
-    }
-    updatePosition()
-    window.addEventListener('resize', updatePosition)
-    window.addEventListener('scroll', updatePosition, true)
-    return () => {
-      window.removeEventListener('resize', updatePosition)
-      window.removeEventListener('scroll', updatePosition, true)
-    }
-  }, [isOpen, options?.length, value])
 
   return (
     <div className="relative w-full">
@@ -90,15 +71,15 @@ function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = f
             role="listbox"
             style={{
               position: 'fixed',
-              ...(menuStyle.top !== undefined ? { top: `${menuStyle.top}px` } : {}),
-              ...(menuStyle.bottom !== undefined ? { bottom: `${menuStyle.bottom}px` } : {}),
+              top: `${menuStyle.top}px`,
               left: `${menuStyle.left}px`,
               width: `${menuStyle.width}px`,
+              maxHeight: `${menuStyle.maxHeight}px`,
               zIndex: 9999,
             }}
-            className="rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+            className="rounded-xl border border-slate-200 bg-white shadow-xl flex flex-col overflow-hidden"
           >
-            <div className="max-h-56 overflow-y-auto p-1 text-xs">
+            <div className="overflow-y-auto p-1 text-xs">
               {value && (
                 <button
                   type="button"
@@ -153,23 +134,34 @@ export function Workspace({ title, description, actions, children }) {
   )
 }
 
-export function Tabs({ items, value, onChange }) {
+export function Tabs({ items, value, onChange, isTabDisabled = () => false }) {
   return (
     <div className="no-print print:hidden mb-5 flex gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-1">
-      {items.map((item) => (
-        <button
-          type="button"
-          key={typeof item === 'string' ? item : item.value}
-          onClick={() => onChange(typeof item === 'string' ? item : item.value)}
-          className={`whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition ${
-            value === (typeof item === 'string' ? item : item.value)
-              ? 'bg-white text-teal-700 shadow-sm ring-1 ring-slate-200'
-              : 'text-slate-600 hover:text-slate-950'
-          }`}
-        >
-          {typeof item === 'string' ? item : item.label}
-        </button>
-      ))}
+      {items.map((item) => {
+        const itemValue = typeof item === 'string' ? item : item.value
+        const itemLabel = typeof item === 'string' ? item : item.label
+        const disabled = Boolean(isTabDisabled(itemValue))
+        const active = value === itemValue
+        return (
+          <button
+            type="button"
+            key={itemValue}
+            disabled={disabled}
+            onClick={() => {
+              if (!disabled) onChange(itemValue)
+            }}
+            className={`whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition ${
+              active
+                ? 'bg-white text-teal-700 shadow-sm ring-1 ring-slate-200'
+                : disabled
+                  ? 'text-slate-400 bg-slate-100/70 cursor-not-allowed opacity-60'
+                  : 'text-slate-600 hover:text-slate-950 cursor-pointer'
+            }`}
+          >
+            {itemLabel}
+          </button>
+        )
+      })}
     </div>
   )
 }

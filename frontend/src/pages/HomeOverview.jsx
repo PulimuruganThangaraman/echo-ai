@@ -306,10 +306,11 @@ export default function HomeOverview() {
       navigate(`/visits?patient=${scan.patient_id}`)
       return
     }
+    const isCompleted = String(scan?.status || '').trim().toLowerCase() === 'completed'
     navigate(
       `/echo-studies?patient=${scan.patient_id}&visit=${scan.visit_id || ''}&type=${encodeURIComponent(
         scan.scan_type || 'Adult Echo'
-      )}`
+      )}${isCompleted ? '&tab=Preview' : ''}`
     )
   }
 
