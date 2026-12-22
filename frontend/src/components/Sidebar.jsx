@@ -132,7 +132,7 @@ function Sidebar() {
   }
 
   return (
-    <aside className="no-print sticky top-0 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-[#d4e5df] bg-white p-4 font-sans text-slate-700 select-none">
+    <aside className="no-print sticky top-0 z-10 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-slate-100 bg-white shadow-[6px_0_24px_-8px_rgba(15,23,42,0.18)] p-4 font-sans text-slate-700 select-none">
       {/* Top: Logo + Navigation */}
       <div className="flex min-h-0 flex-1 flex-col space-y-5 overflow-y-auto no-scrollbar">
         <div className="px-2 pt-1">

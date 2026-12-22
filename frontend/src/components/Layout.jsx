@@ -123,7 +123,7 @@ function Layout({ children }) {
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#f4f6f8] text-slate-900 font-sans">
+    <div className="flex h-screen overflow-hidden bg-white text-slate-900 font-sans">
       <Sidebar />
       <div className="flex h-full min-w-0 flex-1 flex-col px-4 pt-3 pb-4 lg:px-6">
         <header className="no-print mb-2.5 flex shrink-0 items-center justify-between gap-4 bg-transparent">
@@ -148,7 +148,7 @@ function Layout({ children }) {
           <NotificationDropdown />
         </header>
 
-        <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pb-4">
+        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'px-4 pt-4 pb-4 lg:px-6'}`}>
           {children}
         </main>
       </div>

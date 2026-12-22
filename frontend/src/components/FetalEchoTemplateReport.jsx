@@ -141,7 +141,8 @@ export default function FetalEchoTemplateReport({
     }
   }
 
-  const refByVal = v.referral_doctor || p.referred_by || p.family_doctor || d.referredBy || d.referral_doctor
+  // Ref. By typed on the report (Adult Patient Information tab) wins over the visit/patient default.
+  const refByVal = d.referredBy || v.referral_doctor || p.referred_by || p.family_doctor || d.referral_doctor
   const referredBy = isEmptyValue(refByVal) ? '' : String(refByVal).trim()
 
   // Pregnancy / LMP details

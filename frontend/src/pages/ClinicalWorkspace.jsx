@@ -20,7 +20,7 @@ import { referralDoctorService } from '../api/referralDoctorService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import {
-  adult2D, adultDoppler, adultEchoSections, adultNormalImpressionLines, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
+  adult2D, adultDoppler, adultEchoSections, adultNormalImpressionLines, splitImpressionLines, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
   mMode, mModeFields, pediatricBiometry, pediatricDoppler, pisa,
 } from '../data/clinicalFields'
 
@@ -38,9 +38,19 @@ const MOM_FIELD_TYPES = ['Adult Echo', 'Pediatric Echo']
 const usesMomFields = (type) => MOM_FIELD_TYPES.includes(type)
 const momUnitFor = (type) => (type === 'Pediatric Echo' ? 'mm' : 'cm')
 
+// Adult and Pediatric Echo tabs follow the EchoAI MOM (8 Dec) sections; only the biometry tab name differs.
+const ADULT_SITUS_TAB = 'Situs & Cardiac Connections'
+const ADULT_VALVES_TAB = 'Valves & Ventricular Function'
+const momTabs = (biometryTab) => ['Patient Information', ADULT_SITUS_TAB, ADULT_VALVES_TAB, biometryTab, 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview']
+const MOM_BIOMETRY_TAB = { 'Adult Echo': 'Adult Biometry', 'Pediatric Echo': 'Pediatric Biometry' }
+
+const isBiometryTab = (tab) => ['Cardiac Biometry', 'Cardiometry', 'Biometry', 'Adult Biometry', 'Pediatric Biometry'].includes(tab)
+const isStructuralTab = (tab) => ['Structural Details', 'Echo details', ADULT_SITUS_TAB, ADULT_VALVES_TAB].includes(tab)
+const biometryTabFor = (type) => MOM_BIOMETRY_TAB[type] || 'Cardiac Biometry'
+
 const tabsByType = {
-  'Adult Echo': FETAL_LAYOUT_TABS,
-  'Pediatric Echo': FETAL_LAYOUT_TABS,
+  'Adult Echo': momTabs(MOM_BIOMETRY_TAB['Adult Echo']),
+  'Pediatric Echo': momTabs(MOM_BIOMETRY_TAB['Pediatric Echo']),
   'Fetal Echo': FETAL_LAYOUT_TABS,
 }
 
@@ -53,6 +63,11 @@ function resolveWorkspaceStudyType(rawType, fallback = 'Adult Echo') {
 }
 
 function normalizeTabName(tab, type) {
+  if (usesMomFields(type)) {
+    if (tab === 'Gestation Details' || tab === 'LMP details') return 'Patient Information'
+    if (tab === 'Structural Details' || tab === 'Echo details') return ADULT_SITUS_TAB
+    if (isBiometryTab(tab)) return biometryTabFor(type)
+  }
   if (usesFetalLayout(type)) {
     if (tab === 'LMP details') return 'Gestation Details'
     if (tab === 'Echo details') return 'Structural Details'
@@ -70,6 +85,8 @@ const emptyData = (type = 'Adult Echo') => ({
   auditDone: 'No',
   reportCompleted: false,
   reportDone: 'Not completed',
+  // Doctor's "Complete" tick = sign-off. Independent of reportDone (clinician's completion).
+  doctorSignedOff: false,
   primaryConsultant: 'DR C.SHANTHI',
   secondConsultant: '',
   signedByLeft: 'DR C.SHANTHI',
@@ -318,6 +335,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             indication: parsedData.indication || selectedVisit?.notes || '',
             ...parsedData,
             reportTitle: parsedData.reportTitle || match.report_title || defaultTitle,
+            // Reports saved before the flag existed: the old tick set reportCompleted.
+            doctorSignedOff: parsedData.doctorSignedOff ?? Boolean(parsedData.reportCompleted),
+            investigationStatus: match.status || parsedData.investigationStatus || 'Draft',
             isFinalized: isFinalizedRecord,
             reportCompleted: isCompletedStatus,
             reportDone: isCompletedStatus
@@ -734,8 +754,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       })
     }
 
+    if (usesMomFields(scanType) && (!scopeTab || scopeTab === 'Patient Information')) {
+      validateNonNegativeKeys(['height', 'weight'])
+    }
+
     if (usesFetalLayout(scanType)) {
-      if (!scopeTab || scopeTab === 'Gestation Details') {
+      // Pregnancy dating applies to fetal only; Adult/Pediatric have no Gestation Details tab.
+      if (!usesMomFields(scanType) && (!scopeTab || scopeTab === 'Gestation Details')) {
         const hasLmp = Boolean(data.lmp && String(data.lmp).trim())
         const hasEdd = Boolean(data.edd && String(data.edd).trim())
         const hasEt = Boolean(data.etDate && String(data.etDate).trim())
@@ -751,7 +776,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         validateNonNegativeKeys(['gaWeeks', 'gaDays'])
       }
 
-      if (!scopeTab || scopeTab === 'Cardiac Biometry' || scopeTab === 'Cardiometry' || scopeTab === 'Biometry') {
+      if (!scopeTab || isBiometryTab(scopeTab)) {
         validateNonNegativeKeys(biometryKeysFor(scanType))
       }
 
@@ -770,8 +795,11 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }
 
     // Check all echo finding fields: if marked 'Abnormal', the comment is mandatory!
-    if (!scopeTab || scopeTab === 'Structural Details' || scopeTab === 'Echo details') {
-      echoSectionsFor(scanType).forEach((section) => {
+    if (!scopeTab || isStructuralTab(scopeTab)) {
+      echoSectionsFor(scanType)
+        // Adult/Pediatric split the sections over two tabs: only check the tab being saved.
+        .filter((section) => !scopeTab || !usesMomFields(scanType) || section.title === scopeTab)
+        .forEach((section) => {
         section.fields.forEach((field) => {
           const val = data[field.key]
           if (val && String(val).toLowerCase() === 'abnormal') {
@@ -785,7 +813,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       })
     }
 
-    const isCompleted = data.reportDone === 'Completed' || data.reportCompleted
+    const isCompleted = data.reportDone === 'Completed' || data.reportCompleted || data.doctorSignedOff
     if (
       (!scopeTab || scopeTab === 'Final Impression' || scopeTab === 'Impression') &&
       (checkImpression || activeTab === 'Impression' || activeTab === 'Final Impression' || activeTab === 'Preview' || isCompleted)
@@ -847,9 +875,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         } else if (
           usesFetalLayout(scanType) &&
           biometryKeysFor(scanType).some((k) => validationErrors[k]) &&
-          activeTab !== 'Cardiac Biometry'
+          activeTab !== biometryTabFor(scanType)
         ) {
-          setActiveTab('Cardiac Biometry')
+          setActiveTab(biometryTabFor(scanType))
         } else if (
           usesFetalLayout(scanType) &&
           [...dopplerKeysFor(scanType), 'rhythmComments'].some((k) => validationErrors[k]) &&
@@ -864,7 +892,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           setActiveTab('M mode')
         } else {
           const hasEchoCommentError = errorKeys.some((k) => k.endsWith('Comment'))
-          if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
+          const adultCommentTab = usesMomFields(scanType)
+            ? adultEchoSections.find((section) =>
+              section.fields.some((field) => validationErrors[`${field.key}Comment`])
+            )?.title
+            : null
+          if (hasEchoCommentError && adultCommentTab) {
+            if (activeTab !== adultCommentTab) setActiveTab(adultCommentTab)
+          } else if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
             setActiveTab(usesFetalLayout(scanType) ? 'Structural Details' : 'Echo details')
           } else if ((validationErrors.impression || validationErrors.primaryConsultant || validationErrors.signedByLeft || validationErrors.disclaimer || validationErrors.reportDone) && activeTab !== 'Final Impression' && activeTab !== 'Impression') {
             setActiveTab(usesFetalLayout(scanType) ? 'Final Impression' : 'Impression')
@@ -1174,6 +1209,40 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </Section>
       )}
 
+      {usesMomFields(scanType) && activeTab === 'Patient Information' && (
+        <AdultPatientInformation
+          patient={patient}
+          visit={visits.find((v) => String(v.id) === String(visitId))}
+          data={{ ...data, ...calculated }}
+          setData={setData}
+          errors={errors}
+          setErrors={setErrors}
+        />
+      )}
+
+      {usesMomFields(scanType) && (activeTab === ADULT_SITUS_TAB || activeTab === ADULT_VALVES_TAB) && (
+        <div className="space-y-4">
+          {adultEchoSections
+            .filter((section) => section.title === activeTab)
+            .map((section) => (
+              <Section key={section.title} title={section.title}>
+                <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
+              </Section>
+            ))}
+          {activeTab === ADULT_VALVES_TAB && (
+            <Section title="Additional Comments">
+              <Field
+                type="textarea"
+                rows={5}
+                label="Additional comments"
+                value={data.comments}
+                onChange={(value) => setData((prev) => ({ ...prev, comments: value }))}
+              />
+            </Section>
+          )}
+        </div>
+      )}
+
       {/* Structural Details / Echo details */}
       {(activeTab === 'Structural Details' || activeTab === 'Echo details') && (
         <div className="space-y-4">
@@ -1197,7 +1266,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {/* Fetal Cardiac Biometry */}
-      {usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+      {usesMomFields(scanType) && isBiometryTab(activeTab) && (
         <AdultCardiometry data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
       )}
       {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
@@ -1316,7 +1385,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           visit={visits.find((v) => String(v.id) === String(visitId))}
           doctors={doctors}
           images={reportImages}
-          onNavigateTab={setActiveTab}
+          onNavigateTab={(tab) => setActiveTab(normalizeTabName(tab, scanType))}
           onPrevious={currentIndex > 0 ? handlePrevious : null}
         />
       )}
@@ -1900,30 +1969,88 @@ function DimensionZScoreTable({ title, rows, data, setData, errors = {}, unit = 
   )
 }
 
+function formatPatientAge(patient) {
+  if (!patient) return ''
+  if (patient.age !== undefined && patient.age !== null && String(patient.age).trim() !== '') {
+    return `${patient.age} ${patient.age_unit || 'Years'}`
+  }
+  const dob = patient.dob ? new Date(patient.dob) : null
+  if (!dob || Number.isNaN(dob.getTime())) return ''
+  const now = new Date()
+  let years = now.getFullYear() - dob.getFullYear()
+  if (now.getMonth() < dob.getMonth() || (now.getMonth() === dob.getMonth() && now.getDate() < dob.getDate())) years -= 1
+  return `${Math.max(years, 0)} Years`
+}
+
+function ReadOnlyField({ label, value }) {
+  return (
+    <label className="field-label">
+      <span className="select-none">{label}</span>
+      <input type="text" readOnly className="field-control bg-slate-50 text-slate-700 cursor-default" value={value || ''} placeholder="—" />
+    </label>
+  )
+}
+
+// Adult Echo "Patient Information" tab (MOM 8 Dec): Name, ID, Ref. By, Age, Sex, Date, Indication, Height, Weight.
+function AdultPatientInformation({ patient, visit, data, setData, errors = {}, setErrors }) {
+  const inputs = useNonNegativeInput(setData)
+  const name = patient
+    ? [patient.salutation, patient.first_name, patient.middle_name, patient.last_name].filter(Boolean).join(' ')
+    : (data.patientName || '')
+  const visitDate = visit?.visit_date ? new Date(visit.visit_date) : null
+  const dateText = visitDate && !Number.isNaN(visitDate.getTime())
+    ? visitDate.toLocaleDateString('en-GB')
+    : new Date().toLocaleDateString('en-GB')
+  const defaultRefBy = visit?.referral_doctor || patient?.referred_by || ''
+
+  return (
+    <Section title="Patient Information">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ReadOnlyField label="Name" value={name} />
+        <ReadOnlyField label="ID" value={patient?.patient_id || data.patientDisplayId} />
+        <Field
+          label="Ref. By"
+          value={data.referredBy ?? defaultRefBy}
+          onChange={(value) => setData((prev) => ({ ...prev, referredBy: value }))}
+        />
+        <ReadOnlyField label="Age" value={formatPatientAge(patient)} />
+        <ReadOnlyField label="Sex" value={patient?.gender} />
+        <ReadOnlyField label="Date" value={dateText} />
+        <Field
+          label="Indication *"
+          value={data.indication}
+          onChange={(value) => {
+            setData((prev) => ({ ...prev, indication: value }))
+            if (value?.trim()) setErrors?.((prev) => ({ ...prev, indication: '' }))
+          }}
+          hasError={Boolean(errors.indication)}
+          error={errors.indication}
+        />
+        {adultBodyFields.map((field) => (
+          <label key={field.key} className="field-label">
+            <span className="select-none">{field.label} ({field.unit})</span>
+            <NumberCell
+              value={data[field.key]}
+              readOnly={field.readOnly}
+              placeholder={`Enter ${field.label}`}
+              inputs={inputs}
+              errorText={errors[field.key]}
+              onChange={(e) => inputs.updateNonNegative(field.key, e.target.value)}
+            />
+          </label>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
 function AdultCardiometry({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
   const isPediatric = scanType === 'Pediatric Echo'
-  const inputs = useNonNegativeInput(setData)
+  // Height/weight live on the Patient Information tab.
   return (
     <div className="space-y-6">
-      <Section title="Patient measurements">
-        <div className="grid gap-3 sm:grid-cols-3">
-          {adultBodyFields.map((field) => (
-            <div key={field.key} className="rounded-lg border border-slate-200 bg-white p-3 shadow-2xs">
-              <label className="block text-xs font-semibold text-slate-700 mb-1 select-none">{field.label} ({field.unit})</label>
-              <NumberCell
-                value={data[field.key]}
-                readOnly={field.readOnly}
-                placeholder={`Enter ${field.label}`}
-                inputs={inputs}
-                errorText={errors[field.key]}
-                onChange={(e) => inputs.updateNonNegative(field.key, e.target.value)}
-              />
-            </div>
-          ))}
-        </div>
-      </Section>
       <DimensionZScoreTable
-        title={isPediatric ? 'Biometry' : 'Adult Biometry'}
+        title={biometryTabFor(scanType)}
         rows={isPediatric ? pediatricBiometryRows : adultBiometryRows}
         unit={momUnitFor(scanType)}
         data={data}
@@ -1945,37 +2072,68 @@ function AdultMMode({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
   )
 }
 
+// MOM "Options / Units" for each Doppler site is a choice of measurement, not separate columns:
+// one value per site, with a dropdown picking which measurement (and unit) it is.
+// Values are still stored under `${prefix}${suffix}`, so existing reports and the preview keep working.
+const splitDopplerLabel = (label) => {
+  const match = String(label).match(/^(.*?)\s*\(([^)]+)\)$/)
+  return match ? { name: match[1], unit: match[2] } : { name: label, unit: '' }
+}
+
 function AdultPulsedDoppler({ data, setData, errors = {} }) {
   const inputs = useNonNegativeInput(setData)
   const renderTable = (title, sites, columns) => (
     <Section title={title}>
       <div className="overflow-x-auto rounded-lg border border-slate-200">
-        <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+        <table className="w-full min-w-[560px] text-xs text-left border-collapse">
           <thead>
             <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
-              <th className="py-2.5 px-3">Site</th>
-              {columns.map((col) => <th key={col.suffix} className="py-2.5 px-3 text-center">{col.label}</th>)}
+              <th className="py-2.5 px-3 w-32">Site</th>
+              <th className="py-2.5 px-3 w-64">Measurement</th>
+              <th className="py-2.5 px-3">Value</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {sites.map((site, idx) => (
-              <tr key={site.prefix} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                <td className="py-2 px-3 font-semibold text-slate-800">{site.label}</td>
-                {columns.map((col) => {
-                  const key = `${site.prefix}${col.suffix}`
-                  return (
-                    <td key={key} className="py-2 px-2">
-                      <NumberCell
-                        value={data[key]}
-                        inputs={inputs}
-                        errorText={errors[key]}
-                        onChange={(e) => inputs.updateNonNegative(key, e.target.value)}
-                      />
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
+            {sites.map((site, idx) => {
+              const paramKey = `${site.prefix}Param`
+              // Default to the first measurement that already has a value (older reports), else the first one.
+              const selected =
+                columns.find((c) => c.suffix === data[paramKey]) ||
+                columns.find((c) => data[`${site.prefix}${c.suffix}`] !== undefined && data[`${site.prefix}${c.suffix}`] !== '') ||
+                columns[0]
+              const valueKey = `${site.prefix}${selected.suffix}`
+              const { unit } = splitDopplerLabel(selected.label)
+              return (
+                <tr key={site.prefix} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                  <td className="py-2 px-3 font-semibold text-slate-800">{site.label}</td>
+                  <td className="py-2 px-2">
+                    <select
+                      className="field-control text-xs py-1"
+                      value={selected.suffix}
+                      onChange={(e) => inputs.update(paramKey, e.target.value)}
+                    >
+                      {columns.map((col) => (
+                        <option key={col.suffix} value={col.suffix}>{col.label}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="py-2 px-2">
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <NumberCell
+                          value={data[valueKey]}
+                          placeholder={unit}
+                          inputs={inputs}
+                          errorText={errors[valueKey]}
+                          onChange={(e) => inputs.updateNonNegative(valueKey, e.target.value)}
+                        />
+                      </div>
+                      {unit && <span className="w-12 shrink-0 text-xs font-medium text-slate-500">{unit}</span>}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -2622,6 +2780,7 @@ function FetalFinalImpression({
     if (errors[key]) setErrors((prev) => ({ ...prev, [key]: '' }))
   }
 
+  // Sign-off only: leaves reportDone / "Report to be Completed" untouched.
   const handleReportCompletedToggle = (val) => {
     if (!isDoctor || isFinalized) return
     if (val) {
@@ -2728,6 +2887,46 @@ function FetalFinalImpression({
         </div>
       </Section>
 
+      {normalImpressionLines.length > 0 && (
+        <Section title="Final Impression">
+          {/* Ticking a field adds its line to the Final impression text below (and unticking removes it). */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {normalImpressionLines.map((line) => {
+              const current = splitImpressionLines(data.impression)
+              const checked = current.includes(line)
+              return (
+                <label
+                  key={line}
+                  className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-xs font-semibold cursor-pointer transition ${
+                    checked ? 'border-teal-300 bg-teal-50/60 text-teal-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-teal-700"
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked ? current.filter((l) => l !== line) : [...current, line]
+                      update('impression', next.join('\n'))
+                    }}
+                  />
+                  {line}
+                </label>
+              )
+            })}
+          </div>
+          <div className="mt-4">
+            <Field
+              type="textarea"
+              rows={3}
+              label="Comments"
+              value={data.impressionComments}
+              onChange={(v) => update('impressionComments', v)}
+            />
+          </div>
+        </Section>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Report Clinical Narrative">
           <Field
@@ -2761,31 +2960,6 @@ function FetalFinalImpression({
         </Section>
 
         <Section title="Final Impression & Sign-Off">
-          {normalImpressionLines.length > 0 && (
-            <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <span className="block text-xs font-semibold text-slate-700 mb-2 select-none">Normal impression statements</span>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {normalImpressionLines.map((line) => {
-                  const lines = String(data.impression || '').split('\n').map((l) => l.trim())
-                  const checked = lines.includes(line)
-                  return (
-                    <label key={line} className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          const current = String(data.impression || '').split('\n').filter((l) => l.trim() !== '')
-                          const next = checked ? current.filter((l) => l.trim() !== line) : [...current, line]
-                          update('impression', next.join('\n'))
-                        }}
-                      />
-                      {line}
-                    </label>
-                  )
-                })}
-              </div>
-            </div>
-          )}
           <div ref={impressionDropdownRef}>
             <div className="field-label">
               <span className="select-none">
