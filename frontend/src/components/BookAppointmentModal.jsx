@@ -10,6 +10,7 @@ import {
   HeartPulse,
   Info,
   MapPin,
+  Phone,
   Plus,
   Save,
   Stethoscope,
@@ -28,23 +29,31 @@ import {
   resolveRegistrationTimestamp,
 } from '../utils/dateTime'
 import SearchableSelect from './SearchableSelect'
+import BillingInsuranceFields, { validateBillingInsurance } from './BillingInsuranceFields'
 import { getPatientRegistrationState, PENDING_PATIENT_ID } from '../utils/patientId'
 
 const SECTIONS = [
   { key: 'patient', label: 'Patient Information', icon: User },
+  { key: 'contact', label: 'Contact Details', icon: Phone },
+  { key: 'address', label: 'Address Details', icon: MapPin },
   { key: 'medical', label: 'Medical Information', icon: HeartPulse },
   { key: 'consultation', label: 'Consultation Details', icon: Stethoscope },
   { key: 'billing', label: 'Billing & Insurance', icon: FileText },
 ]
 
 const SALUTATIONS = ['Mr.', 'Mrs.', 'Ms.', 'Dr.']
+const SALUTATION_GENDER_MAP = {
+  'Mr.': 'Male',
+  'Mrs.': 'Female',
+  'Ms.': 'Female',
+  Miss: 'Female',
+}
 const GENDERS = ['Male', 'Female', 'Other']
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 const RELATIONSHIPS = ['Self', 'Father', 'Mother', 'Spouse', 'Son', 'Daughter', 'Guardian', 'Other']
 const CONSULTATION_TYPES = ['Echo Scan', 'Doctor Consultation', 'Follow-up Visit']
 const APPOINTMENT_CATEGORIES = ['Echo Scan', 'Doctor Consultation']
 const SCAN_TYPES = ['Adult Echo', 'Fetal Echo', 'Pediatric Echo', 'Doctor Consultation']
-const PAYMENT_METHODS = ['Cash', 'Card', 'UPI', 'Bank Transfer', 'Insurance']
 const INDIAN_STATES = COUNTRY_STATES.India || []
 
 const getTodayDateStr = () => getISTTodayDateStr()
@@ -73,6 +82,11 @@ function formatContactFiveFive(raw) {
   const digits = normalizeLocalIndianPhone(raw).slice(0, 10)
   if (digits.length <= 5) return digits
   return `${digits.slice(0, 5)} ${digits.slice(5)}`
+}
+
+function capitalizeFirstChar(value) {
+  if (!value) return ''
+  return value.charAt(0).toUpperCase() + value.slice(1)
 }
 
 function computeAgeFromDob(dob) {
@@ -210,8 +224,8 @@ export default function BookAppointmentModal({
         registration_date: p.registration_date || prev.registration_date,
         registration_display: formatISTDateTime(resolveRegistrationTimestamp(p)) || prev.registration_display,
         salutation: p.salutation || '',
-        first_name: p.first_name || '',
-        last_name: p.last_name || '',
+        first_name: capitalizeFirstChar(p.first_name || ''),
+        last_name: capitalizeFirstChar(p.last_name || ''),
         gender: genderNormalized,
         dob: p.dob || '',
         blood_group: p.blood_group || '',
@@ -271,6 +285,11 @@ export default function BookAppointmentModal({
     return match || null
   }, [selectedExistingId, form.mobile, patients])
 
+  const visibleSections = useMemo(
+    () => (currentUser?.isFrontDesk ? SECTIONS.filter((sec) => sec.key !== 'billing') : SECTIONS),
+    [currentUser?.isFrontDesk],
+  )
+
   if (!open) return null
 
   const updateField = (field, value) => {
@@ -321,14 +340,45 @@ export default function BookAppointmentModal({
     className: 'h-full w-full bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none',
   })
 
+  const isConsultationDisabled =
+    Boolean(currentUser?.isFrontDesk) && form.appointment_type !== 'Doctor Consultation'
+
+  const getNextSectionIdx = (fromIdx) => {
+    for (let i = fromIdx + 1; i < visibleSections.length; i++) {
+      if (visibleSections[i].key === 'consultation' && isConsultationDisabled) continue
+      return i
+    }
+    return null
+  }
+
+  const getPrevSectionIdx = (fromIdx) => {
+    for (let i = fromIdx - 1; i >= 0; i--) {
+      if (visibleSections[i].key === 'consultation' && isConsultationDisabled) continue
+      return i
+    }
+    return null
+  }
+
   const validateSection = (idx) => {
     const nextErrors = {}
-    if (idx === 0) {
+    const secKey = visibleSections[idx]?.key
+    if (secKey === 'patient') {
       if (!form.salutation) nextErrors.salutation = 'Salutation is required'
       if (!form.first_name.trim()) nextErrors.first_name = 'First name is required'
       if (!form.last_name.trim()) nextErrors.last_name = 'Last name is required'
       if (!form.gender) nextErrors.gender = 'Gender is required'
       if (!form.dob) nextErrors.dob = 'Date of birth is required'
+      if (!form.appointment_type) nextErrors.appointment_type = 'Appointment type is required'
+      if (!form.scan_type) nextErrors.scan_type = 'Scan type is required'
+      const todayIst = getTodayDateStr()
+      if (!form.appointment_date) {
+        nextErrors.appointment_date = 'Appointment date is required'
+      } else if (form.appointment_date < todayIst) {
+        nextErrors.appointment_date = 'Appointment date cannot be in the past'
+      }
+      if (!form.appointment_time) nextErrors.appointment_time = 'Appointment time is required'
+      if (!form.assigned_doctor) nextErrors.assigned_doctor = 'Assigned doctor is required'
+    } else if (secKey === 'contact') {
       const phoneDigits = normalizeLocalIndianPhone(form.mobile).slice(0, 10)
       if (!/^\d{10}$/.test(phoneDigits)) {
         nextErrors.mobile = 'Please enter a valid 10-digit mobile number.'
@@ -342,35 +392,27 @@ export default function BookAppointmentModal({
       if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
         nextErrors.email = 'Enter a valid email address'
       }
+    } else if (secKey === 'address') {
       if (!form.street.trim()) nextErrors.street = 'Address Line 1 is required'
       if (!form.city.trim()) nextErrors.city = 'City is required'
       if (!form.state) nextErrors.state = 'State is required'
       if (!/^\d{6}$/.test(String(form.pincode || '').trim())) {
         nextErrors.pincode = 'Enter a valid 6-digit pincode'
       }
-      if (!form.appointment_type) nextErrors.appointment_type = 'Appointment type is required'
-      if (!form.scan_type) nextErrors.scan_type = 'Scan type is required'
-      const todayIst = getTodayDateStr()
-      if (!form.appointment_date) {
-        nextErrors.appointment_date = 'Appointment date is required'
-      } else if (form.appointment_date < todayIst) {
-        nextErrors.appointment_date = 'Appointment date cannot be in the past'
+    } else if (secKey === 'consultation') {
+      if (!isConsultationDisabled) {
+        if (!String(form.referral_doctor || '').trim()) nextErrors.referral_doctor = 'Referred By is required'
+        if (!form.visit_date) nextErrors.visit_date = 'Date of visit is required'
+        if (!form.consultation_type) nextErrors.consultation_type = 'Consultation type is required'
+        if (!form.consultant_doctor) nextErrors.consultant_doctor = 'Consultant is required'
       }
-      if (!form.appointment_time) nextErrors.appointment_time = 'Appointment time is required'
-      if (!form.assigned_doctor) nextErrors.assigned_doctor = 'Assigned doctor is required'
-    } else if (idx === 2) {
-      if (!String(form.referral_doctor || '').trim()) nextErrors.referral_doctor = 'Referred By is required'
-      if (!form.visit_date) nextErrors.visit_date = 'Date of visit is required'
-      if (!form.consultation_type) nextErrors.consultation_type = 'Consultation type is required'
-      if (!form.consultant_doctor) nextErrors.consultant_doctor = 'Consultant is required'
-    } else if (idx === 3) {
-      if (form.total_fee !== '' && Number(form.total_fee) < 0) nextErrors.total_fee = 'Fee cannot be negative'
-      if (form.final_fee !== '' && Number(form.final_fee) < 0) nextErrors.final_fee = 'Fee cannot be negative'
+    } else if (secKey === 'billing') {
+      Object.assign(nextErrors, validateBillingInsurance(form))
     }
     setErrors(nextErrors)
-    if (idx === 0 && nextErrors.mobile) {
+    if (secKey === 'contact' && nextErrors.mobile) {
       setTimeout(() => contactInputRef.current?.focus(), 0)
-    } else if (idx === 0 && nextErrors.phone2) {
+    } else if (secKey === 'contact' && nextErrors.phone2) {
       setTimeout(() => altInputRef.current?.focus(), 0)
     }
     return Object.keys(nextErrors).length === 0
@@ -378,18 +420,28 @@ export default function BookAppointmentModal({
 
   const handleNext = () => {
     if (!validateSection(activeSectionIdx)) return
-    setActiveSectionIdx((prev) => Math.min(prev + 1, SECTIONS.length - 1))
+    const nextIdx = getNextSectionIdx(activeSectionIdx)
+    if (nextIdx !== null) {
+      setActiveSectionIdx(nextIdx)
+    }
   }
 
   const handlePrevious = () => {
     setErrors({})
-    setActiveSectionIdx((prev) => Math.max(prev - 1, 0))
+    const prevIdx = getPrevSectionIdx(activeSectionIdx)
+    if (prevIdx !== null) {
+      setActiveSectionIdx(prevIdx)
+    }
   }
 
   const handleSubmit = async (isDraft = false) => {
     setSubmitError('')
     if (!isDraft) {
-      for (const idx of [0, 2, 3]) {
+      const sectionsToValidate = visibleSections
+        .map((sec, idx) => ({ sec, idx }))
+        .filter(({ sec }) => sec.key !== 'medical' && !(sec.key === 'consultation' && isConsultationDisabled))
+        .map(({ idx }) => idx)
+      for (const idx of sectionsToValidate) {
         if (!validateSection(idx)) {
           setActiveSectionIdx(idx)
           return
@@ -417,8 +469,8 @@ export default function BookAppointmentModal({
         pending_registration: isNewPendingPatient,
         registration_status: isNewPendingPatient ? 'pending' : (existingPatientRecord.registration_status || 'registered'),
         salutation: form.salutation,
-        first_name: form.first_name.trim(),
-        last_name: form.last_name.trim(),
+        first_name: capitalizeFirstChar(form.first_name.trim()),
+        last_name: capitalizeFirstChar(form.last_name.trim()),
         gender: form.gender,
         dob: form.dob,
         age: computedAge,
@@ -500,8 +552,8 @@ export default function BookAppointmentModal({
         scan_type: determinedScanType,
         referral_doctor: form.referral_doctor || 'Self',
         notes: visitNotes,
-        consultation_type: form.consultation_type,
-        consultant_doctor: form.consultant_doctor || form.assigned_doctor,
+        consultation_type: isConsultationDisabled ? '' : form.consultation_type,
+        consultant_doctor: isConsultationDisabled ? '' : (form.consultant_doctor || form.assigned_doctor),
         appointment_type: form.appointment_type,
         appointment_status: isDraft ? 'Draft' : 'Scheduled',
         total_fee: form.total_fee !== '' ? Number(form.total_fee) : null,
@@ -541,8 +593,9 @@ export default function BookAppointmentModal({
     }
   }
 
-  const activeSection = SECTIONS[activeSectionIdx]
-  const nextSection = SECTIONS[activeSectionIdx + 1]
+  const activeSection = visibleSections[activeSectionIdx] || visibleSections[0]
+  const nextIdx = getNextSectionIdx(activeSectionIdx)
+  const nextSection = nextIdx !== null ? visibleSections[nextIdx] : null
 
   return (
     <div
@@ -585,21 +638,32 @@ export default function BookAppointmentModal({
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Left Vertical Navigation */}
           <aside className="flex md:w-56 shrink-0 flex-row md:flex-col gap-1 overflow-x-auto md:overflow-y-auto border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/40 p-2.5 md:p-3 no-scrollbar">
-            {SECTIONS.map((sec, idx) => {
+            {visibleSections.map((sec, idx) => {
               const Icon = sec.icon
-              const isActive = idx === activeSectionIdx
+              const isDisabled = sec.key === 'consultation' && isConsultationDisabled
+              const isActive = idx === activeSectionIdx && !isDisabled
               return (
                 <button
                   key={sec.key}
                   type="button"
-                  onClick={() => setActiveSectionIdx(idx)}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs whitespace-nowrap transition cursor-pointer text-left ${
-                    isActive
-                      ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold border border-[#cde3db]'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                  disabled={isDisabled}
+                  aria-disabled={isDisabled}
+                  onClick={() => {
+                    if (!isDisabled) setActiveSectionIdx(idx)
+                  }}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs whitespace-nowrap transition text-left ${
+                    isDisabled
+                      ? 'text-slate-300 bg-transparent cursor-not-allowed opacity-60 font-medium'
+                      : isActive
+                        ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold border border-[#cde3db] cursor-pointer'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium cursor-pointer'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#1f6b58]' : 'text-slate-500'}`} />
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isDisabled ? 'text-slate-300' : isActive ? 'text-[#1f6b58]' : 'text-slate-500'
+                    }`}
+                  />
                   <span>{sec.label}</span>
                 </button>
               )
@@ -732,7 +796,14 @@ export default function BookAppointmentModal({
                   <FormField label="Salutation" required error={errors.salutation}>
                     <select
                       value={form.salutation}
-                      onChange={(e) => updateField('salutation', e.target.value)}
+                      onChange={(e) => {
+                        const nextSalutation = e.target.value
+                        updateField('salutation', nextSalutation)
+                        const mappedGender = SALUTATION_GENDER_MAP[nextSalutation]
+                        if (mappedGender) {
+                          updateField('gender', mappedGender)
+                        }
+                      }}
                       className={inputClass(errors.salutation)}
                     >
                       <option value="">Select Salutation</option>
@@ -748,7 +819,17 @@ export default function BookAppointmentModal({
                       placeholder="Enter first name"
                       value={form.first_name}
                       readOnly={Boolean(selectedExistingId && currentUser?.isFrontDesk)}
-                      onChange={(e) => updateField('first_name', e.target.value)}
+                      onChange={(e) => {
+                        const inputEl = e.currentTarget
+                        const selStart = inputEl.selectionStart
+                        const selEnd = inputEl.selectionEnd
+                        updateField('first_name', capitalizeFirstChar(e.target.value))
+                        if (selStart !== null && selEnd !== null) {
+                          requestAnimationFrame(() => {
+                            inputEl.setSelectionRange(selStart, selEnd)
+                          })
+                        }
+                      }}
                       className={
                         selectedExistingId && currentUser?.isFrontDesk
                           ? readOnlyInputClass
@@ -762,7 +843,17 @@ export default function BookAppointmentModal({
                       type="text"
                       placeholder="Enter last name"
                       value={form.last_name}
-                      onChange={(e) => updateField('last_name', e.target.value)}
+                      onChange={(e) => {
+                        const inputEl = e.currentTarget
+                        const selStart = inputEl.selectionStart
+                        const selEnd = inputEl.selectionEnd
+                        updateField('last_name', capitalizeFirstChar(e.target.value))
+                        if (selStart !== null && selEnd !== null) {
+                          requestAnimationFrame(() => {
+                            inputEl.setSelectionRange(selStart, selEnd)
+                          })
+                        }
+                      }}
                       className={inputClass(errors.last_name)}
                     />
                   </FormField>
@@ -900,9 +991,13 @@ export default function BookAppointmentModal({
                     />
                   </FormField>
                 </div>
+              </div>
+            )}
 
-                {/* Contact Details Sub-section */}
-                <SectionHeader icon={User} title="Contact Details" />
+            {/* SECTION 2: CONTACT DETAILS */}
+            {activeSection.key === 'contact' && (
+              <div className="space-y-4">
+                <SectionHeader icon={Phone} title="Contact Details" />
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <FormField label="Relationship">
@@ -951,8 +1046,12 @@ export default function BookAppointmentModal({
                     />
                   </FormField>
                 </div>
+              </div>
+            )}
 
-                {/* Address Details Sub-section */}
+            {/* SECTION 3: ADDRESS DETAILS */}
+            {activeSection.key === 'address' && (
+              <div className="space-y-4">
                 <SectionHeader icon={MapPin} title="Address Details" />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -1135,105 +1234,12 @@ export default function BookAppointmentModal({
 
             {/* SECTION 4: BILLING & INSURANCE */}
             {activeSection.key === 'billing' && (
-              <div className="space-y-4">
-                <SectionHeader icon={FileText} title="Billing Details" />
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <FormField label="Total Fee (₹)" error={errors.total_fee}>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="e.g. 5000"
-                      value={form.total_fee}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        updateField('total_fee', val)
-                        if (form.final_fee === '' || form.final_fee === form.total_fee) {
-                          updateField('final_fee', val)
-                        }
-                      }}
-                      className={inputClass(errors.total_fee)}
-                    />
-                  </FormField>
-
-                  <FormField label="Final Fee (₹)" error={errors.final_fee}>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="e.g. 4500"
-                      value={form.final_fee}
-                      onChange={(e) => updateField('final_fee', e.target.value)}
-                      className={inputClass(errors.final_fee)}
-                    />
-                  </FormField>
-
-                  <FormField label="Payment Method">
-                    <select
-                      value={form.payment_method}
-                      onChange={(e) => updateField('payment_method', e.target.value)}
-                      className={inputClass()}
-                    >
-                      {PAYMENT_METHODS.map((pm) => (
-                        <option key={pm} value={pm}>{pm}</option>
-                      ))}
-                    </select>
-                  </FormField>
-
-                  <FormField label="Consultant Invoice Number">
-                    <input
-                      type="text"
-                      placeholder="Auto-generated if left blank"
-                      value={form.invoice_number}
-                      onChange={(e) => updateField('invoice_number', e.target.value)}
-                      className={inputClass()}
-                    />
-                  </FormField>
-                </div>
-
-                <SectionHeader icon={HeartPulse} title="Insurance Details" />
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <FormField label="Insurance Provider">
-                    <input
-                      type="text"
-                      placeholder="e.g. Star Health, HDFC ERGO"
-                      value={form.insurance_provider}
-                      onChange={(e) => updateField('insurance_provider', e.target.value)}
-                      className={inputClass()}
-                    />
-                  </FormField>
-
-                  <FormField label="Policy Number">
-                    <input
-                      type="text"
-                      placeholder="Enter policy number"
-                      value={form.policy_number}
-                      onChange={(e) => updateField('policy_number', e.target.value)}
-                      className={inputClass()}
-                    />
-                  </FormField>
-
-                  <FormField label="Policy Start Date">
-                    <input
-                      type="date"
-                      value={form.policy_start_date}
-                      onChange={(e) => updateField('policy_start_date', e.target.value)}
-                      className={inputClass()}
-                    />
-                  </FormField>
-
-                  <FormField label="Policy Expiry Date">
-                    <input
-                      type="date"
-                      value={form.policy_expiry_date}
-                      onChange={(e) => updateField('policy_expiry_date', e.target.value)}
-                      className={inputClass()}
-                    />
-                  </FormField>
-                </div>
-              </div>
+              <BillingInsuranceFields
+                form={form}
+                errors={errors}
+                updateField={updateField}
+                inputClass={inputClass}
+              />
             )}
           </div>
         </div>

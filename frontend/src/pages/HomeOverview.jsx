@@ -281,32 +281,29 @@ export default function HomeOverview() {
   }
 
   return (
-    <div className="w-full min-w-0 flex-1 shrink-0 bg-white px-5 py-6 sm:px-8 sm:py-7">
-      {/* <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
-        <NotificationDropdown />
-      </div> */}
-
+    <div className="box-border w-full min-w-0 shrink-0 min-h-full rounded-[22px] border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.03)] sm:px-8 sm:py-7">
       <div className="w-full">
-        <h1 className="mb-7 text-center font-serif text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
+        {/* Centered Greeting */}
+        <h1 className="mb-5 py-0.5 text-center font-sans text-[26px] font-bold leading-[1.35] tracking-tight text-slate-900 sm:text-[32px]">
           {greeting}, {greetingName}
         </h1>
 
-        {/* Wide Search Bar */}
-        <form onSubmit={handleSearchSubmit} className="mx-auto max-w-2xl">
+        {/* Centered Search Bar */}
+        <form onSubmit={handleSearchSubmit} className="mx-auto max-w-xl">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search for a patient / ID / Scan"
-              className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm text-slate-800 placeholder:text-slate-400 shadow-2xs outline-none transition focus:border-[#1f6b58] focus:ring-2 focus:ring-[#1f6b58]/15"
+              className="w-full rounded-[14px] border border-slate-200 bg-white py-2.5 pl-11 pr-4 text-sm text-slate-900 placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] outline-none transition focus:border-[#1f6b58] focus:ring-2 focus:ring-[#1f6b58]/15"
             />
           </div>
         </form>
 
         {/* Summary Cards */}
-        <div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* 1. Scheduled Appointments */}
           <div
             role="button"
@@ -318,21 +315,21 @@ export default function HomeOverview() {
                 navigate('/visits')
               }
             }}
-            className="group flex cursor-pointer flex-col rounded-2xl border border-[#1f6b58]/50 bg-[#eef6f3] p-5 transition hover:border-[#1f6b58] hover:shadow-sm"
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-[#1f6b58]/35 bg-[#eef6f3] p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58] hover:shadow-sm"
           >
-            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-700">
+            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-700">
               <span>Scheduled appointments</span>
               <Calendar className="h-4 w-4 shrink-0 text-[#1f6b58]" />
             </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
               {loading ? '—' : stats.scheduledCount}
             </div>
-            <p className="mt-1 truncate text-xs text-slate-600">
+            <p className="mt-1 truncate text-[13px] text-slate-600">
               {stats.nextVisitTime
                 ? `Next ${stats.nextVisitDate ? `on ${stats.nextVisitDate} at` : 'at'} ${stats.nextVisitTime}${stats.nextPatientName ? `, ${stats.nextPatientName}` : ''}`
                 : 'No upcoming appointments'}
             </p>
-            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
               Open schedule →
             </div>
           </div>
@@ -348,19 +345,19 @@ export default function HomeOverview() {
                 navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
               }
             }}
-            className="group flex cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
           >
-            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
               <span>Pending scans</span>
               <Clock className="h-4 w-4 shrink-0 text-slate-500" />
             </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
               {loading ? '—' : stats.pendingLeft}
             </div>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-[13px] text-slate-500">
               of {stats.todayTotal} today, {stats.doneCount} already done
             </p>
-            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
               Open worklist →
             </div>
           </div>
@@ -376,19 +373,16 @@ export default function HomeOverview() {
                 navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
               }
             }}
-            className="group flex cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
           >
-            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
               <span>Report Waiting for Signature</span>
               <FileCheck2 className="h-4 w-4 shrink-0 text-slate-500" />
             </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
               {loading ? '—' : stats.waitingSignOffCount}
             </div>
-            {/* <p className="mt-1 text-xs font-medium text-rose-700">
-              {stats.urgentCount} marked urgent by AI
-            </p> */}
-            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
               Start reviewing →
             </div>
           </div>
@@ -404,31 +398,31 @@ export default function HomeOverview() {
                 navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
               }
             }}
-            className="group flex cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
           >
-            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
               <span>Report to be Completed</span>
               <FileText className="h-4 w-4 shrink-0 text-slate-500" />
             </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
+            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
               {loading ? '—' : stats.reportsToCompleteCount}
             </div>
-            <p className="mt-1 text-xs text-slate-500">Unfinished reports</p>
-            <div className="mt-auto pt-3 text-xs font-semibold text-[#1f6b58] group-hover:underline">
+            <p className="mt-1 text-[13px] text-slate-500">Unfinished reports</p>
+            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
               Open reports →
             </div>
           </div>
         </div>
 
         {/* Today's Scans Table */}
-        <div className="mt-9">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-            <h2 className="text-base font-bold text-slate-900">Today&apos;s scans</h2>
+        <div className="mt-6 overflow-hidden rounded-[18px] border border-slate-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <h2 className="text-[17px] font-bold text-slate-900">Today&apos;s scans</h2>
             {scans.length > HOME_SCAN_LIMIT && (
               <button
                 type="button"
                 onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports')}
-                className="text-xs font-semibold text-[#1f6b58] hover:underline cursor-pointer"
+                className="text-[13px] font-semibold text-[#1f6b58] hover:underline cursor-pointer"
               >
                 View all {scans.length} →
               </button>
@@ -438,14 +432,14 @@ export default function HomeOverview() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-slate-100 text-xs font-medium text-slate-500">
-                  <th className="py-3 pr-4 w-16 whitespace-nowrap">S.No</th>
+                <tr className="border-b border-slate-100 text-[13px] font-medium text-slate-500">
+                  <th className="py-3 pl-5 pr-4 w-16 whitespace-nowrap">S.No</th>
                   <th className="py-3 px-4 w-24">Time</th>
                   <th className="py-3 px-4 whitespace-nowrap">Patient ID</th>
                   <th className="py-3 px-4">Patient</th>
                   <th className="py-3 px-4 whitespace-nowrap">Scan type</th>
                   <th className="py-3 px-4 w-40">Priority</th>
-                  <th className="py-3 pl-4 text-right w-28">Actions</th>
+                  <th className="py-3 pl-4 pr-5 text-right w-28">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -460,7 +454,7 @@ export default function HomeOverview() {
                   const lockedTitle = 'Priority set by doctor; front desk cannot change it'
                   return (
                     <tr key={scan.id} className="hover:bg-slate-50/60 transition">
-                      <td className="py-3.5 pr-4 font-medium text-slate-500 whitespace-nowrap">
+                      <td className="py-3.5 pl-5 pr-4 font-medium text-slate-500 whitespace-nowrap">
                         {index + 1}
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
@@ -481,26 +475,24 @@ export default function HomeOverview() {
                           onClick={() => handleTogglePriority(scan)}
                           disabled={!editable || priorityUpdating === scan.id}
                           title={editable ? `Click to mark as ${isUrgent ? 'Normal' : 'Urgent'}` : lockedTitle}
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs transition ${
-                            isUrgent
-                              ? 'border-rose-200/70 bg-rose-50 font-semibold text-rose-700'
-                              : 'border-transparent bg-slate-100 font-medium text-slate-600'
-                          } ${
-                            editable
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs transition ${isUrgent
+                            ? 'border-rose-200/70 bg-rose-50 font-semibold text-rose-700'
+                            : 'border-transparent bg-slate-100 font-medium text-slate-600'
+                            } ${editable
                               ? isUrgent
                                 ? 'cursor-pointer hover:bg-rose-100'
                                 : 'cursor-pointer hover:bg-slate-200'
                               : 'cursor-not-allowed opacity-70'
-                          }`}
+                            }`}
                         >
                           {isUrgent ? (byAi ? 'Urgent by AI' : 'Urgent') : 'Normal'}
                         </button>
                       </td>
-                      <td className="py-3.5 pl-4 text-right">
+                      <td className="py-3.5 pl-4 pr-5 text-right">
                         <button
                           type="button"
                           onClick={() => handleReviewScan(scan)}
-                          className="rounded-lg bg-[#1f6b58] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#185647] transition cursor-pointer"
+                          className="rounded-[12px] bg-[#1f6b58] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#185647] transition cursor-pointer"
                         >
                           Review
                         </button>
@@ -511,7 +503,10 @@ export default function HomeOverview() {
 
                 {!loading && displayedScans.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                    <td colSpan={7} className="py-10 text-center text-[13px] text-slate-600">
+                      <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-[13px] bg-slate-100 text-slate-500">
+                        <Calendar className="h-5 w-5" />
+                      </div>
                       {searchQuery.trim()
                         ? 'No scans found matching your search.'
                         : 'No upcoming scans for today.'}

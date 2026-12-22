@@ -16,6 +16,7 @@ import {
   Shield,
   Building2,
   CheckCircle2,
+  Receipt,
 } from 'lucide-react'
 import EchoAILogo from './EchoAILogo'
 import { getCurrentUser } from '../api/authService'
@@ -67,6 +68,7 @@ function Sidebar() {
         { path: '/visits', icon: Calendar, label: 'Appointment' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
+        { path: '/billing-insurance', icon: Receipt, label: 'Billing & Insurance' },
       ]
     : [
         { path: '/home', icon: Home, label: 'Home' },

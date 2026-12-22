@@ -819,10 +819,35 @@ def get_dashboard_stats():
 
 
 # Patient Endpoints
+_REGISTERED_PATIENT_SQL_FILTER = """
+    LOWER(COALESCE(p.registration_status, 'registered')) NOT IN ('pending', 'unregistered')
+    AND p.patient_id IS NOT NULL
+    AND TRIM(p.patient_id) != ''
+    AND UPPER(TRIM(p.patient_id)) NOT IN ('#', 'AUTO', 'PENDING')
+"""
+
+_UNREGISTERED_PATIENT_SQL_FILTER = """
+    LOWER(COALESCE(p.registration_status, 'registered')) IN ('pending', 'unregistered')
+    AND (
+        p.patient_id IS NULL
+        OR TRIM(p.patient_id) = ''
+        OR UPPER(TRIM(p.patient_id)) IN ('#', 'AUTO', 'PENDING')
+    )
+"""
+
 @app.get('/api/patients')
-def get_patients():
+def get_patients(unregistered_only: bool = Query(False), registered_only: bool = Query(False)):
     conn = get_db()
-    patients = conn.execute('SELECT * FROM patients ORDER BY id DESC').fetchall()
+    if unregistered_only:
+        patients = conn.execute(
+            f'SELECT p.* FROM patients p WHERE {_UNREGISTERED_PATIENT_SQL_FILTER} ORDER BY p.id DESC'
+        ).fetchall()
+    elif registered_only:
+        patients = conn.execute(
+            f'SELECT p.* FROM patients p WHERE {_REGISTERED_PATIENT_SQL_FILTER} ORDER BY p.id DESC'
+        ).fetchall()
+    else:
+        patients = conn.execute('SELECT * FROM patients ORDER BY id DESC').fetchall()
     visit_counts = {}
     for r in conn.execute('SELECT patient_id, COUNT(*) as c FROM visits GROUP BY patient_id').fetchall():
         visit_counts[str(r['patient_id'])] = r['c']
@@ -1532,9 +1557,28 @@ def revert_to_unregistered_patient(patient_id: str, request: Request = None):
 
 # Visits Endpoints
 @app.get('/api/visits')
-def get_all_visits():
+def get_all_visits(registered_only: bool = Query(False), unregistered_only: bool = Query(False)):
     conn = get_db()
-    visits = conn.execute('SELECT * FROM visits ORDER BY id DESC').fetchall()
+    if registered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE {_REGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            '''
+        ).fetchall()
+    elif unregistered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE {_UNREGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            '''
+        ).fetchall()
+    else:
+        visits = conn.execute('SELECT * FROM visits ORDER BY id DESC').fetchall()
     conn.close()
     return {"success": True, "data": [_map_visit_row(v) for v in visits]}
 
@@ -1548,9 +1592,30 @@ def get_next_visit_serial():
 
 
 @app.get('/api/patients/{patient_id}/visits')
-def get_visits(patient_id: int):
+def get_visits(patient_id: int, registered_only: bool = Query(False), unregistered_only: bool = Query(False)):
     conn = get_db()
-    visits = conn.execute('SELECT * FROM visits WHERE patient_id = ? ORDER BY id DESC', (patient_id,)).fetchall()
+    if registered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE v.patient_id = ? AND {_REGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            ''',
+            (patient_id,),
+        ).fetchall()
+    elif unregistered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE v.patient_id = ? AND {_UNREGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            ''',
+            (patient_id,),
+        ).fetchall()
+    else:
+        visits = conn.execute('SELECT * FROM visits WHERE patient_id = ? ORDER BY id DESC', (patient_id,)).fetchall()
     conn.close()
     return {"success": True, "data": [_map_visit_row(v) for v in visits]}
 
@@ -1652,18 +1717,25 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
     scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
     report_template = data.get('report_template', 'Standard Echo Report')
-    
+    raw_total_fee = data.get('total_fee') if 'total_fee' in data else (existing_visit['total_fee'] if existing_visit else None)
+    total_fee = float(raw_total_fee) if raw_total_fee not in (None, '') else None
+    raw_final_fee = data.get('final_fee') if 'final_fee' in data else (existing_visit['final_fee'] if existing_visit else None)
+    final_fee = float(raw_final_fee) if raw_final_fee not in (None, '') else None
+    payment_method = data.get('payment_method') if 'payment_method' in data else (existing_visit['payment_method'] if existing_visit else '')
+    invoice_number = str(data.get('invoice_number') if 'invoice_number' in data else (existing_visit['invoice_number'] if existing_visit else '') or '').strip()
+
     cursor.execute('''
         UPDATE visits SET
             visit_date = ?, visit_type = ?, doctor_id = ?, diagnosis = ?, notes = ?,
-            referral_doctor = ?, scan_type = ?, report_template = ?, image_count = ?, avi = ?, pregnancy = ?, ob = ?, updated_at = CURRENT_TIMESTAMP
+            referral_doctor = ?, scan_type = ?, report_template = ?, image_count = ?, avi = ?, pregnancy = ?, ob = ?,
+            total_fee = ?, final_fee = ?, payment_method = ?, invoice_number = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND patient_id = ?
     ''', (
         data.get('visit_date'), scan_type, data.get('doctor_id'),
         data.get('diagnosis'), data.get('notes'), data.get('referral_doctor'),
         scan_type, report_template,
         data.get('image_count', 0), data.get('avi', 0), data.get('pregnancy', 0),
-        data.get('ob', ''), visit_id, patient_id
+        data.get('ob', ''), total_fee, final_fee, payment_method, invoice_number, visit_id, patient_id
     ))
 
     pname = _patient_display_name(conn, patient_id)
