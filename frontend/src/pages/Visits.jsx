@@ -1028,10 +1028,12 @@ export default function Visits() {
           }}
           onOpenReport={(v) => {
             setPatientDetailsState({ open: false, visit: null, initialTab: 'overview' })
+            const isCompleted =
+              String(v.matchedScan?.status || v.status || '').trim().toLowerCase() === 'completed'
             navigate(
               `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
                 v.scanType || v.scan_type || 'Adult Echo'
-              )}`
+              )}${isCompleted ? '&tab=Preview' : ''}`
             )
           }}
         />

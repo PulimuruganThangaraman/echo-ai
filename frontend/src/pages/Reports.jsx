@@ -182,7 +182,9 @@ export default function Reports() {
     if (scan.report_id) {
       query.set('reportId', String(scan.report_id))
     }
-    if (preview) {
+    const isCompleted =
+      getEffectiveReportStatus(scan) === 'Completed' || isReportCompleteChecked(scan)
+    if (preview || isCompleted) {
       query.set('tab', 'Preview')
     }
     navigate(`/echo-studies?${query.toString()}`)

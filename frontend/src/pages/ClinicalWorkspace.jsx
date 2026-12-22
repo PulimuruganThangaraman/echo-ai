@@ -318,18 +318,18 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               parsedData = { ...parsedData, ...JSON.parse(match.findings) }
             } catch (e) {}
           }
-          const isFinalizedRecord = Boolean(
-            parsedData.isFinalized || parsedData.finalized || parsedData.is_finalized,
-          )
-          const resolvedStatus = isFinalizedRecord
-            ? 'Completed'
-            : match.status || parsedData.investigationStatus || 'Draft'
+          const resolvedStatus = match.status || parsedData.investigationStatus || 'Draft'
           const hasExplicitCompleted = typeof parsedData.reportCompleted === 'boolean'
-          const isCompletedStatus = isFinalizedRecord
-            ? true
-            : hasExplicitCompleted
-              ? parsedData.reportCompleted
-              : String(resolvedStatus).toLowerCase() === 'completed' || parsedData.reportDone === 'Completed'
+          const isCompletedStatus = hasExplicitCompleted
+            ? parsedData.reportCompleted
+            : String(resolvedStatus).toLowerCase() === 'completed' || parsedData.reportDone === 'Completed'
+          const isFinalizedRecord = Boolean(
+            parsedData.isFinalized ||
+              parsedData.finalized ||
+              parsedData.is_finalized ||
+              String(resolvedStatus).toLowerCase() === 'completed' ||
+              isCompletedStatus,
+          )
           const mergedData = {
             ...emptyData(scanType),
             indication: parsedData.indication || selectedVisit?.notes || '',
@@ -337,17 +337,19 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             reportTitle: parsedData.reportTitle || match.report_title || defaultTitle,
             // Reports saved before the flag existed: the old tick set reportCompleted.
             doctorSignedOff: parsedData.doctorSignedOff ?? Boolean(parsedData.reportCompleted),
-            investigationStatus: match.status || parsedData.investigationStatus || 'Draft',
             isFinalized: isFinalizedRecord,
-            reportCompleted: isCompletedStatus,
-            reportDone: isCompletedStatus
+            reportCompleted: isFinalizedRecord ? true : isCompletedStatus,
+            reportDone: isFinalizedRecord
               ? 'Completed'
               : parsedData.reportDone === 'Completed'
                 ? 'In progress'
                 : parsedData.reportDone || 'Not completed',
-            investigationStatus: isCompletedStatus ? 'Completed' : resolvedStatus,
+            investigationStatus: isFinalizedRecord ? 'Completed' : resolvedStatus,
           }
           setData(mergedData)
+          if (isFinalizedRecord) {
+            setActiveTab('Preview')
+          }
         } else {
           setReportId('')
           setData({
@@ -843,6 +845,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
   const isFinalized = Boolean(data.isFinalized || data.finalized)
 
+  useEffect(() => {
+    if (isFinalized && activeTab !== 'Preview') {
+      setActiveTab('Preview')
+    }
+  }, [isFinalized, activeTab])
+
   const handleConfirmFinalization = async () => {
     if (isFinalizing || savingRef.current || isFinalized || !isDoctor) return
     setIsFinalizing(true)
@@ -1001,6 +1009,33 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }
   }
 
+  const overallReportStatus = useMemo(() => {
+    const rawStatus = String(data.investigationStatus || '').trim().toLowerCase()
+    if (isFinalized || data.reportCompleted || rawStatus === 'completed' || data.reportDone === 'Completed') {
+      return 'Completed'
+    }
+    if (rawStatus === 'pending sign-off' || rawStatus === 'pending signoff') {
+      return 'Pending Sign-off'
+    }
+    if (
+      rawStatus === 'in progress' ||
+      data.reportDone === 'In progress' ||
+      hasEnteredReportData(data, reportImages)
+    ) {
+      return 'In Progress'
+    }
+    return 'Draft'
+  }, [isFinalized, data, reportImages])
+
+  const overallStatusBadgeClass =
+    overallReportStatus === 'Completed'
+      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+      : overallReportStatus === 'Pending Sign-off'
+        ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+        : overallReportStatus === 'In Progress'
+          ? 'border-amber-200 bg-amber-50 text-amber-700'
+          : 'border-slate-200 bg-slate-100 text-slate-700'
+
   const fields = activeTab === '2D measurements' ? adult2D : activeTab === 'M-Mode' ? mMode : activeTab === 'PISA' ? pisa : activeTab === 'Aortic' || activeTab === 'Aortic Stenosis' ? aortic : activeTab === 'Biometry' ? (usesFetalLayout(scanType) ? fetalBiometry : pediatricBiometry) : activeTab === 'Doppler' ? (scanType === 'Adult Echo' ? adultDoppler : usesFetalLayout(scanType) ? fetalDoppler : pediatricDoppler) : []
 
   return (
@@ -1015,6 +1050,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               Finalized / Read-only
             </span>
           )}
+          <span
+            className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${overallStatusBadgeClass}`}
+            title="Overall report status"
+          >
+            {overallReportStatus}
+          </span>
           <button
             type="button"
             className="secondary-button inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1127,7 +1168,15 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       </fieldset>
 
       <div className="mt-4">
-        <Tabs items={tabsByType[scanType] || FETAL_LAYOUT_TABS} value={activeTab} onChange={setActiveTab} />
+        <Tabs
+          items={tabsByType[scanType] || FETAL_LAYOUT_TABS}
+          value={activeTab}
+          onChange={(nextTab) => {
+            if (isFinalized && nextTab !== 'Preview') return
+            setActiveTab(nextTab)
+          }}
+          isTabDisabled={(tab) => isFinalized && tab !== 'Preview'}
+        />
       </div>
       <fieldset disabled={isFinalized} className="contents">
 
@@ -1385,8 +1434,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           visit={visits.find((v) => String(v.id) === String(visitId))}
           doctors={doctors}
           images={reportImages}
-          onNavigateTab={(tab) => setActiveTab(normalizeTabName(tab, scanType))}
-          onPrevious={currentIndex > 0 ? handlePrevious : null}
+          onNavigateTab={isFinalized ? null : (tab) => setActiveTab(normalizeTabName(tab, scanType))}
+          onPrevious={isFinalized ? null : (currentIndex > 0 ? handlePrevious : null)}
         />
       )}
 
@@ -2846,8 +2895,14 @@ function FetalFinalImpression({
           <Field
             label="Report done"
             type="select"
-            options={['Not completed', 'In progress', 'Completed']}
-            value={data.reportDone || 'In progress'}
+            options={['In progress', 'Completed']}
+            value={
+              data.reportDone === 'Completed'
+                ? 'Completed'
+                : data.reportDone === 'Not completed'
+                  ? 'In progress'
+                  : data.reportDone || 'In progress'
+            }
             disabled={!isDoctor}
             onChange={(v) => {
               if (!isDoctor) return
@@ -2855,12 +2910,7 @@ function FetalFinalImpression({
                 ...prev,
                 reportDone: v,
                 reportCompleted: v === 'Completed',
-                investigationStatus:
-                  v === 'Completed'
-                    ? 'Completed'
-                    : v === 'In progress'
-                      ? 'In Progress'
-                      : 'Draft',
+                investigationStatus: v === 'Completed' ? 'Completed' : 'In Progress',
               }))
             }}
             hasError={Boolean(errors.reportDone)}

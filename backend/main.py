@@ -1995,6 +1995,8 @@ def _is_report_finalized(row) -> bool:
     if not row:
         return False
     row_dict = dict(row) if not isinstance(row, dict) else row
+    if str(row_dict.get('status') or '').strip().lower() == 'completed':
+        return True
     raw_findings = row_dict.get('findings') or ''
     if isinstance(raw_findings, str) and raw_findings.strip().startswith('{'):
         try:
