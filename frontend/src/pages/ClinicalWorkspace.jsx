@@ -1210,14 +1210,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
 
       {usesMomFields(scanType) && activeTab === 'Patient Information' && (
-        <AdultPatientInformation
-          patient={patient}
-          visit={visits.find((v) => String(v.id) === String(visitId))}
-          data={{ ...data, ...calculated }}
-          setData={setData}
-          errors={errors}
-          setErrors={setErrors}
-        />
+        <AdultPatientInformation data={{ ...data, ...calculated }} setData={setData} errors={errors} />
       )}
 
       {usesMomFields(scanType) && (activeTab === ADULT_SITUS_TAB || activeTab === ADULT_VALVES_TAB) && (
@@ -1969,63 +1962,13 @@ function DimensionZScoreTable({ title, rows, data, setData, errors = {}, unit = 
   )
 }
 
-function formatPatientAge(patient) {
-  if (!patient) return ''
-  if (patient.age !== undefined && patient.age !== null && String(patient.age).trim() !== '') {
-    return `${patient.age} ${patient.age_unit || 'Years'}`
-  }
-  const dob = patient.dob ? new Date(patient.dob) : null
-  if (!dob || Number.isNaN(dob.getTime())) return ''
-  const now = new Date()
-  let years = now.getFullYear() - dob.getFullYear()
-  if (now.getMonth() < dob.getMonth() || (now.getMonth() === dob.getMonth() && now.getDate() < dob.getDate())) years -= 1
-  return `${Math.max(years, 0)} Years`
-}
-
-function ReadOnlyField({ label, value }) {
-  return (
-    <label className="field-label">
-      <span className="select-none">{label}</span>
-      <input type="text" readOnly className="field-control bg-slate-50 text-slate-700 cursor-default" value={value || ''} placeholder="—" />
-    </label>
-  )
-}
-
-// Adult Echo "Patient Information" tab (MOM 8 Dec): Name, ID, Ref. By, Age, Sex, Date, Indication, Height, Weight.
-function AdultPatientInformation({ patient, visit, data, setData, errors = {}, setErrors }) {
+// Adult & Pediatric "Patient Information" tab: only Height, Weight and BSA (auto).
+// Name, ID, age, sex, date and indication are already shown in Patient Details above.
+function AdultPatientInformation({ data, setData, errors = {} }) {
   const inputs = useNonNegativeInput(setData)
-  const name = patient
-    ? [patient.salutation, patient.first_name, patient.middle_name, patient.last_name].filter(Boolean).join(' ')
-    : (data.patientName || '')
-  const visitDate = visit?.visit_date ? new Date(visit.visit_date) : null
-  const dateText = visitDate && !Number.isNaN(visitDate.getTime())
-    ? visitDate.toLocaleDateString('en-GB')
-    : new Date().toLocaleDateString('en-GB')
-  const defaultRefBy = visit?.referral_doctor || patient?.referred_by || ''
-
   return (
     <Section title="Patient Information">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <ReadOnlyField label="Name" value={name} />
-        <ReadOnlyField label="ID" value={patient?.patient_id || data.patientDisplayId} />
-        <Field
-          label="Ref. By"
-          value={data.referredBy ?? defaultRefBy}
-          onChange={(value) => setData((prev) => ({ ...prev, referredBy: value }))}
-        />
-        <ReadOnlyField label="Age" value={formatPatientAge(patient)} />
-        <ReadOnlyField label="Sex" value={patient?.gender} />
-        <ReadOnlyField label="Date" value={dateText} />
-        <Field
-          label="Indication *"
-          value={data.indication}
-          onChange={(value) => {
-            setData((prev) => ({ ...prev, indication: value }))
-            if (value?.trim()) setErrors?.((prev) => ({ ...prev, indication: '' }))
-          }}
-          hasError={Boolean(errors.indication)}
-          error={errors.indication}
-        />
+      <div className="grid gap-3 sm:grid-cols-3">
         {adultBodyFields.map((field) => (
           <label key={field.key} className="field-label">
             <span className="select-none">{field.label} ({field.unit})</span>
