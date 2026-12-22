@@ -275,6 +275,11 @@ def init_db():
             FOREIGN KEY (patient_id) REFERENCES patients(id)
         )
     ''')
+    c.execute('''
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_scans_unique_visit_type
+        ON scans(visit_id, LOWER(COALESCE(scan_type, '')))
+        WHERE visit_id IS NOT NULL AND TRIM(CAST(visit_id AS TEXT)) != ''
+    ''')
 
     visit_columns = {
         'scan_type': 'TEXT',
@@ -337,6 +342,11 @@ def init_db():
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (patient_id) REFERENCES patients(id)
         )
+    ''')
+    c.execute('''
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_scans_unique_visit_type
+        ON scans(visit_id, LOWER(COALESCE(scan_type, '')))
+        WHERE visit_id IS NOT NULL AND TRIM(CAST(visit_id AS TEXT)) != ''
     ''')
 
     # Keep older seeded and Render databases compatible with the current scan
@@ -1649,6 +1659,24 @@ def add_visit(patient_id: int, data: dict):
     invoice_number = str(data.get('invoice_number') or '').strip()
     is_draft = 1 if data.get('is_draft') else 0
 
+    # Prevent accidental duplicate submission within 5 seconds for the same patient/slot
+    recent_dup = conn.execute(
+        '''
+        SELECT * FROM visits
+        WHERE patient_id = ?
+          AND COALESCE(visit_date, '') = COALESCE(?, '')
+          AND COALESCE(scan_type, '') = COALESCE(?, '')
+          AND COALESCE(appointment_type, '') = COALESCE(?, '')
+          AND COALESCE(is_draft, 0) = ?
+          AND created_at >= datetime('now', '-30 seconds')
+        ORDER BY id DESC LIMIT 1
+        ''',
+        (patient_id, visit_date, scan_type, appointment_type, is_draft),
+    ).fetchone()
+    if recent_dup:
+        conn.close()
+        return {"success": True, "data": _map_visit_row(recent_dup)}
+
     visit_id = None
     for attempt in range(5):
         try:
@@ -1871,7 +1899,7 @@ def create_scan(data: dict):
         findings = json.dumps(data['fetal_echo_report'])
 
     conclusion = data.get('conclusion', '')
-    status = data.get('status', 'draft')
+    status = data.get('status') or 'In Progress'
     abnormal = 1 if data.get('abnormal') else 0
     ambiguity = 1 if data.get('ambiguity') else 0
     growthAbnormality = 1 if data.get('growthAbnormality') else 0
@@ -1886,7 +1914,35 @@ def create_scan(data: dict):
     typedBy = data.get('typedBy', '')
     reviewedBy = data.get('reviewedBy', '')
     icdCode = data.get('icdCode', '')
-    
+
+    if visit_id is not None and str(visit_id).strip() != '':
+        existing_for_visit = conn.execute(
+            '''
+            SELECT * FROM scans
+            WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+            ORDER BY id DESC LIMIT 1
+            ''',
+            (visit_id, scan_type),
+        ).fetchone()
+        if existing_for_visit:
+            conn.close()
+            return {"success": True, "data": _map_scan_row(existing_for_visit)}
+    else:
+        recent_dup_scan = conn.execute(
+            '''
+            SELECT * FROM scans
+            WHERE patient_id = ?
+              AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+              AND COALESCE(scan_date, '') = COALESCE(?, '')
+              AND created_at >= datetime('now', '-30 seconds')
+            ORDER BY id DESC LIMIT 1
+            ''',
+            (patient_id, scan_type, scan_date),
+        ).fetchone()
+        if recent_dup_scan:
+            conn.close()
+            return {"success": True, "data": _map_scan_row(recent_dup_scan)}
+
     cursor.execute('''
         INSERT INTO scans (
             patient_id, patient_display_id, visit_id, scan_type, scan_date, findings, conclusion, status,
@@ -1908,6 +1964,32 @@ def create_scan(data: dict):
     inserted = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
     conn.close()
     return {"success": True, "data": _map_scan_row(inserted)}
+
+def _sync_visit_status_for_scan(conn, visit_id, scan_status):
+    if not visit_id or not scan_status:
+        return
+    norm = str(scan_status).strip().lower()
+    if norm == 'completed':
+        conn.execute(
+            '''
+            UPDATE visits
+            SET appointment_status = 'Completed', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+              AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled', 'no show', 'no-show', 'draft')
+            ''',
+            (visit_id,),
+        )
+    elif norm in ('in progress', 'pending', 'draft'):
+        conn.execute(
+            '''
+            UPDATE visits
+            SET appointment_status = 'Scheduled', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+              AND LOWER(COALESCE(appointment_status, '')) = 'completed'
+            ''',
+            (visit_id,),
+        )
+
 
 def _is_report_finalized(row) -> bool:
     if not row:
@@ -1967,12 +2049,73 @@ def update_scan(scan_id: int, data: dict):
         data.get('signedByRight'), data.get('typedBy'), data.get('reviewedBy'), data.get('icdCode'), scan_id
     ))
     
+    _sync_visit_status_for_scan(conn, data.get('visit_id') or dict(existing_scan or {}).get('visit_id'), data.get('status'))
     _emit_clinical_study_notifications(
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=scan_id,
         scan_type=data.get('scan_type') or 'Echo', status=data.get('status') or '',
         abnormal=bool(data.get('abnormal')), is_new=False,
     )
     conn.commit()
+    updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": _map_scan_row(updated)}
+
+
+@app.patch('/api/scans/{scan_id}/status')
+def update_scan_status(scan_id: int, data: dict, request: Request):
+    caller_role = (
+        data.get('role')
+        or request.headers.get('x-user-role')
+        or ''
+    )
+    raw_status = str(data.get('status') or '').strip().lower()
+    if raw_status in ('in progress', 'in_progress', 'inprogress', 'pending', 'draft'):
+        normalized_status = 'In Progress'
+    elif raw_status == 'completed':
+        normalized_status = 'Completed'
+    else:
+        raise HTTPException(status_code=400, detail="Status must be 'In Progress' or 'Completed'.")
+
+    if not (has_clinical_access(caller_role) or is_frontdesk_role(caller_role)):
+        raise HTTPException(status_code=403, detail="Only doctors and front desk can update scan status.")
+
+    conn = get_db()
+    scan = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    if not scan:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Scan not found")
+
+    if normalized_status == 'In Progress':
+        linked_report = conn.execute(
+            'SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1',
+            (scan_id,),
+        ).fetchone()
+        if _is_report_finalized(scan) or _is_report_finalized(linked_report):
+            conn.close()
+            raise HTTPException(
+                status_code=403,
+                detail="This report has been finalized and cannot be reopened.",
+            )
+
+    current_norm = 'Completed' if str(dict(scan).get('status') or '').strip().lower() == 'completed' else 'In Progress'
+    if current_norm != normalized_status:
+        conn.execute(
+            'UPDATE scans SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            (normalized_status, scan_id),
+        )
+        _sync_visit_status_for_scan(conn, dict(scan).get('visit_id'), normalized_status)
+        _emit_clinical_study_notifications(
+            conn,
+            patient_id=dict(scan).get('patient_id'),
+            visit_id=dict(scan).get('visit_id'),
+            scan_id=scan_id,
+            scan_type=dict(scan).get('scan_type') or 'Echo',
+            status=normalized_status,
+            abnormal=bool(dict(scan).get('abnormal')),
+            is_new=False,
+        )
+        conn.commit()
+
     updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
     conn.close()
     return {"success": True, "data": _map_scan_row(updated)}

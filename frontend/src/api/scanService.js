@@ -46,6 +46,20 @@ export const scanService = {
     return response.data;
   },
 
+  updateScanStatus: async (id, status, role) => {
+    const response = await api.patch(
+      `/scans/${id}/status`,
+      { status, role },
+      { headers: { 'x-user-role': role || '' } }
+    );
+    invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
+    return response.data;
+  },
+
     deleteScan: async (id) => {
     const response = await api.delete(`/scans/${id}`);
     invalidateDashboardStats();

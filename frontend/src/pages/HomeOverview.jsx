@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Calendar, Clock, FileCheck2, FileText, Search } from 'lucide-react'
+import { Calendar, CheckCircle2, ChevronDown, Clock, FileCheck2, FileText, Play, Search } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
@@ -48,6 +48,20 @@ function getScanPriority(scan) {
   const manual = String(scan?.priority || '').toLowerCase()
   if (manual === 'urgent' || manual === 'normal') return { value: manual, byAi: false }
   return { value: scan?.abnormal ? 'urgent' : 'normal', byAi: Boolean(scan?.abnormal) }
+}
+
+function getNormalizedScanStatus(scan, visitMap) {
+  if (scan?.isConsultation) {
+    const visit = scan.visit_id !== undefined && scan.visit_id !== null
+      ? visitMap.get(String(scan.visit_id))
+      : null
+    return String(visit?.appointment_status || '').trim().toLowerCase() === 'completed'
+      ? 'Completed'
+      : 'In Progress'
+  }
+  return String(scan?.status || '').trim().toLowerCase() === 'completed'
+    ? 'Completed'
+    : 'In Progress'
 }
 
 function formatTimeOnly(value) {
@@ -136,6 +150,11 @@ export default function HomeOverview() {
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [priorityUpdating, setPriorityUpdating] = useState(null)
+  const [statusUpdating, setStatusUpdating] = useState(null)
+  const statusUpdatingRef = useRef(null)
+  const [statusMenuState, setStatusMenuState] = useState(null)
+  const [statusToast, setStatusToast] = useState(null)
+  const toastTimerRef = useRef(null)
 
   const greetingName = currentUser.isFrontDesk
     ? 'Priya Sharma'
@@ -162,28 +181,55 @@ export default function HomeOverview() {
     return () => window.removeEventListener('echoai_user_updated', handleUserUpdate)
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    Promise.allSettled([
-      patientService.getPatients(),
-      scanService.getScans(),
-      patientService.getAllVisits(),
-      workspaceService.getReports(),
-    ])
-      .then(([pRes, sRes, vRes, rRes]) => {
-        if (cancelled) return
-        setPatients(pRes.status === 'fulfilled' ? pRes.value?.data || [] : [])
-        setScans(sRes.status === 'fulfilled' ? sRes.value?.data || [] : [])
-        setVisits(vRes.status === 'fulfilled' ? vRes.value?.data || [] : [])
-        setReports(rRes.status === 'fulfilled' ? rRes.value?.data || [] : [])
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
+  const fetchOverviewData = useCallback(async () => {
+    try {
+      const [pRes, sRes, vRes, rRes] = await Promise.allSettled([
+        patientService.getPatients(),
+        scanService.getScans(),
+        patientService.getAllVisits(),
+        workspaceService.getReports(),
+      ])
+      setPatients(pRes.status === 'fulfilled' ? pRes.value?.data || [] : [])
+      setScans(sRes.status === 'fulfilled' ? sRes.value?.data || [] : [])
+      setVisits(vRes.status === 'fulfilled' ? vRes.value?.data || [] : [])
+      setReports(rRes.status === 'fulfilled' ? rRes.value?.data || [] : [])
+    } finally {
+      setLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    fetchOverviewData()
+    const handleSync = () => fetchOverviewData()
+    const pollInterval = window.setInterval(handleSync, 15_000)
+    window.addEventListener('focus', handleSync)
+    window.addEventListener('echoai_scans_updated', handleSync)
+    window.addEventListener('echoai_visits_updated', handleSync)
+    window.addEventListener('echoai_patients_updated', handleSync)
+    return () => {
+      window.clearInterval(pollInterval)
+      window.removeEventListener('focus', handleSync)
+      window.removeEventListener('echoai_scans_updated', handleSync)
+      window.removeEventListener('echoai_visits_updated', handleSync)
+      window.removeEventListener('echoai_patients_updated', handleSync)
+    }
+  }, [fetchOverviewData])
+
+  useEffect(() => {
+    if (!statusMenuState) return
+    const closeMenu = () => setStatusMenuState(null)
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') closeMenu()
+    }
+    document.addEventListener('click', closeMenu)
+    document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('scroll', closeMenu, true)
+    return () => {
+      document.removeEventListener('click', closeMenu)
+      document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('scroll', closeMenu, true)
+    }
+  }, [statusMenuState])
 
   const patientMap = useMemo(() => {
     const map = new Map()
@@ -194,20 +240,42 @@ export default function HomeOverview() {
     return map
   }, [patients])
 
-  const visitMap = useMemo(() => {
+  const uniqueScans = useMemo(() => {
+    const map = new Map()
+    scans.forEach((s) => {
+      if (s && s.id !== undefined && s.id !== null) {
+        const key = String(s.id)
+        if (!map.has(key)) map.set(key, s)
+      }
+    })
+    return Array.from(map.values())
+  }, [scans])
+
+  const uniqueVisits = useMemo(() => {
     const map = new Map()
     visits.forEach((v) => {
-      if (v?.id !== undefined) map.set(String(v.id), v)
+      if (v && v.id !== undefined && v.id !== null) {
+        const key = String(v.id)
+        if (!map.has(key)) map.set(key, v)
+      }
+    })
+    return Array.from(map.values())
+  }, [visits])
+
+  const visitMap = useMemo(() => {
+    const map = new Map()
+    uniqueVisits.forEach((v) => {
+      map.set(String(v.id), v)
     })
     return map
-  }, [visits])
+  }, [uniqueVisits])
 
   // Doctor consultations have no scan record, so surface them from visits as table rows.
   const consultationRows = useMemo(() => {
     const linkedVisitIds = new Set(
-      scans.filter((s) => s.visit_id !== undefined && s.visit_id !== null).map((s) => String(s.visit_id))
+      uniqueScans.filter((s) => s.visit_id !== undefined && s.visit_id !== null).map((s) => String(s.visit_id))
     )
-    return visits
+    return uniqueVisits
       .filter((v) => isActiveAppointment(v) && isConsultationVisit(v) && !linkedVisitIds.has(String(v.id)))
       .map((v) => ({
         id: `consult-${v.id}`,
@@ -218,20 +286,20 @@ export default function HomeOverview() {
         scan_type: null,
         priority: 'normal',
       }))
-  }, [scans, visits])
+  }, [uniqueScans, uniqueVisits])
 
   const stats = useMemo(() => {
     const nowDate = new Date(now)
-    const todayScans = scans.filter((s) => isSameCalendarDay(getScanDate(s), nowDate))
-    const activeSet = todayScans.length > 0 ? todayScans : scans
+    const todayScans = uniqueScans.filter((s) => isSameCalendarDay(getScanDate(s), nowDate))
+    const activeSet = todayScans.length > 0 ? todayScans : uniqueScans
     const doneCount = activeSet.filter((s) => String(s.status || '').toLowerCase() === 'completed').length
     const pendingScans = activeSet.filter((s) => String(s.status || '').toLowerCase() !== 'completed')
 
-    const waitingSignOff = scans.filter((s) => String(s.status || '').toLowerCase() !== 'completed')
-    const urgentCount = waitingSignOff.filter((s) => Boolean(s.abnormal)).length
+    const urgentCount = pendingScans.filter((s) => Boolean(s.abnormal)).length
     // Reports are keyed by patient + scan type (same match ClinicalWorkspace uses).
     //  - Doctor ticks "Complete"          -> signed off  -> leaves "Waiting for Signature"
     //  - Report done set to "Completed"   -> written up  -> leaves "Report to be Completed"
+    // Front Desk scan completion does NOT change report-stage counts.
     const signedKeys = new Set()
     const doneKeys = new Set()
     reports.forEach((r) => {
@@ -241,16 +309,20 @@ export default function HomeOverview() {
       if (signed) signedKeys.add(key)
       if (d.reportDone === 'Completed') doneKeys.add(key)
     })
-    const awaitingSignature = waitingSignOff.filter(
-      (s) => !signedKeys.has(reportKey(s.patient_id, s.scan_type))
-    )
-    const toBeCompleted = waitingSignOff.filter(
-      (s) => !doneKeys.has(reportKey(s.patient_id, s.scan_type))
-    )
+    const isScanReportSigned = (s) => {
+      const sd = parseReportData(s)
+      return Boolean(sd.isFinalized || sd.doctorSignedOff || sd.reportCompleted || signedKeys.has(reportKey(s.patient_id, s.scan_type)))
+    }
+    const isScanReportDone = (s) => {
+      const sd = parseReportData(s)
+      return Boolean(sd.isFinalized || sd.reportDone === 'Completed' || doneKeys.has(reportKey(s.patient_id, s.scan_type)))
+    }
+    const awaitingSignature = uniqueScans.filter((s) => !isScanReportSigned(s))
+    const toBeCompleted = uniqueScans.filter((s) => !isScanReportDone(s))
 
     // Same grace window as the table, so an appointment booked for "now" still counts.
     const cutoff = now - APPOINTMENT_GRACE_MS
-    const upcomingVisits = visits
+    const upcomingVisits = uniqueVisits
       .filter((v) => {
         if (!isActiveAppointment(v)) return false
         const dt = parseScanDate(v.visit_date)
@@ -275,13 +347,13 @@ export default function HomeOverview() {
       reportsToCompleteCount: toBeCompleted.length,
       urgentCount,
     }
-  }, [scans, visits, reports, patientMap, now])
+  }, [uniqueScans, uniqueVisits, reports, patientMap, now])
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
     const cutoff = now - APPOINTMENT_GRACE_MS
     const today = new Date(now)
-    const list = [...scans, ...consultationRows].filter((scan) => {
+    const list = [...uniqueScans, ...consultationRows].filter((scan) => {
       const apptDate = getAppointmentDate(scan, visitMap)
       if (!apptDate || !isSameCalendarDay(apptDate, today)) return false
       if (apptDate.getTime() < cutoff) return false
@@ -299,7 +371,7 @@ export default function HomeOverview() {
         (Number(a.id) || 0) - (Number(b.id) || 0)
       ))
       .slice(0, HOME_SCAN_LIMIT)
-  }, [scans, consultationRows, patientMap, visitMap, searchQuery, now])
+  }, [uniqueScans, consultationRows, patientMap, visitMap, searchQuery, now])
 
   const handleReviewScan = (scan) => {
     if (currentUser?.isFrontDesk || scan.isConsultation) {
@@ -337,6 +409,77 @@ export default function HomeOverview() {
       window.alert(err?.response?.data?.detail || 'Could not update priority. Please try again.')
     } finally {
       setPriorityUpdating(null)
+    }
+  }
+
+  const showStatusToast = useCallback((type, message) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    setStatusToast({ type, message })
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null)
+    }, 3000)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  const handleSelectScanStatus = async (scan, targetStatus) => {
+    setStatusMenuState(null)
+    if (!scan || statusUpdatingRef.current === scan.id) return
+    const currentStatus = getNormalizedScanStatus(scan, visitMap)
+    if (currentStatus === targetStatus) return
+
+    statusUpdatingRef.current = scan.id
+    setStatusUpdating(scan.id)
+
+    const prevScans = scans
+    const prevVisits = visits
+    const nextApptStatus = targetStatus === 'Completed' ? 'Completed' : 'Scheduled'
+
+    if (scan.isConsultation && scan.visit_id) {
+      setVisits((list) =>
+        list.map((v) =>
+          String(v.id) === String(scan.visit_id) ? { ...v, appointment_status: nextApptStatus } : v
+        )
+      )
+    } else {
+      setScans((list) =>
+        list.map((s) => (String(s.id) === String(scan.id) ? { ...s, status: targetStatus } : s))
+      )
+      if (scan.visit_id) {
+        setVisits((list) =>
+          list.map((v) =>
+            String(v.id) === String(scan.visit_id) &&
+            !['cancelled', 'canceled', 'no show', 'no-show', 'draft'].includes(
+              String(v.appointment_status || '').toLowerCase()
+            )
+              ? { ...v, appointment_status: nextApptStatus }
+              : v
+          )
+        )
+      }
+    }
+
+    try {
+      if (scan.isConsultation && scan.visit_id) {
+        await patientService.updateVisit(scan.patient_id, scan.visit_id, {
+          appointment_status: nextApptStatus,
+        })
+      } else {
+        await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
+      }
+      await fetchOverviewData()
+      showStatusToast('success', `Scan marked as ${targetStatus}.`)
+    } catch (err) {
+      setScans(prevScans)
+      setVisits(prevVisits)
+      showStatusToast('error', err?.response?.data?.detail || 'Could not update scan status. Please try again.')
+    } finally {
+      statusUpdatingRef.current = null
+      setStatusUpdating(null)
     }
   }
 
@@ -489,13 +632,13 @@ export default function HomeOverview() {
         <div className="mt-9 overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between border-b border-slate-200/80 p-4">
             <h2 className="text-base font-bold text-slate-900">Today&apos;s scans</h2>
-            {scans.length > HOME_SCAN_LIMIT && (
+            {uniqueScans.length > HOME_SCAN_LIMIT && (
               <button
                 type="button"
                 onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports')}
                 className="text-[13px] font-semibold text-[#1f6b58] hover:underline cursor-pointer"
               >
-                View all {scans.length} →
+                View all {uniqueScans.length} →
               </button>
             )}
           </div>
@@ -507,9 +650,10 @@ export default function HomeOverview() {
                   <th className="py-3 px-4 w-16 whitespace-nowrap">S.No</th>
                   <th className="py-3 px-4 w-24">Time</th>
                   <th className="py-3 px-4 whitespace-nowrap">Patient ID</th>
-                  <th className="py-3 px-4">Patient</th>
+                  <th className="py-3 px-4">Patient Name</th>
                   <th className="py-3 px-4 whitespace-nowrap">Scan type</th>
-                  <th className="py-3 px-4 w-40">Priority</th>
+                  <th className="py-3 px-4 w-36">Priority</th>
+                  <th className="py-3 px-4 w-40">Status</th>
                   <th className="py-3 px-4 text-right w-28">Actions</th>
                 </tr>
               </thead>
@@ -525,6 +669,8 @@ export default function HomeOverview() {
                   const lockedTitle = scan.isConsultation
                     ? 'Doctor consultation — no scan priority'
                     : 'Priority set by doctor; front desk cannot change it'
+                  const scanStatus = getNormalizedScanStatus(scan, visitMap)
+                  const isCompletedStatus = scanStatus === 'Completed'
                   return (
                     <tr key={scan.id} className="transition hover:bg-slate-50/80">
                       <td className="py-3.5 px-4 font-semibold text-slate-400 whitespace-nowrap">
@@ -561,6 +707,47 @@ export default function HomeOverview() {
                           {isUrgent ? (byAi ? 'Urgent by AI' : 'Urgent') : 'Normal'}
                         </button>
                       </td>
+                      <td className="py-3.5 px-4">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (statusUpdating === scan.id) return
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            const menuHeight = 84
+                            const openUp = rect.bottom + menuHeight > window.innerHeight - 12
+                            setStatusMenuState((prev) =>
+                              prev?.scan?.id === scan.id
+                                ? null
+                                : {
+                                    scan,
+                                    top: openUp ? Math.max(12, rect.top - menuHeight - 4) : rect.bottom + 4,
+                                    left: Math.min(rect.left, window.innerWidth - 168),
+                                  }
+                            )
+                          }}
+                          disabled={statusUpdating === scan.id}
+                          aria-haspopup="listbox"
+                          aria-expanded={statusMenuState?.scan?.id === scan.id}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap ${
+                            isCompletedStatus
+                              ? 'border-emerald-200/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80'
+                              : 'border-amber-200/80 bg-amber-50 text-amber-700 hover:bg-amber-100/80'
+                          }`}
+                        >
+                          {isCompletedStatus ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 fill-emerald-600 text-white shrink-0" />
+                          ) : (
+                            <Play className="h-3 w-3 fill-amber-600 text-amber-600 shrink-0" />
+                          )}
+                          <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isCompletedStatus ? 'text-emerald-600/80' : 'text-amber-600/80'
+                            }`}
+                          />
+                        </button>
+                      </td>
                       <td className="py-3.5 px-4 text-right">
                         <button
                           type="button"
@@ -576,7 +763,7 @@ export default function HomeOverview() {
 
                 {!loading && displayedScans.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
+                    <td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500">
                       {searchQuery.trim()
                         ? 'No scans found matching your search.'
                         : 'No upcoming scans for today.'}
@@ -588,6 +775,65 @@ export default function HomeOverview() {
           </div>
         </div>
       </div>
+
+      {statusMenuState && statusMenuState.scan && (() => {
+        const menuScan = statusMenuState.scan
+        const currentMenuStatus = getNormalizedScanStatus(menuScan, visitMap)
+        return (
+          <div
+            role="listbox"
+            aria-label="Change scan status"
+            style={{ top: `${statusMenuState.top}px`, left: `${statusMenuState.left}px` }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-40 rounded-xl border border-slate-200 bg-white py-1 shadow-xl text-xs"
+          >
+            <button
+              type="button"
+              role="option"
+              aria-selected={currentMenuStatus === 'In Progress'}
+              onClick={() => handleSelectScanStatus(menuScan, 'In Progress')}
+              className={`flex w-full items-center gap-2 px-3 py-2 text-left transition cursor-pointer ${
+                currentMenuStatus === 'In Progress'
+                  ? 'bg-amber-50 font-semibold text-amber-800'
+                  : 'text-slate-700 hover:bg-slate-50 font-medium'
+              }`}
+            >
+              <Play className="h-3 w-3 fill-amber-600 text-amber-600 shrink-0" />
+              <span>In Progress</span>
+            </button>
+            <button
+              type="button"
+              role="option"
+              aria-selected={currentMenuStatus === 'Completed'}
+              onClick={() => handleSelectScanStatus(menuScan, 'Completed')}
+              className={`flex w-full items-center gap-2 px-3 py-2 text-left transition cursor-pointer ${
+                currentMenuStatus === 'Completed'
+                  ? 'bg-emerald-50 font-semibold text-emerald-800'
+                  : 'text-slate-700 hover:bg-slate-50 font-medium'
+              }`}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 fill-emerald-600 text-white shrink-0" />
+              <span>Completed</span>
+            </button>
+          </div>
+        )
+      })()}
+      {statusToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg transition ${
+            statusToast.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-700'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          {statusToast.type !== 'error' && (
+            <CheckCircle2 className="h-4 w-4 fill-emerald-600 text-white shrink-0" />
+          )}
+          <span>{statusToast.message}</span>
+        </div>
+      )}
     </div>
   )
 }
