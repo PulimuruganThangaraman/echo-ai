@@ -180,7 +180,8 @@ export function calculateTable4AZScore(paramKey, measuredMm, gaWeeks, gaDays = 0
 
   const zScore = (transformedMeasured - predicted) / equation.rootMse
   if (!Number.isFinite(zScore)) return ''
-  return zScore.toFixed(2)
+  const formatted = zScore.toFixed(2)
+  return formatted === '-0.00' ? '0.00' : formatted
 }
 
 /**
@@ -193,4 +194,155 @@ export function calculateTable4AZScore(paramKey, measuredMm, gaWeeks, gaDays = 0
  */
 export function calculateAoVAZScore(avAnnulusMm, gaWeeks, gaDays = 0) {
   return calculateTable4AZScore('avAnnulus', avAnnulusMm, gaWeeks, gaDays)
+}
+
+/**
+ * Additional Fetal Echocardiography Z-Score Equations from reference workbook:
+ * - Tan et al. (1992): Right/Left Atrial Width and Length (cm, fixed SEE)
+ * - Lee et al. (2010): Right/Left Ventricular Width (mm, GA-dependent SD)
+ * - Vigneswaran et al. (2018): Ductal Arch 3VT & Aortic Arch 3VT (mm, E-dependent SD)
+ * - Krishnan et al. (2016): Aortic Arch-Sag (cm, linear AoI equation, fixed Root MSE)
+ */
+export const ADDITIONAL_FETAL_ZSCORE_EQUATIONS = {
+  raWidth: {
+    code: 'RAW',
+    name: 'Right Atrial Width',
+    source: 'Tan 1992',
+    inputUnit: 'mm',
+    equationUnit: 'cm',
+    see: 0.203,
+    coefficients: [-1.4025, 0.141, -1.671e-3],
+  },
+  laWidth: {
+    code: 'LAW',
+    name: 'Left Atrial Width',
+    source: 'Tan 1992',
+    inputUnit: 'mm',
+    equationUnit: 'cm',
+    see: 0.181,
+    coefficients: [-1.246, 0.1305, -1.563e-3],
+  },
+  raLength: {
+    code: 'RAL',
+    name: 'Right Atrial Length',
+    source: 'Tan 1992',
+    inputUnit: 'mm',
+    equationUnit: 'cm',
+    see: 0.199,
+    coefficients: [-0.4873, 0.06797, -2.02e-4],
+  },
+  laLength: {
+    code: 'LAL',
+    name: 'Left Atrial Length',
+    source: 'Tan 1992',
+    inputUnit: 'mm',
+    equationUnit: 'cm',
+    see: 0.196,
+    coefficients: [-0.6508, 0.0873, -6.74e-4],
+  },
+  rvWidth: {
+    code: 'RVW',
+    name: 'Right Ventricular Width',
+    source: 'Lee 2010',
+    inputUnit: 'mm',
+    equationUnit: 'mm',
+    coefficients: [-4.35, 0.541],
+    sdCoefficients: [0.132, 0.0394],
+  },
+  lvWidth: {
+    code: 'LVW',
+    name: 'Left Ventricular Width',
+    source: 'Lee 2010',
+    inputUnit: 'mm',
+    equationUnit: 'mm',
+    coefficients: [-3.81, 0.513],
+    sdCoefficients: [0.059, 0.0394],
+  },
+  ductalArch3vt: {
+    code: 'Ductal Arch 3VT',
+    name: 'Ductal Arch 3VT',
+    source: 'Vigneswaran 2018',
+    inputUnit: 'mm',
+    equationUnit: 'mm',
+    centeredAtGa: 20,
+    coefficients: [2.25683, 0.15999, -4.85e-3],
+    sdScale: 1.253314,
+    sdCoefficients: [0.08028, 0.08233],
+  },
+  aorticArch3vt: {
+    code: 'Aortic Arch 3VT',
+    name: 'Aortic Arch 3VT',
+    source: 'Vigneswaran 2018',
+    inputUnit: 'mm',
+    equationUnit: 'mm',
+    centeredAtGa: 20,
+    coefficients: [2.57163, 0.18126, -5.13e-3],
+    sdScale: 1.253314,
+    sdCoefficients: [0.07811, 0.06885],
+  },
+  aorticArchSag: {
+    code: 'Aortic Arch-Sag',
+    name: 'Aortic Arch-Sag',
+    source: 'Krishnan 2016',
+    inputUnit: 'mm',
+    equationUnit: 'cm',
+    see: 0.0339,
+    coefficients: [-0.0556, 0.0141, 0],
+  },
+}
+
+export function hasFetalZScoreEquation(paramKey) {
+  return Boolean(
+    paramKey && (TABLE_4A_EQUATIONS[paramKey] || ADDITIONAL_FETAL_ZSCORE_EQUATIONS[paramKey]),
+  )
+}
+
+export function calculateAdditionalFetalZScore(paramKey, measuredMm, gaWeeks, gaDays = 0) {
+  const eq = ADDITIONAL_FETAL_ZSCORE_EQUATIONS[paramKey]
+  if (!eq) return ''
+
+  const hasMeasurement =
+    measuredMm !== undefined && measuredMm !== null && String(measuredMm).trim() !== ''
+  if (!hasMeasurement) return ''
+
+  const mm = Number(measuredMm)
+  if (!Number.isFinite(mm) || mm <= 0) return ''
+
+  const ega = calculateEGA(gaWeeks, gaDays)
+  if (ega === null) return ''
+
+  const observed = eq.equationUnit === 'cm' ? mm / 10 : mm
+
+  let predicted
+  let sd
+  if (eq.source === 'Lee 2010') {
+    const [b0, b1] = eq.coefficients
+    const [s0, s1] = eq.sdCoefficients
+    predicted = b0 + b1 * ega
+    sd = s0 + s1 * ega
+  } else if (eq.source === 'Vigneswaran 2018') {
+    const d = ega - (eq.centeredAtGa || 20)
+    const [c0, c1, c2] = eq.coefficients
+    const [s0, s1] = eq.sdCoefficients
+    predicted = c0 + c1 * d + c2 * d * d
+    sd = eq.sdScale * (s0 + s1 * predicted)
+  } else {
+    // Tan 1992 & Krishnan 2016 linear cm
+    const [c0, c1, c2 = 0] = eq.coefficients
+    predicted = c0 + c1 * ega + c2 * ega * ega
+    sd = eq.see
+  }
+
+  if (!Number.isFinite(predicted) || !Number.isFinite(sd) || sd <= 0) return ''
+  const zScore = (observed - predicted) / sd
+  if (!Number.isFinite(zScore)) return ''
+  const formatted = zScore.toFixed(2)
+  return formatted === '-0.00' ? '0.00' : formatted
+}
+
+export function calculateFetalZScore(paramKey, measuredMm, gaWeeks, gaDays = 0) {
+  if (TABLE_4A_EQUATIONS[paramKey]) {
+    return calculateTable4AZScore(paramKey, measuredMm, gaWeeks, gaDays)
+  }
+  return calculateAdditionalFetalZScore(paramKey, measuredMm, gaWeeks, gaDays)
 }

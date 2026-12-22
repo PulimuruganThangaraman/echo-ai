@@ -544,30 +544,30 @@ export default function FetalEchoTemplateReport({
         {/* INDICATION & HEADER COMMENTS - SIDE BY SIDE */}
         {(indication || headerComments) && (
           <div
-            className={`mb-6 grid grid-cols-1 ${
+            className={`mb-8 grid grid-cols-1 ${
               indication && headerComments ? 'md:grid-cols-2 print:grid-cols-2' : ''
             } gap-4 items-stretch`}
           >
             {indication && (
-              <div className="rounded-lg border border-teal-200/80 bg-teal-50/40 p-4 avoid-break flex flex-col">
-                <div className="text-[11px] font-bold text-teal-900 uppercase tracking-wider mb-1">
+              <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
+                <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
                   Indication
                 </div>
-                <div className="text-xs font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
+                <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
                   {indication}
                 </div>
               </div>
             )}
 
             {headerComments && (
-              <div className={`rounded-lg border border-slate-200 bg-slate-50/70 p-4 avoid-break flex flex-col ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              <div className={`rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider">
                     Header Comments
                   </div>
                   {renderSectionEditIcon('Final Impression', 'Final Impression')}
                 </div>
-                <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                <div className="text-xs sm:text-sm print:text-xs text-slate-900 whitespace-pre-line break-words leading-relaxed">
                   {headerComments}
                 </div>
               </div>

@@ -1798,10 +1798,37 @@ def create_scan(data: dict):
     conn.close()
     return {"success": True, "data": _map_scan_row(inserted)}
 
+def _is_report_finalized(row) -> bool:
+    if not row:
+        return False
+    row_dict = dict(row) if not isinstance(row, dict) else row
+    raw_findings = row_dict.get('findings') or ''
+    if isinstance(raw_findings, str) and raw_findings.strip().startswith('{'):
+        try:
+            parsed = json.loads(raw_findings)
+            if isinstance(parsed, dict) and (
+                parsed.get('isFinalized') is True
+                or parsed.get('finalized') is True
+                or parsed.get('is_finalized') is True
+            ):
+                return True
+        except Exception:
+            pass
+    return False
+
 @app.put('/api/scans/{scan_id}')
 def update_scan(scan_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
+
+    existing_scan = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    linked_report = conn.execute('SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1', (scan_id,)).fetchone()
+    if _is_report_finalized(existing_scan) or _is_report_finalized(linked_report):
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="This report has been finalized and is permanently read-only."
+        )
     
     findings = data.get('findings')
     if 'adult_echo_report' in data:
@@ -2381,8 +2408,30 @@ def create_report(data: dict, request: Request = None):
         or ''
     )
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
+    findings_dict = {}
+    if isinstance(data.get('findings'), str) and data.get('findings', '').strip().startswith('{'):
+        try:
+            findings_dict = json.loads(data.get('findings'))
+        except Exception:
+            findings_dict = {}
+    is_finalized = bool(
+        data.get('is_finalized')
+        or data.get('finalized')
+        or (data.get('data', {}).get('isFinalized') if isinstance(data.get('data'), dict) else False)
+        or (data.get('data', {}).get('finalized') if isinstance(data.get('data'), dict) else False)
+        or findings_dict.get('isFinalized')
+        or findings_dict.get('finalized')
+    )
     status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or ('In Progress' if str(report_done).strip().lower() == 'in progress' else 'draft')
-    is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+    if is_finalized:
+        status = 'Completed'
+    is_completed = is_finalized or status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+
+    if is_finalized and not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor role can finalize a report."
+        )
 
     if is_completed and not is_doctor_role(caller_role):
         raise HTTPException(
@@ -2391,6 +2440,14 @@ def create_report(data: dict, request: Request = None):
         )
 
     conn = get_db()
+    if data.get('scan_id'):
+        existing_for_scan = conn.execute('SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1', (data.get('scan_id'),)).fetchone()
+        if _is_report_finalized(existing_for_scan):
+            conn.close()
+            raise HTTPException(
+                status_code=403,
+                detail="This report has been finalized and is permanently read-only."
+            )
     cursor = conn.cursor()
     
     cursor.execute('''
@@ -2433,7 +2490,29 @@ def update_report(report_id: int, data: dict, request: Request = None):
     )
     status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '')
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
-    is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+    findings_dict = {}
+    if isinstance(data.get('findings'), str) and data.get('findings', '').strip().startswith('{'):
+        try:
+            findings_dict = json.loads(data.get('findings'))
+        except Exception:
+            findings_dict = {}
+    is_finalized = bool(
+        data.get('is_finalized')
+        or data.get('finalized')
+        or (data.get('data', {}).get('isFinalized') if isinstance(data.get('data'), dict) else False)
+        or (data.get('data', {}).get('finalized') if isinstance(data.get('data'), dict) else False)
+        or findings_dict.get('isFinalized')
+        or findings_dict.get('finalized')
+    )
+    if is_finalized:
+        status = 'Completed'
+    is_completed = is_finalized or status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+
+    if is_finalized and not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor role can finalize a report."
+        )
 
     if is_completed and not is_doctor_role(caller_role):
         raise HTTPException(
@@ -2442,6 +2521,16 @@ def update_report(report_id: int, data: dict, request: Request = None):
         )
 
     conn = get_db()
+    existing_report_row = conn.execute('SELECT * FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
+    if not existing_report_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Report not found")
+    if _is_report_finalized(existing_report_row):
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="This report has been finalized and is permanently read-only."
+        )
     cursor = conn.cursor()
     
     cursor.execute('''
