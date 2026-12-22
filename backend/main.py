@@ -819,10 +819,35 @@ def get_dashboard_stats():
 
 
 # Patient Endpoints
+_REGISTERED_PATIENT_SQL_FILTER = """
+    LOWER(COALESCE(p.registration_status, 'registered')) NOT IN ('pending', 'unregistered')
+    AND p.patient_id IS NOT NULL
+    AND TRIM(p.patient_id) != ''
+    AND UPPER(TRIM(p.patient_id)) NOT IN ('#', 'AUTO', 'PENDING')
+"""
+
+_UNREGISTERED_PATIENT_SQL_FILTER = """
+    LOWER(COALESCE(p.registration_status, 'registered')) IN ('pending', 'unregistered')
+    AND (
+        p.patient_id IS NULL
+        OR TRIM(p.patient_id) = ''
+        OR UPPER(TRIM(p.patient_id)) IN ('#', 'AUTO', 'PENDING')
+    )
+"""
+
 @app.get('/api/patients')
-def get_patients():
+def get_patients(unregistered_only: bool = Query(False), registered_only: bool = Query(False)):
     conn = get_db()
-    patients = conn.execute('SELECT * FROM patients ORDER BY id DESC').fetchall()
+    if unregistered_only:
+        patients = conn.execute(
+            f'SELECT p.* FROM patients p WHERE {_UNREGISTERED_PATIENT_SQL_FILTER} ORDER BY p.id DESC'
+        ).fetchall()
+    elif registered_only:
+        patients = conn.execute(
+            f'SELECT p.* FROM patients p WHERE {_REGISTERED_PATIENT_SQL_FILTER} ORDER BY p.id DESC'
+        ).fetchall()
+    else:
+        patients = conn.execute('SELECT * FROM patients ORDER BY id DESC').fetchall()
     visit_counts = {}
     for r in conn.execute('SELECT patient_id, COUNT(*) as c FROM visits GROUP BY patient_id').fetchall():
         visit_counts[str(r['patient_id'])] = r['c']
@@ -1532,9 +1557,28 @@ def revert_to_unregistered_patient(patient_id: str, request: Request = None):
 
 # Visits Endpoints
 @app.get('/api/visits')
-def get_all_visits():
+def get_all_visits(registered_only: bool = Query(False), unregistered_only: bool = Query(False)):
     conn = get_db()
-    visits = conn.execute('SELECT * FROM visits ORDER BY id DESC').fetchall()
+    if registered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE {_REGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            '''
+        ).fetchall()
+    elif unregistered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE {_UNREGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            '''
+        ).fetchall()
+    else:
+        visits = conn.execute('SELECT * FROM visits ORDER BY id DESC').fetchall()
     conn.close()
     return {"success": True, "data": [_map_visit_row(v) for v in visits]}
 
@@ -1548,9 +1592,30 @@ def get_next_visit_serial():
 
 
 @app.get('/api/patients/{patient_id}/visits')
-def get_visits(patient_id: int):
+def get_visits(patient_id: int, registered_only: bool = Query(False), unregistered_only: bool = Query(False)):
     conn = get_db()
-    visits = conn.execute('SELECT * FROM visits WHERE patient_id = ? ORDER BY id DESC', (patient_id,)).fetchall()
+    if registered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE v.patient_id = ? AND {_REGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            ''',
+            (patient_id,),
+        ).fetchall()
+    elif unregistered_only:
+        visits = conn.execute(
+            f'''
+            SELECT v.* FROM visits v
+            INNER JOIN patients p ON v.patient_id = p.id
+            WHERE v.patient_id = ? AND {_UNREGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY v.id DESC
+            ''',
+            (patient_id,),
+        ).fetchall()
+    else:
+        visits = conn.execute('SELECT * FROM visits WHERE patient_id = ? ORDER BY id DESC', (patient_id,)).fetchall()
     conn.close()
     return {"success": True, "data": [_map_visit_row(v) for v in visits]}
 
@@ -1652,18 +1717,25 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
     scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
     report_template = data.get('report_template', 'Standard Echo Report')
-    
+    raw_total_fee = data.get('total_fee') if 'total_fee' in data else (existing_visit['total_fee'] if existing_visit else None)
+    total_fee = float(raw_total_fee) if raw_total_fee not in (None, '') else None
+    raw_final_fee = data.get('final_fee') if 'final_fee' in data else (existing_visit['final_fee'] if existing_visit else None)
+    final_fee = float(raw_final_fee) if raw_final_fee not in (None, '') else None
+    payment_method = data.get('payment_method') if 'payment_method' in data else (existing_visit['payment_method'] if existing_visit else '')
+    invoice_number = str(data.get('invoice_number') if 'invoice_number' in data else (existing_visit['invoice_number'] if existing_visit else '') or '').strip()
+
     cursor.execute('''
         UPDATE visits SET
             visit_date = ?, visit_type = ?, doctor_id = ?, diagnosis = ?, notes = ?,
-            referral_doctor = ?, scan_type = ?, report_template = ?, image_count = ?, avi = ?, pregnancy = ?, ob = ?, updated_at = CURRENT_TIMESTAMP
+            referral_doctor = ?, scan_type = ?, report_template = ?, image_count = ?, avi = ?, pregnancy = ?, ob = ?,
+            total_fee = ?, final_fee = ?, payment_method = ?, invoice_number = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND patient_id = ?
     ''', (
         data.get('visit_date'), scan_type, data.get('doctor_id'),
         data.get('diagnosis'), data.get('notes'), data.get('referral_doctor'),
         scan_type, report_template,
         data.get('image_count', 0), data.get('avi', 0), data.get('pregnancy', 0),
-        data.get('ob', ''), visit_id, patient_id
+        data.get('ob', ''), total_fee, final_fee, payment_method, invoice_number, visit_id, patient_id
     ))
 
     pname = _patient_display_name(conn, patient_id)
@@ -1837,10 +1909,37 @@ def create_scan(data: dict):
     conn.close()
     return {"success": True, "data": _map_scan_row(inserted)}
 
+def _is_report_finalized(row) -> bool:
+    if not row:
+        return False
+    row_dict = dict(row) if not isinstance(row, dict) else row
+    raw_findings = row_dict.get('findings') or ''
+    if isinstance(raw_findings, str) and raw_findings.strip().startswith('{'):
+        try:
+            parsed = json.loads(raw_findings)
+            if isinstance(parsed, dict) and (
+                parsed.get('isFinalized') is True
+                or parsed.get('finalized') is True
+                or parsed.get('is_finalized') is True
+            ):
+                return True
+        except Exception:
+            pass
+    return False
+
 @app.put('/api/scans/{scan_id}')
 def update_scan(scan_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
+
+    existing_scan = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    linked_report = conn.execute('SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1', (scan_id,)).fetchone()
+    if _is_report_finalized(existing_scan) or _is_report_finalized(linked_report):
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="This report has been finalized and is permanently read-only."
+        )
     
     findings = data.get('findings')
     if 'adult_echo_report' in data:
@@ -2420,16 +2519,46 @@ def create_report(data: dict, request: Request = None):
         or ''
     )
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
+    findings_dict = {}
+    if isinstance(data.get('findings'), str) and data.get('findings', '').strip().startswith('{'):
+        try:
+            findings_dict = json.loads(data.get('findings'))
+        except Exception:
+            findings_dict = {}
+    is_finalized = bool(
+        data.get('is_finalized')
+        or data.get('finalized')
+        or (data.get('data', {}).get('isFinalized') if isinstance(data.get('data'), dict) else False)
+        or (data.get('data', {}).get('finalized') if isinstance(data.get('data'), dict) else False)
+        or findings_dict.get('isFinalized')
+        or findings_dict.get('finalized')
+    )
     status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or ('In Progress' if str(report_done).strip().lower() == 'in progress' else 'draft')
-    is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+    if is_finalized:
+        status = 'Completed'
+    is_completed = is_finalized or status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
-    if is_completed and not has_clinical_access(caller_role):
+    if is_finalized and not is_doctor_role(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor or Clinician role can mark report as Completed."
+            detail="Unauthorized: Only users with Doctor role can finalize a report."
+        )
+
+    if is_completed and not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor role can mark report as Completed."
         )
 
     conn = get_db()
+    if data.get('scan_id'):
+        existing_for_scan = conn.execute('SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1', (data.get('scan_id'),)).fetchone()
+        if _is_report_finalized(existing_for_scan):
+            conn.close()
+            raise HTTPException(
+                status_code=403,
+                detail="This report has been finalized and is permanently read-only."
+            )
     cursor = conn.cursor()
     
     cursor.execute('''
@@ -2442,6 +2571,14 @@ def create_report(data: dict, request: Request = None):
     ))
     
     report_id = cursor.lastrowid
+    target_scan_id = data.get('scan_id')
+    if target_scan_id:
+        cursor.execute('UPDATE scans SET status = ? WHERE id = ?', (status, target_scan_id))
+    elif data.get('patient_id') and data.get('scan_type'):
+        cursor.execute(
+            'UPDATE scans SET status = ? WHERE id = (SELECT id FROM scans WHERE patient_id = ? AND scan_type = ? ORDER BY id DESC LIMIT 1)',
+            (status, data.get('patient_id'), data.get('scan_type'))
+        )
     _emit_clinical_study_notifications(
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=data.get('scan_id'),
         scan_type=data.get('scan_type') or 'Echo', status=status,
@@ -2464,15 +2601,47 @@ def update_report(report_id: int, data: dict, request: Request = None):
     )
     status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '')
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
-    is_completed = status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+    findings_dict = {}
+    if isinstance(data.get('findings'), str) and data.get('findings', '').strip().startswith('{'):
+        try:
+            findings_dict = json.loads(data.get('findings'))
+        except Exception:
+            findings_dict = {}
+    is_finalized = bool(
+        data.get('is_finalized')
+        or data.get('finalized')
+        or (data.get('data', {}).get('isFinalized') if isinstance(data.get('data'), dict) else False)
+        or (data.get('data', {}).get('finalized') if isinstance(data.get('data'), dict) else False)
+        or findings_dict.get('isFinalized')
+        or findings_dict.get('finalized')
+    )
+    if is_finalized:
+        status = 'Completed'
+    is_completed = is_finalized or status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
 
-    if is_completed and not has_clinical_access(caller_role):
+    if is_finalized and not is_doctor_role(caller_role):
         raise HTTPException(
             status_code=403,
-            detail="Unauthorized: Only users with Doctor or Clinician role can mark report as Completed."
+            detail="Unauthorized: Only users with Doctor role can finalize a report."
+        )
+
+    if is_completed and not is_doctor_role(caller_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only users with Doctor role can mark report as Completed."
         )
 
     conn = get_db()
+    existing_report_row = conn.execute('SELECT * FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
+    if not existing_report_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Report not found")
+    if _is_report_finalized(existing_report_row):
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="This report has been finalized and is permanently read-only."
+        )
     cursor = conn.cursor()
     
     cursor.execute('''
@@ -2483,6 +2652,19 @@ def update_report(report_id: int, data: dict, request: Request = None):
         data.get('scan_type'), data.get('report_title'), data.get('findings'),
         data.get('conclusion'), status or data.get('status'), datetime.now().isoformat(), report_id
     ))
+    synced_status = status or data.get('status')
+    existing_report = conn.execute('SELECT scan_id, patient_id, scan_type FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
+    target_scan_id = data.get('scan_id') or (existing_report['scan_id'] if existing_report else None)
+    if target_scan_id and synced_status:
+        cursor.execute('UPDATE scans SET status = ? WHERE id = ?', (synced_status, target_scan_id))
+    elif synced_status:
+        p_id = data.get('patient_id') or (existing_report['patient_id'] if existing_report else None)
+        s_type = data.get('scan_type') or (existing_report['scan_type'] if existing_report else None)
+        if p_id and s_type:
+            cursor.execute(
+                'UPDATE scans SET status = ? WHERE id = (SELECT id FROM scans WHERE patient_id = ? AND scan_type = ? ORDER BY id DESC LIMIT 1)',
+                (synced_status, p_id, s_type)
+            )
     
     _emit_clinical_study_notifications(
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=data.get('scan_id'),

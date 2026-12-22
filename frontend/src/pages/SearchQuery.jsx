@@ -91,7 +91,7 @@ function SearchQuery() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto bg-gradient-to-br from-slate-50 to-slate-100 p-3">
+      <div className="min-h-0 flex-1 overflow-auto bg-white p-3">
         {activeTab === 'advanced' && <AdvancedQuery />}
         {activeTab === 'rule-three' && <RuleOfThreeQuery />}
         {activeTab === 'statistics' && <StatisticsQuery />}
@@ -349,7 +349,7 @@ function Panel({ title, children, className = '' }) {
   return (
     <section className={`overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>
       {title ? (
-        <div className="border-b border-slate-200 bg-gradient-to-r from-teal-50 to-white px-4 py-3 text-sm font-semibold text-slate-900">
+        <div className="border-b border-slate-200 bg-slate-50/50 px-4 py-3 text-sm font-semibold text-slate-900">
           {title}
         </div>
       ) : null}

@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  Activity,
+  Baby,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Edit,
   Filter,
+  Heart,
   Search,
+  Smile,
+  Stethoscope,
   Trash2,
-  Calendar,
   UserPlus,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
@@ -30,17 +35,27 @@ function patientDisciplines(patient, disciplineMap) {
   return [...disciplines]
 }
 
-const avatarColors = [
-  'bg-pink-100 text-pink-700 border-pink-200',
-  'bg-blue-100 text-blue-700 border-blue-200',
-  'bg-purple-100 text-purple-700 border-purple-200',
-  'bg-emerald-100 text-emerald-800 border-emerald-200',
-  'bg-amber-100 text-amber-800 border-amber-200',
-  'bg-indigo-100 text-indigo-700 border-indigo-200',
-  'bg-rose-100 text-rose-700 border-rose-200',
-]
+const PATIENT_AVATAR_CLASS = 'bg-[#1f6b58] text-white border-[#1f6b58]'
 
-const getAvatarColor = (idx) => avatarColors[idx % avatarColors.length]
+const DISCIPLINE_CONFIG = {
+  'Adult Echo': { icon: Heart, colorClass: 'text-purple-700' },
+  'Fetal Echo': { icon: Baby, colorClass: 'text-pink-700' },
+  'Pediatric Echo': { icon: Smile, colorClass: 'text-[#0f5449]' },
+  'Doctor Consultation': { icon: Stethoscope, colorClass: 'text-emerald-700' },
+}
+
+function renderDisciplineLabel(discipline) {
+  const { icon: Icon, colorClass } = DISCIPLINE_CONFIG[discipline] || {
+    icon: Activity,
+    colorClass: 'text-purple-700',
+  }
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${colorClass}`}>
+      <Icon className="h-3.5 w-3.5 shrink-0" />
+      <span>{discipline}</span>
+    </span>
+  )
+}
 
 export default function Patients() {
   const navigate = useNavigate()
@@ -53,12 +68,18 @@ export default function Patients() {
 
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
 
+  const useUnregisteredPatientsOnly = !currentUser?.isClinician
+
   useEffect(() => {
-    fetchPatients()
-    const handleSync = () => fetchPatients()
+    fetchPatients(!currentUser?.isClinician)
+    const handleSync = () => fetchPatients(!getCurrentUser().isClinician)
     window.addEventListener('echoai_patients_updated', handleSync)
-    return () => window.removeEventListener('echoai_patients_updated', handleSync)
-  }, [])
+    window.addEventListener('echoai_visits_updated', handleSync)
+    return () => {
+      window.removeEventListener('echoai_patients_updated', handleSync)
+      window.removeEventListener('echoai_visits_updated', handleSync)
+    }
+  }, [currentUser?.isFrontDesk, currentUser?.isClinician])
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -70,10 +91,11 @@ export default function Patients() {
     setPage(1)
   }, [searchTerm, discipline])
 
-  const fetchPatients = async () => {
+  const fetchPatients = async (registeredOnly = !currentUser?.isClinician) => {
     try {
+      const patientParams = registeredOnly ? { registered_only: true } : {}
       const [patientResult, scanResult] = await Promise.allSettled([
-        patientService.getPatients(),
+        patientService.getPatients(patientParams),
         scanService.getScans(),
       ])
 
@@ -220,6 +242,9 @@ export default function Patients() {
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/50 text-slate-400 font-bold uppercase tracking-wider text-[11px]">
+                {useUnregisteredPatientsOnly && (
+                  <th className="py-3 px-4 text-center w-16 whitespace-nowrap">S.NO</th>
+                )}
                 <th className="py-3 px-4">PATIENT ID</th>
                 <th className="py-3 px-4">NAME</th>
                 <th className="py-3 px-4">DISCIPLINE</th>
@@ -241,48 +266,43 @@ export default function Patients() {
                     onClick={() => navigate(`/visits?patient=${patient.id}`)}
                     className="group cursor-pointer transition hover:bg-slate-50/80"
                   >
+                    {useUnregisteredPatientsOnly && (
+                      <td className="py-3.5 px-4 text-center font-medium text-slate-700 whitespace-nowrap">
+                        {String(pageStart + idx + 1).padStart(2, '0')}
+                      </td>
+                    )}
                     {/* Patient ID */}
-                    <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${getAvatarColor(idx)}`}
-                        >
-                          {getInitials(patient)}
+                    <td className="py-3.5 px-4 font-medium text-slate-900 whitespace-nowrap">
+                      {displayId === '#' ? (
+                        '#'
+                      ) : (
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${PATIENT_AVATAR_CLASS}`}
+                          >
+                            {getInitials(patient)}
+                          </div>
+                          <span>{displayId}</span>
                         </div>
-                        <span>{displayId}</span>
-                      </div>
+                      )}
                     </td>
 
                     {/* Full Name */}
-                    <td className="py-3.5 px-4 font-bold text-slate-900 group-hover:text-emerald-700 transition">
+                    <td className="py-3.5 px-4 font-medium text-slate-900 group-hover:text-emerald-700 transition">
                       {formatFullName(patient)}
                     </td>
 
-                    {/* Discipline Badge */}
+                    {/* Discipline */}
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          mainDiscipline === 'Fetal Echo'
-                            ? 'bg-pink-100/70 text-pink-700'
-                            : mainDiscipline === 'Pediatric Echo'
-                            ? 'bg-[#e6f4f1] text-[#0f5449]'
-                            : 'bg-purple-100/70 text-purple-700'
-                        }`}
-                      >
-                        {mainDiscipline}
-                      </span>
+                      {renderDisciplineLabel(mainDiscipline)}
                     </td>
 
-                    {/* Gender with icon */}
+                    {/* Gender */}
                     <td className="py-3.5 px-4 whitespace-nowrap font-medium text-slate-600">
                       {patient.gender === 'F' || String(patient.gender).toLowerCase().startsWith('f') ? (
-                        <span className="inline-flex items-center gap-1 text-pink-600">
-                          ♀ Female
-                        </span>
+                        <span className="text-pink-600">Female</span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-blue-600">
-                          ♂ Male
-                        </span>
+                        <span className="text-blue-600">Male</span>
                       )}
                     </td>
 
@@ -301,7 +321,13 @@ export default function Patients() {
                       <div className="flex items-center justify-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => navigate(`/visits?patient=${patient.id}`)}
+                          onClick={() =>
+                            navigate(
+                              currentUser.isFrontDesk
+                                ? `/visits?patient=${patient.id}&addVisit=1`
+                                : `/visits?patient=${patient.id}`
+                            )
+                          }
                           className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition shadow-2xs cursor-pointer"
                           title="Schedule appointment (Scan or Doctor consultation)"
                         >
@@ -327,7 +353,7 @@ export default function Patients() {
 
               {paginatedPatients.length === 0 && (
                 <tr>
-                  <td colSpan="8" className="py-10 text-center text-slate-500 font-medium">
+                  <td colSpan={useUnregisteredPatientsOnly ? 8 : 7} className="py-10 text-center text-slate-500 font-medium">
                     No patient records found matching your filters.
                   </td>
                 </tr>

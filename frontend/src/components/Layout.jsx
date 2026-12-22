@@ -63,7 +63,11 @@ function buildBreadcrumbs(pathname, search) {
   }
 
   if (first === 'echo-studies') {
-    const openedFromAppointment = Boolean(params.get('visit')) || params.get('from') === 'appointment'
+    const fromParam = String(params.get('from') || '').trim().toLowerCase()
+    const openedFromAppointment =
+      fromParam === 'appointment' ||
+      fromParam === 'visits' ||
+      (fromParam !== 'reports' && Boolean(params.get('visit')))
     crumbs.push(openedFromAppointment ? { label: 'Appointment', to: '/visits' } : { label: 'Reports', to: '/reports' })
     crumbs.push({ label: 'Report' })
     return crumbs
@@ -87,6 +91,11 @@ function buildBreadcrumbs(pathname, search) {
     } else if (segments[1] === 'edit') {
       crumbs.push({ label: 'Edit Referral Doctor' })
     }
+    return crumbs
+  }
+
+  if (first === 'billing-insurance') {
+    crumbs.push({ label: 'Billing & Insurance' })
     return crumbs
   }
 
@@ -114,20 +123,20 @@ function Layout({ children }) {
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#f4f6f8] text-slate-900 font-sans">
+    <div className="flex h-screen overflow-hidden bg-white text-slate-900 font-sans">
       <Sidebar />
       <div className="flex h-full min-w-0 flex-1 flex-col px-4 pt-3 pb-4 lg:px-6">
         <header className="no-print mb-2.5 flex shrink-0 items-center justify-between gap-4 bg-transparent">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 min-w-0">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[17px] font-semibold leading-snug text-slate-500 min-w-0">
             {breadcrumbs.map((crumb, idx) => {
               const isLast = idx === breadcrumbs.length - 1
               return (
                 <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5 min-w-0">
-                  {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />}
+                  {idx > 0 && <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />}
                   {isLast || !crumb.to ? (
                     <span className="font-semibold text-slate-900 truncate">{crumb.label}</span>
                   ) : (
-                    <Link to={crumb.to} className="hover:text-[#0b7a53] font-medium transition truncate">
+                    <Link to={crumb.to} className="hover:text-[#0b7a53] font-semibold transition truncate">
                       {crumb.label}
                     </Link>
                   )}
@@ -139,7 +148,7 @@ function Layout({ children }) {
           <NotificationDropdown />
         </header>
 
-        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'pb-4'}`}>
+        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'px-4 pt-4 pb-4 lg:px-6'}`}>
           {children}
         </main>
       </div>

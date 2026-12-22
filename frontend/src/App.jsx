@@ -24,6 +24,7 @@ import AdultEchoReport from './pages/AdultEchoReport'
 import PediatricEchoReport from './pages/PediatricEchoReport'
 import EchoScan from './pages/EchoScan'
 import Profile from './pages/Profile'
+import BillingInsurance from './pages/BillingInsurance'
 import { getCurrentUser } from './api/authService'
 
 function isSignedIn() {
@@ -104,6 +105,9 @@ function App() {
         } />
         <Route path="/visits" element={
           <ProtectedPage><Visits /></ProtectedPage>
+        } />
+        <Route path="/billing-insurance" element={
+          <ProtectedPage><BillingInsurance /></ProtectedPage>
         } />
         <Route path="/referral-doctors" element={
           <ProtectedPage><ReferralDoctors /></ProtectedPage>

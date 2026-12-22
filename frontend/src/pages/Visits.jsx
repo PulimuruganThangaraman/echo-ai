@@ -50,6 +50,7 @@ import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import PatientDetailsModal from '../components/PatientDetailsModal'
 import BookAppointmentModal from '../components/BookAppointmentModal'
 import DoctorVisitsView from '../components/DoctorVisitsView'
+import PatientVisitScheduler from '../components/PatientVisitScheduler'
 import SearchableSelect from '../components/SearchableSelect'
 
 const getLocalISOString = () => `${getISTTodayDateStr()}T${getISTCurrentTimeStr()}`
@@ -62,6 +63,7 @@ export default function Visits() {
   const [searchParams, setSearchParams] = useSearchParams()
   const patientParam =
     searchParams.get('patient') || searchParams.get('patientId') || searchParams.get('patient_id') || ''
+  const addVisitMode = searchParams.get('addVisit') === '1'
   const [patients, setPatients] = useState([])
   const [selectedPatient, setSelectedPatient] = useState('')
   const [activePatientRecord, setActivePatientRecord] = useState(null)
@@ -74,7 +76,9 @@ export default function Visits() {
   const [status, setStatus] = useState('')
   const [templates, setTemplates] = useState([])
   const [referralOpen, setReferralOpen] = useState(false)
-  const [bookingModalOpen, setBookingModalOpen] = useState(Boolean(patientParam) && getCurrentUser().isFrontDesk)
+  const [bookingModalOpen, setBookingModalOpen] = useState(
+    Boolean(patientParam) && !addVisitMode && getCurrentUser().isFrontDesk
+  )
   const [schedulePatientId, setSchedulePatientId] = useState('')
   const [patientDetailsState, setPatientDetailsState] = useState({
     open: false,
@@ -229,7 +233,7 @@ export default function Visits() {
       if (list.length > 0) {
         setReferralOptions((prev) => Array.from(new Set(['Self', ...prev, ...list])))
       }
-    } catch {}
+    } catch { }
   }, [])
 
   useEffect(() => {
@@ -266,10 +270,11 @@ export default function Visits() {
 
   const refreshDirectoryData = useCallback(async () => {
     try {
+      const visitParams = !currentUser?.isClinician ? { unregistered_only: true } : {}
       const [patientResult, templateResult, allVisitsResult, scansResult] = await Promise.all([
         patientService.getPatients(),
         workspaceService.getTemplates(),
-        patientService.getAllVisits().catch(() => ({ data: [] })),
+        patientService.getAllVisits(visitParams).catch(() => ({ data: [] })),
         scanService.getScans().catch(() => ({ data: [] })),
       ])
       setPatients(patientResult.data || [])
@@ -283,7 +288,7 @@ export default function Visits() {
       setAllVisits([])
       setAllClinicScans([])
     }
-  }, [])
+  }, [currentUser?.isClinician])
 
   // Initial data fetch & automatic sync on window focus
   useEffect(() => {
@@ -340,7 +345,7 @@ export default function Visits() {
           selectPatient(pData.id, false)
         }
       })
-      .catch(() => {})
+      .catch(() => { })
 
     return () => {
       isCancelled = true
@@ -558,7 +563,9 @@ export default function Visits() {
         notes: '',
       })
       setStatus(
-        `Appointment scheduled successfully for ${selectedPatientRecord.patient_id} — ${selectedPatientRecord.first_name || ''} ${selectedPatientRecord.last_name || ''} (${determinedScanType})!`
+        currentUser?.isFrontDesk
+          ? `Visit added successfully for ${selectedPatientRecord.patient_id || '#'} — ${selectedPatientRecord.first_name || ''} ${selectedPatientRecord.last_name || ''} (${determinedScanType})!`
+          : `Appointment scheduled successfully for ${selectedPatientRecord.patient_id || '#'} — ${selectedPatientRecord.first_name || ''} ${selectedPatientRecord.last_name || ''} (${determinedScanType})!`
       )
       refreshDirectoryData()
 
@@ -594,12 +601,12 @@ export default function Visits() {
 
   const patient =
     activePatientRecord &&
-    (String(activePatientRecord.id) === String(selectedPatient) ||
-      String(activePatientRecord.patient_id) === String(selectedPatient))
+      (String(activePatientRecord.id) === String(selectedPatient) ||
+        String(activePatientRecord.patient_id) === String(selectedPatient))
       ? activePatientRecord
       : patients.find(
-          (item) => String(item.id) === String(selectedPatient) || String(item.patient_id) === String(selectedPatient)
-        ) || activePatientRecord
+        (item) => String(item.id) === String(selectedPatient) || String(item.patient_id) === String(selectedPatient)
+      ) || activePatientRecord
 
   const getScanBadgeClass = (scanType) => {
     if (scanType === 'Adult Echo') return 'bg-sky-50 text-sky-700 border-sky-200'
@@ -811,42 +818,42 @@ export default function Visits() {
     }
   }, [currentPage, totalPages])
 
-  const getScanBadge = (scanType, isConsultation) => {
+  const getScanBadge = (scanType, isConsultation, withIcon = false) => {
     if (isConsultation) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-          <Stethoscope className="h-3.5 w-3.5 text-emerald-600" />
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+          {withIcon && <Stethoscope className="h-3.5 w-3.5 text-emerald-600 shrink-0" />}
           <span>Doctor Consultation</span>
         </span>
       )
     }
     if (scanType === 'Adult Echo') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200">
-          <Heart className="h-3.5 w-3.5 text-sky-600" />
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700">
+          {withIcon && <Heart className="h-3.5 w-3.5 text-sky-600 shrink-0" />}
           <span>Adult Echo</span>
         </span>
       )
     }
     if (scanType === 'Fetal Echo') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-          <Baby className="h-3.5 w-3.5 text-purple-600" />
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-700">
+          {withIcon && <Baby className="h-3.5 w-3.5 text-purple-600 shrink-0" />}
           <span>Fetal Echo</span>
         </span>
       )
     }
     if (scanType === 'Pediatric Echo') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-          <Smile className="h-3.5 w-3.5 text-amber-600" />
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
+          {withIcon && <Smile className="h-3.5 w-3.5 text-amber-600 shrink-0" />}
           <span>Pediatric Echo</span>
         </span>
       )
     }
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-50 text-slate-700 border border-slate-200">
-        <Activity className="h-3.5 w-3.5 text-slate-600" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+        {withIcon && <Activity className="h-3.5 w-3.5 text-slate-600 shrink-0" />}
         <span>{scanType || 'Echo Scan'}</span>
       </span>
     )
@@ -895,12 +902,13 @@ export default function Visits() {
           pageSize={pageSize}
           totalPages={totalPages}
           activeTabMeta={activeTabMeta}
-          getScanBadge={getScanBadge}
+          getScanBadge={(scanType, isConsultation) => getScanBadge(scanType, isConsultation, true)}
           status={status}
           onClearStatus={() => setStatus('')}
           onSchedulePatient={(visit) => {
-            selectPatient(visit.patient_id, true)
-            window.scrollTo({ top: 0, behavior: 'smooth' })
+            setSchedulePatientId(String(visit.patient_id || ''))
+            setAppointmentCategory('Scan')
+            setBookingModalOpen(true)
           }}
           onOpenReport={(visit) => {
             navigate(
@@ -910,6 +918,13 @@ export default function Visits() {
             )
           }}
           onDeleteVisit={deleteVisit}
+          onViewPatientDetails={(visit) => {
+            setPatientDetailsState({
+              open: true,
+              visit,
+              initialTab: 'overview',
+            })
+          }}
           onEditPatient={(pid) => navigate(`/patients/${pid}/edit`)}
           visitData={visitData}
           setVisitData={setVisitData}
@@ -919,6 +934,46 @@ export default function Visits() {
           addVisit={addVisit}
           saving={saving}
           currentUser={currentUser}
+        />
+
+        <PatientDetailsModal
+          open={patientDetailsState.open}
+          initialTab={patientDetailsState.initialTab}
+          visitRecord={patientDetailsState.visit}
+          isFrontDesk={currentUser.isFrontDesk}
+          onClose={() => setPatientDetailsState({ open: false, visit: null, initialTab: 'overview' })}
+          onEditPatient={(pid) => {
+            setPatientDetailsState({ open: false, visit: null, initialTab: 'overview' })
+            navigate(`/patients/${pid}/edit`)
+          }}
+          onOpenReport={(v) => {
+            setPatientDetailsState({ open: false, visit: null, initialTab: 'overview' })
+            navigate(
+              `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
+                v.scanType || v.scan_type || 'Adult Echo'
+              )}`
+            )
+          }}
+        />
+
+        <BookAppointmentModal
+          open={bookingModalOpen}
+          onClose={() => {
+            setBookingModalOpen(false)
+            setSchedulePatientId('')
+          }}
+          patients={patients}
+          patientOptions={patientOptions}
+          initialPatientId={schedulePatientId || selectedPatient}
+          initialCategory={appointmentCategory}
+          referralOptions={referralOptions}
+          consultantDoctors={consultantDoctors}
+          currentUser={currentUser}
+          onOpenReferralModal={() => setReferralOpen(true)}
+          onBooked={() => {
+            refreshDirectoryData()
+            setStatus('Appointment scheduled successfully!')
+          }}
         />
 
         <ReferralDoctorModal
@@ -944,7 +999,7 @@ export default function Visits() {
   }
 
   return (
-    <div className="w-full">
+    <div className="w-full space-y-4">
       {/* Main White Appointments & Visits Directory Container */}
       <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] w-full">
         {/* Heading + Book an Appointment + Filter & Search Controls */}
@@ -965,19 +1020,21 @@ export default function Visits() {
                   title="Switch to view all clinic appointments across all patients"
                 >
                   <Users className="h-3.5 w-3.5 text-teal-600" />
-                  <span>View All ({allVisits.length})</span>
+                  {/* <span>View All ({allVisits.length})</span> */}
                 </button>
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setBookingModalOpen(true)}
-              className="inline-flex items-center justify-center gap-2 self-start sm:self-auto rounded-xl bg-[#0b7a53] hover:bg-[#096444] active:bg-[#075237] px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs transition shrink-0 cursor-pointer"
-            >
-              <CalendarCheck className="h-4 w-4 shrink-0" />
-              <span>Book an Appointment</span>
-            </button>
+            {!addVisitMode && (
+              <button
+                type="button"
+                onClick={() => setBookingModalOpen(true)}
+                className="inline-flex items-center justify-center gap-2 self-start sm:self-auto rounded-xl bg-[#0b7a53] hover:bg-[#096444] active:bg-[#075237] px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs transition shrink-0 cursor-pointer"
+              >
+                <CalendarCheck className="h-4 w-4 shrink-0" />
+                <span>Book an Appointment</span>
+              </button>
+            )}
           </div>
 
           {/* Row 2: Visit Type Dropdown (Left) + Search Input (Right) */}
@@ -1006,9 +1063,8 @@ export default function Visits() {
                       </span>
                     </span>
                     <ChevronDown
-                      className={`h-4 w-4 text-slate-500 shrink-0 transition-transform duration-150 ${
-                        visitTypeOpen ? 'rotate-180' : ''
-                      }`}
+                      className={`h-4 w-4 text-slate-500 shrink-0 transition-transform duration-150 ${visitTypeOpen ? 'rotate-180' : ''
+                        }`}
                     />
                   </button>
                 )
@@ -1033,22 +1089,20 @@ export default function Visits() {
                           handleFilterClick(tab.key)
                           setVisitTypeOpen(false)
                         }}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-xs transition cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold'
-                            : 'text-slate-700 hover:bg-slate-50 font-medium'
-                        }`}
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-xs transition cursor-pointer ${isSelected
+                          ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50 font-medium'
+                          }`}
                       >
                         <span className="inline-flex items-center gap-2 truncate">
                           <Icon className={`h-3.5 w-3.5 shrink-0 ${isSelected ? 'text-[#1f6b58]' : tab.color}`} />
                           <span className="truncate">{tab.label}</span>
                         </span>
                         <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                            isSelected
-                              ? 'bg-[#0b7a53] text-white'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${isSelected
+                            ? 'bg-[#0b7a53] text-white'
+                            : 'bg-slate-100 text-slate-600'
+                            }`}
                         >
                           {tab.count}
                         </span>
@@ -1178,34 +1232,78 @@ export default function Visits() {
                       {getScanBadge(visit.scanType, visit.isConsultation)}
                     </td>
 
-                    {/* 7. Actions (Vertical three-dot context menu only) */}
+                    {/* 7. Actions */}
                     <td
                       className="py-3 px-5 text-center whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          const rect = e.currentTarget.getBoundingClientRect()
-                          const menuHeight = currentUser.isFrontDesk ? 232 : 268
-                          const openUp = rect.bottom + menuHeight > window.innerHeight - 12
-                          setContextMenuState((prev) =>
-                            prev?.visit?.id === visit.id
-                              ? null
-                              : {
+                      {!currentUser.isFrontDesk ? (
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSchedulePatientId(String(visit.patient_id || ''))
+                              setAppointmentCategory('Scan')
+                              setBookingModalOpen(true)
+                            }}
+                            title={`Schedule another appointment for ${visit.patientName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                          >
+                            <CalendarCheck className="h-3 w-3 text-emerald-700" />
+                            <span>Schedule</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigate(
+                                `/echo-studies?patient=${visit.patient_id}&visit=${visit.id || ''}&type=${encodeURIComponent(
+                                  visit.scanType || 'Adult Echo'
+                                )}`
+                              )
+                            }}
+                            title="Open scan reporting study"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#0b7a53] hover:bg-[#096444] text-white shadow-2xs transition cursor-pointer whitespace-nowrap"
+                          >
+                            <FileText className="h-3 w-3" />
+                            <span>Report</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => deleteVisit(visit.id, visit.patient_id)}
+                            className="rounded p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                            title="Delete visit record"
+                            aria-label={`Delete visit for ${visit.patientName}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            const menuHeight = 232
+                            const openUp = rect.bottom + menuHeight > window.innerHeight - 12
+                            setContextMenuState((prev) =>
+                              prev?.visit?.id === visit.id
+                                ? null
+                                : {
                                   visit,
                                   top: openUp ? Math.max(12, rect.top - menuHeight - 6) : rect.bottom + 6,
                                   right: Math.max(12, window.innerWidth - rect.right),
                                 }
-                          )
-                        }}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800 transition cursor-pointer"
-                        title="More actions"
-                        aria-label={`More actions for ${visit.patientName}`}
-                      >
-                        <MoreVertical className="h-3.5 w-3.5" />
-                      </button>
+                            )
+                          }}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800 transition cursor-pointer"
+                          title="More actions"
+                          aria-label={`More actions for ${visit.patientName}`}
+                        >
+                          <MoreVertical className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 )
@@ -1219,15 +1317,19 @@ export default function Visits() {
               <Calendar className="h-10 w-10 text-slate-300 mx-auto mb-2" />
               <p className="text-sm font-semibold text-slate-700">
                 {selectedPatient && patient
-                  ? `No visits recorded yet for ${patient.first_name || ''} ${patient.last_name || ''}`
+                  ? addVisitMode
+                    ? 'No visits recorded yet for this patient'
+                    : `No visits recorded yet for ${patient.first_name || ''} ${patient.last_name || ''}`
                   : 'No appointments found'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
                 {selectedPatient && patient
-                  ? 'Click "Book an Appointment" above to schedule their first visit.'
+                  ? addVisitMode
+                    ? 'Use the "Add Visit" form above to record their first visit.'
+                    : 'Click "Book an Appointment" above to schedule their first visit.'
                   : tableSearchQuery
-                  ? `No appointments match your search "${tableSearchQuery}".`
-                  : `No appointments match the filter "${activeTabMeta.label}".`}
+                    ? `No appointments match your search "${tableSearchQuery}".`
+                    : `No appointments match the filter "${activeTabMeta.label}".`}
               </p>
               {selectedPatient ? (
                 <button
@@ -1294,11 +1396,10 @@ export default function Visits() {
                       key={pageNum}
                       type="button"
                       onClick={() => setCurrentPage(pageNum)}
-                      className={`h-8 w-8 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        currentPage === pageNum
-                          ? 'bg-[#0b7a53] text-white shadow-2xs'
-                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
+                      className={`h-8 w-8 rounded-lg text-xs font-semibold transition cursor-pointer ${currentPage === pageNum
+                        ? 'bg-[#0b7a53] text-white shadow-2xs'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
                     >
                       {pageNum}
                     </button>
@@ -1319,6 +1420,21 @@ export default function Visits() {
           </div>
         )}
       </section>
+
+      {addVisitMode && selectedPatient && patient && (
+        <PatientVisitScheduler
+          patient={patient}
+          visitData={visitData}
+          setVisitData={setVisitData}
+          defaultScanType={defaultScanType}
+          referralOptions={referralOptions}
+          onOpenReferralModal={() => setReferralOpen(true)}
+          addVisit={addVisit}
+          saving={saving}
+          currentUser={currentUser}
+          status={status}
+        />
+      )}
 
       {/* 5-Section Book an Appointment Modal */}
       <BookAppointmentModal
@@ -1346,145 +1462,145 @@ export default function Visits() {
         const isPendingRegistration = getPatientRegistrationState(menuVisit.patient, menuVisit).isPending
         const canRevertConversion = !isPendingRegistration
         return (
-        <div
-          style={{ top: `${contextMenuState.top}px`, right: `${contextMenuState.right}px` }}
-          className="fixed z-40 w-52 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl text-xs text-slate-700"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const v = contextMenuState.visit
-              setContextMenuState(null)
-              setPatientDetailsState({ open: true, visit: v, initialTab: 'overview' })
-            }}
-            className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
+          <div
+            style={{ top: `${contextMenuState.top}px`, right: `${contextMenuState.right}px` }}
+            className="fixed z-40 w-52 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl text-xs text-slate-700"
+            onClick={(e) => e.stopPropagation()}
           >
-            <Eye className="h-3.5 w-3.5 text-slate-500" />
-            <span>View Details</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const v = contextMenuState.visit
-              setContextMenuState(null)
-              navigate(`/patients/${v.patient_id}/edit`)
-            }}
-            className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
-          >
-            <Edit3 className="h-3.5 w-3.5 text-slate-500" />
-            <span>Edit Patient</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const v = contextMenuState.visit
-              setContextMenuState(null)
-              selectPatient(v.patient_id, true)
-              setAppointmentCategory('Doctor')
-              setBookingModalOpen(true)
-            }}
-            className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
-          >
-            <CalendarPlus className="h-3.5 w-3.5 text-slate-500" />
-            <span>Add Consultation</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const v = contextMenuState.visit
-              setContextMenuState(null)
-              setPatientDetailsState({ open: true, visit: v, initialTab: 'invoices' })
-            }}
-            className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
-          >
-            <Receipt className="h-3.5 w-3.5 text-slate-500" />
-            <span>View Invoices</span>
-          </button>
-
-          {!currentUser.isFrontDesk && (
             <button
               type="button"
               onClick={() => {
                 const v = contextMenuState.visit
                 setContextMenuState(null)
-                navigate(
-                  `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
-                    v.scanType || 'Adult Echo'
-                  )}`
-                )
+                setPatientDetailsState({ open: true, visit: v, initialTab: 'overview' })
               }}
               className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
             >
-              <FileText className="h-3.5 w-3.5 text-slate-500" />
-              <span>Open Report</span>
+              <Eye className="h-3.5 w-3.5 text-slate-500" />
+              <span>View Details</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              const v = contextMenuState.visit
-              setContextMenuState(null)
-              setPatientDetailsState({ open: true, visit: v, initialTab: 'overview' })
-              setTimeout(() => window.print(), 250)
-            }}
-            className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
-          >
-            <Printer className="h-3.5 w-3.5 text-slate-500" />
-            <span>Print</span>
-          </button>
-
-          {isPendingRegistration && (
             <button
               type="button"
               onClick={() => {
                 const v = contextMenuState.visit
                 setContextMenuState(null)
-                setConvertError('')
-                setConvertConfirmVisit(v)
+                navigate(`/patients/${v.patient_id}/edit`)
               }}
-              className="flex w-full items-center gap-2.5 px-3.5 py-2 bg-[#e9f3f0] text-[#1f6b58] hover:bg-[#dceee8] font-semibold transition cursor-pointer"
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
             >
-              <UserPlus className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
-              <span>Convert to Patient/Visit</span>
+              <Edit3 className="h-3.5 w-3.5 text-slate-500" />
+              <span>Edit Patient</span>
             </button>
-          )}
 
-          {canRevertConversion && (
             <button
               type="button"
               onClick={() => {
                 const v = contextMenuState.visit
                 setContextMenuState(null)
-                setRevertError('')
-                setRevertConfirmVisit(v)
+                selectPatient(v.patient_id, true)
+                setAppointmentCategory('Doctor')
+                setBookingModalOpen(true)
               }}
-              className="flex w-full items-center gap-2.5 px-3.5 py-2 bg-[#e9f3f0] text-[#1f6b58] hover:bg-[#dceee8] font-semibold transition cursor-pointer"
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
             >
-              <Undo2 className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
-              <span>Revert to Unregistered</span>
+              <CalendarPlus className="h-3.5 w-3.5 text-slate-500" />
+              <span>Add Consultation</span>
             </button>
-          )}
 
-          <div className="my-1 border-t border-slate-100" />
+            <button
+              type="button"
+              onClick={() => {
+                const v = contextMenuState.visit
+                setContextMenuState(null)
+                setPatientDetailsState({ open: true, visit: v, initialTab: 'invoices' })
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
+            >
+              <Receipt className="h-3.5 w-3.5 text-slate-500" />
+              <span>View Invoices</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              const v = contextMenuState.visit
-              setContextMenuState(null)
-              deleteVisit(v.id, v.patient_id)
-            }}
-            className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Delete</span>
-          </button>
-        </div>
+            {!currentUser.isFrontDesk && (
+              <button
+                type="button"
+                onClick={() => {
+                  const v = contextMenuState.visit
+                  setContextMenuState(null)
+                  navigate(
+                    `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
+                      v.scanType || 'Adult Echo'
+                    )}`
+                  )
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5 text-slate-500" />
+                <span>Open Report</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const v = contextMenuState.visit
+                setContextMenuState(null)
+                setPatientDetailsState({ open: true, visit: v, initialTab: 'overview' })
+                setTimeout(() => window.print(), 250)
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5 text-slate-500" />
+              <span>Print</span>
+            </button>
+
+            {isPendingRegistration && (
+              <button
+                type="button"
+                onClick={() => {
+                  const v = contextMenuState.visit
+                  setContextMenuState(null)
+                  setConvertError('')
+                  setConvertConfirmVisit(v)
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 bg-[#e9f3f0] text-[#1f6b58] hover:bg-[#dceee8] font-semibold transition cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
+                <span>Convert to Patient/Visit</span>
+              </button>
+            )}
+
+            {canRevertConversion && (
+              <button
+                type="button"
+                onClick={() => {
+                  const v = contextMenuState.visit
+                  setContextMenuState(null)
+                  setRevertError('')
+                  setRevertConfirmVisit(v)
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 bg-[#e9f3f0] text-[#1f6b58] hover:bg-[#dceee8] font-semibold transition cursor-pointer"
+              >
+                <Undo2 className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
+                <span>Revert to Unregistered</span>
+              </button>
+            )}
+
+            <div className="my-1 border-t border-slate-100" />
+
+            <button
+              type="button"
+              onClick={() => {
+                const v = contextMenuState.visit
+                setContextMenuState(null)
+                deleteVisit(v.id, v.patient_id)
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete</span>
+            </button>
+          </div>
         )
       })()}
 

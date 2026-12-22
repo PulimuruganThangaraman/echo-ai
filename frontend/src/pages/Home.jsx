@@ -6,6 +6,7 @@ import {
   DEMO_USERS,
   getRoleAccounts,
   loginWithCredentials,
+  resolvePostLoginRoute,
   setCurrentUser,
 } from '../api/authService'
 import EchoAILogo from '../components/EchoAILogo'
@@ -58,7 +59,7 @@ function Home() {
     localStorage.setItem('echoai_google_access_token', accessToken)
     sessionStorage.removeItem('echoai_google_oauth_state')
     window.history.replaceState({}, document.title, window.location.pathname)
-    navigate('/dashboard', { replace: true })
+    navigate(resolvePostLoginRoute({ id: 'google_oauth' }), { replace: true })
   }, [navigate])
 
   const handleSelectRole = (roleKey) => {
@@ -122,7 +123,7 @@ function Home() {
         },
         remember,
       )
-      navigate('/dashboard', { replace: true })
+      navigate(resolvePostLoginRoute(authenticatedUser), { replace: true })
     } catch (err) {
       setError(err?.message || 'Incorrect email or password. Please verify your credentials and try again.')
     } finally {

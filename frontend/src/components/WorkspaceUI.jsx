@@ -5,7 +5,7 @@ import AddableSelect from './AddableSelect'
 
 function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = false, className = 'field-control', id }) {
   const [isOpen, setIsOpen] = useState(false)
-  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 220 })
+  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 220, openAbove: false })
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
 
@@ -39,12 +39,15 @@ function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = f
       if (!triggerRef.current) return
       const rect = triggerRef.current.getBoundingClientRect()
       const spaceBelow = window.innerHeight - rect.bottom
-      const estimatedMenuHeight = 240
-      const openAbove = spaceBelow < estimatedMenuHeight && rect.top > spaceBelow
+      const itemCount = (options?.length || 0) + (value ? 1 : 0)
+      const estimatedMenuHeight = Math.min(232, Math.max(48, itemCount * 36 + 10))
+      const openAbove = spaceBelow < estimatedMenuHeight + 8 && rect.top > spaceBelow
       setMenuStyle({
-        top: openAbove ? Math.max(8, rect.top - estimatedMenuHeight - 4) : rect.bottom + 4,
+        top: openAbove ? undefined : rect.bottom + 4,
+        bottom: openAbove ? window.innerHeight - rect.top + 4 : undefined,
         left: rect.left,
         width: rect.width,
+        openAbove,
       })
     }
     updatePosition()
@@ -54,7 +57,7 @@ function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = f
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [isOpen])
+  }, [isOpen, options?.length, value])
 
   return (
     <div className="relative w-full">
@@ -87,7 +90,8 @@ function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = f
             role="listbox"
             style={{
               position: 'fixed',
-              top: `${menuStyle.top}px`,
+              ...(menuStyle.top !== undefined ? { top: `${menuStyle.top}px` } : {}),
+              ...(menuStyle.bottom !== undefined ? { bottom: `${menuStyle.bottom}px` } : {}),
               left: `${menuStyle.left}px`,
               width: `${menuStyle.width}px`,
               zIndex: 9999,

@@ -16,6 +16,7 @@ import {
   Shield,
   Building2,
   CheckCircle2,
+  Receipt,
 } from 'lucide-react'
 import EchoAILogo from './EchoAILogo'
 import { getCurrentUser } from '../api/authService'
@@ -67,6 +68,7 @@ function Sidebar() {
         { path: '/visits', icon: Calendar, label: 'Appointment' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
+        { path: '/billing-insurance', icon: Receipt, label: 'Billing & Insurance' },
       ]
     : [
         { path: '/home', icon: Home, label: 'Home' },
@@ -78,7 +80,39 @@ function Sidebar() {
         { path: '/settings', icon: Settings, label: 'Settings' },
       ]
 
+  const resolveReportParentPath = () => {
+    const isReportRoute =
+      currentPath === '/echo-studies' ||
+      currentPath.startsWith('/adult-echo-report') ||
+      currentPath.startsWith('/pediatric-echo-report') ||
+      currentPath.startsWith('/fetal-echo-report')
+
+    if (!isReportRoute) return null
+
+    const params = new URLSearchParams(location.search || '')
+    const fromSource = String(params.get('from') || location.state?.from || '')
+      .trim()
+      .toLowerCase()
+
+    if (fromSource === 'reports') return '/reports'
+    if (fromSource === 'appointment' || fromSource === 'visits') return '/visits'
+    if (fromSource === 'patients') return '/patients'
+    if (fromSource === 'new-patient') return '/patients/new'
+    if (fromSource === 'home') return '/home'
+    if (fromSource === 'dashboard') return '/dashboard'
+
+    if (currentPath === '/echo-studies' && params.get('visit')) {
+      return '/visits'
+    }
+    return '/reports'
+  }
+
+  const reportParentPath = resolveReportParentPath()
+
   const isItemActive = (itemPath) => {
+    if (reportParentPath) {
+      return itemPath === reportParentPath
+    }
     if (itemPath === '/home') {
       return currentPath === '/home'
     }
@@ -98,7 +132,7 @@ function Sidebar() {
   }
 
   return (
-    <aside className="no-print sticky top-0 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-[#d4e5df] bg-white p-4 font-sans text-slate-700 select-none">
+    <aside className="no-print sticky top-0 z-10 flex h-screen w-60 lg:w-64 shrink-0 flex-col justify-between border-r border-slate-100 bg-white shadow-[6px_0_24px_-8px_rgba(15,23,42,0.18)] p-4 font-sans text-slate-700 select-none">
       {/* Top: Logo + Navigation */}
       <div className="flex min-h-0 flex-1 flex-col space-y-5 overflow-y-auto no-scrollbar">
         <div className="px-2 pt-1">

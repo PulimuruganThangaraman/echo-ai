@@ -172,7 +172,34 @@ const invalidatePatients = () => {
 };
 
 export const patientService = {
-  getPatients: async () => {
+  getPatients: async (params = {}) => {
+    if (params && Object.keys(params).length > 0) {
+      try {
+        const response = await api.get('/patients', { params });
+        return response.data;
+      } catch (error) {
+        console.warn('API /patients filtered error, falling back to local cache:', error.message);
+        const localList = getLocalPatients();
+        if (params.unregistered_only) {
+          const filtered = localList.filter((p) => {
+            const st = String(p.registration_status || 'registered').trim().toLowerCase();
+            const pid = String(p.patient_id || '').trim().toUpperCase();
+            return (st === 'pending' || st === 'unregistered') && (!pid || ['#', 'AUTO', 'PENDING'].includes(pid));
+          });
+          return { success: true, data: filtered };
+        }
+        if (params.registered_only) {
+          const filtered = localList.filter((p) => {
+            const st = String(p.registration_status || 'registered').trim().toLowerCase();
+            const pid = String(p.patient_id || '').trim().toUpperCase();
+            return st !== 'pending' && st !== 'unregistered' && pid && !['#', 'AUTO', 'PENDING'].includes(pid);
+          });
+          return { success: true, data: filtered };
+        }
+        return { success: true, data: localList };
+      }
+    }
+
     if (patientsCache) return patientsCache;
     if (patientsRequest) return patientsRequest;
 
@@ -365,6 +392,9 @@ export const patientService = {
   convertToPatientVisit: async (patientId) => {
     const response = await api.post(`/patients/${patientId}/convert-to-registered`);
     invalidatePatients();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
     return response.data;
   },
 
@@ -375,6 +405,9 @@ export const patientService = {
     };
     const response = await api.post(`/patients/${patientId}/revert-to-unregistered`, {}, { headers });
     invalidatePatients();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
     return response.data;
   },
 
@@ -387,38 +420,42 @@ export const patientService = {
     }
   },
 
-  getAllVisits: async () => {
+  getAllVisits: async (params = {}) => {
     try {
-      const response = await api.get('/visits');
-      if (response.data?.data && Array.isArray(response.data.data)) {
+      const response = await api.get('/visits', { params });
+      if (!params?.registered_only && !params?.unregistered_only && response.data?.data && Array.isArray(response.data.data)) {
         try {
           localStorage.setItem('echoai_all_visits_cache', JSON.stringify(response.data));
         } catch {}
       }
       return response.data;
     } catch {
-      try {
-        const cached = localStorage.getItem('echoai_all_visits_cache');
-        if (cached) return JSON.parse(cached);
-      } catch {}
+      if (!params?.registered_only && !params?.unregistered_only) {
+        try {
+          const cached = localStorage.getItem('echoai_all_visits_cache');
+          if (cached) return JSON.parse(cached);
+        } catch {}
+      }
       return { success: true, data: [] };
     }
   },
 
-  getVisits: async (patientId) => {
+  getVisits: async (patientId, params = {}) => {
     try {
-      const response = await api.get(`/patients/${patientId}/visits`);
-      if (response.data?.data) {
+      const response = await api.get(`/patients/${patientId}/visits`, { params });
+      if (!params?.registered_only && !params?.unregistered_only && response.data?.data) {
         try {
           localStorage.setItem(`echoai_visits_${patientId}`, JSON.stringify(response.data));
         } catch {}
       }
       return response.data;
     } catch {
-      try {
-        const cached = localStorage.getItem(`echoai_visits_${patientId}`);
-        if (cached) return JSON.parse(cached);
-      } catch {}
+      if (!params?.registered_only && !params?.unregistered_only) {
+        try {
+          const cached = localStorage.getItem(`echoai_visits_${patientId}`);
+          if (cached) return JSON.parse(cached);
+        } catch {}
+      }
       return { success: true, data: [] };
     }
   },
