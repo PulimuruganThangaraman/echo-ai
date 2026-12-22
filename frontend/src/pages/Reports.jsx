@@ -10,7 +10,7 @@ import {
   ChevronsRight,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
-import { resolvePatientDisplayId } from '../utils/patientId'
+import { getPatientRegistrationState, resolvePatientDisplayId } from '../utils/patientId'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 
@@ -118,6 +118,8 @@ export default function Reports() {
   const filteredReports = useMemo(() => {
     return scans.filter((scan) => {
       const p = patientMap.get(scan.patient_id) || {}
+      // Reports appear only once the patient is converted (has a real Patient ID, not '#').
+      if (!getPatientRegistrationState(p, scan).isRegistered) return false
       const name = `${p.first_name || ''} ${p.last_name || ''}`.toLowerCase()
       const pid = String(p.patient_id || '').toLowerCase()
       const query = searchQuery.toLowerCase()
