@@ -39,9 +39,9 @@ const usesMomFields = (type) => MOM_FIELD_TYPES.includes(type)
 const momUnitFor = (type) => (type === 'Pediatric Echo' ? 'mm' : 'cm')
 
 const tabsByType = {
-  'Adult Echo': ['Echo details', '2D measurements', 'M-Mode', 'Doppler', 'PISA', 'Aortic Stenosis', 'Impression', 'Preview'],
-  'Pediatric Echo': ['Echo details', 'Biometry', 'Doppler', 'Custom measurements', 'Impression', 'Preview'],
-  'Fetal Echo': ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview'],
+  'Adult Echo': FETAL_LAYOUT_TABS,
+  'Pediatric Echo': FETAL_LAYOUT_TABS,
+  'Fetal Echo': FETAL_LAYOUT_TABS,
 }
 
 function resolveWorkspaceStudyType(rawType, fallback = 'Adult Echo') {
@@ -562,21 +562,19 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
     setData((prev) => {
       const updated = { ...prev }
-      if (scanType === 'Fetal Echo') {
-        echoSections.forEach((section) => {
-          section.fields.forEach((field) => {
-            if (field.type === 'select') {
-              if (field.options?.includes('Absent')) {
-                updated[field.key] = 'Absent'
-              } else if (field.options?.includes('Normal')) {
-                updated[field.key] = 'Normal'
-              } else if (field.options?.length > 0) {
-                updated[field.key] = field.options[0]
-              }
+      echoSectionsFor(scanType).forEach((section) => {
+        section.fields.forEach((field) => {
+          if (field.type === 'select') {
+            if (field.options?.includes('Absent')) {
+              updated[field.key] = 'Absent'
+            } else if (field.options?.includes('Normal')) {
+              updated[field.key] = 'Normal'
+            } else if (field.options?.length > 0) {
+              updated[field.key] = field.options[0]
             }
-          })
+          }
         })
-      }
+      })
       updated.rhythm = 'Normal'
       if (usesMomFields(scanType) && !String(prev.impression || '').trim()) {
         updated.impression = adultNormalImpressionLines.join('\n')
@@ -1291,8 +1289,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </Section>
       )}
 
-      {scanType !== 'Fetal Echo' && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
-      {scanType !== 'Fetal Echo' && activeTab === 'Impression' && (
+      {!usesFetalLayout(scanType) && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
+      {!usesFetalLayout(scanType) && activeTab === 'Impression' && (
         <Impression
           data={data}
           setData={setData}
@@ -2471,6 +2469,7 @@ function FetalFinalImpression({
   onSubmitForSignOff,
   saving = false,
   onScatterNormal,
+  normalImpressionLines = [],
 }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
