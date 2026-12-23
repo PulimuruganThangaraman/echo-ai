@@ -1812,8 +1812,6 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
 def delete_visit(patient_id: int, visit_id: int):
     conn = get_db()
     cursor = conn.cursor()
-    if data.get('visit_date'):
-        _validate_not_past_ist_date(data.get('visit_date'))
 
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
     pname = _patient_display_name(conn, patient_id)
@@ -1858,9 +1856,19 @@ def _map_scan_row(scan_row):
 
 # Scans Endpoints
 @app.get('/api/scans')
-def get_scans():
+def get_scans(registered_only: bool = Query(False)):
     conn = get_db()
-    scans = conn.execute('SELECT * FROM scans ORDER BY id DESC').fetchall()
+    if registered_only:
+        scans = conn.execute(
+            f'''
+            SELECT s.* FROM scans s
+            INNER JOIN patients p ON s.patient_id = p.id
+            WHERE {_REGISTERED_PATIENT_SQL_FILTER}
+            ORDER BY s.id DESC
+            '''
+        ).fetchall()
+    else:
+        scans = conn.execute('SELECT * FROM scans ORDER BY id DESC').fetchall()
     conn.close()
     return {"success": True, "data": [_map_scan_row(s) for s in scans]}
 
@@ -2565,18 +2573,31 @@ def delete_impression_template(template_id: int):
 
 # Clinical Reports Endpoints
 @app.get('/api/clinical-reports')
-def get_reports(patient_id: Optional[int] = Query(None), scan_type: Optional[str] = Query(None)):
+def get_reports(
+    patient_id: Optional[int] = Query(None),
+    scan_type: Optional[str] = Query(None),
+    registered_only: bool = Query(False),
+):
     conn = get_db()
-    query = 'SELECT * FROM clinical_reports WHERE 1=1'
+    if registered_only:
+        query = f'''
+            SELECT cr.* FROM clinical_reports cr
+            INNER JOIN patients p ON cr.patient_id = p.id
+            WHERE {_REGISTERED_PATIENT_SQL_FILTER}
+        '''
+        prefix = 'cr.'
+    else:
+        query = 'SELECT * FROM clinical_reports WHERE 1=1'
+        prefix = ''
     params_list = []
-    
+
     if patient_id is not None:
-        query += ' AND patient_id = ?'
+        query += f' AND {prefix}patient_id = ?'
         params_list.append(patient_id)
     if scan_type is not None:
-        query += ' AND scan_type = ?'
+        query += f' AND {prefix}scan_type = ?'
         params_list.append(scan_type)
-    
+
     reports = conn.execute(query, params_list).fetchall()
     conn.close()
     return {"success": True, "data": [dict(r) for r in reports]}

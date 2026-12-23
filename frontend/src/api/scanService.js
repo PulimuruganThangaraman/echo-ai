@@ -9,8 +9,8 @@ const invalidateDashboardStats = () => {
 };
 
 export const scanService = {
-  getScans: async () => {
-    const response = await api.get('/scans');
+  getScans: async (params = {}) => {
+    const response = await api.get('/scans', { params });
     return response.data;
   },
 

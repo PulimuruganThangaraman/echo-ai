@@ -2040,41 +2040,13 @@ function ReadOnlyField({ label, value }) {
   )
 }
 
-// Adult Echo "Patient Information" tab (MOM 8 Dec): Name, ID, Ref. By, Age, Sex, Date, Indication, Height, Weight.
-function AdultPatientInformation({ patient, visit, data, setData, errors = {}, setErrors }) {
+// Adult / Pediatric Echo "Patient Information" tab: Height (cm), Weight (kg), BSA (m²).
+function AdultPatientInformation({ data, setData, errors = {} }) {
   const inputs = useNonNegativeInput(setData)
-  const name = patient
-    ? [patient.salutation, patient.first_name, patient.middle_name, patient.last_name].filter(Boolean).join(' ')
-    : (data.patientName || '')
-  const visitDate = visit?.visit_date ? new Date(visit.visit_date) : null
-  const dateText = visitDate && !Number.isNaN(visitDate.getTime())
-    ? visitDate.toLocaleDateString('en-GB')
-    : new Date().toLocaleDateString('en-GB')
-  const defaultRefBy = visit?.referral_doctor || patient?.referred_by || ''
 
   return (
     <Section title="Patient Information">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <ReadOnlyField label="Name" value={name} />
-        <ReadOnlyField label="ID" value={patient?.patient_id || data.patientDisplayId} />
-        <Field
-          label="Ref. By"
-          value={data.referredBy ?? defaultRefBy}
-          onChange={(value) => setData((prev) => ({ ...prev, referredBy: value }))}
-        />
-        <ReadOnlyField label="Age" value={formatPatientAge(patient)} />
-        <ReadOnlyField label="Sex" value={patient?.gender} />
-        <ReadOnlyField label="Date" value={dateText} />
-        <Field
-          label="Indication *"
-          value={data.indication}
-          onChange={(value) => {
-            setData((prev) => ({ ...prev, indication: value }))
-            if (value?.trim()) setErrors?.((prev) => ({ ...prev, indication: '' }))
-          }}
-          hasError={Boolean(errors.indication)}
-          error={errors.indication}
-        />
+      <div className="grid gap-3 sm:grid-cols-3">
         {adultBodyFields.map((field) => (
           <label key={field.key} className="field-label">
             <span className="select-none">{field.label} ({field.unit})</span>
