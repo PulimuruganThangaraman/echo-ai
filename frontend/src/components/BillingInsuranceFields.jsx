@@ -1,4 +1,6 @@
 import { FileText, HeartPulse } from 'lucide-react'
+import CustomSelect from './CustomSelect'
+import CustomDatePicker from './CustomDatePicker'
 
 export const PAYMENT_METHODS = ['Cash', 'Card', 'UPI', 'Bank Transfer', 'Insurance']
 
@@ -84,7 +86,7 @@ export default function BillingInsuranceFields({
         </FormField>
 
         <FormField label="Payment Method">
-          <select
+          <CustomSelect
             value={form.payment_method}
             onChange={(e) => updateField('payment_method', e.target.value)}
             className={inputClass()}
@@ -94,7 +96,7 @@ export default function BillingInsuranceFields({
                 {pm}
               </option>
             ))}
-          </select>
+          </CustomSelect>
         </FormField>
 
         <FormField label="Consultant Invoice Number">
@@ -132,8 +134,7 @@ export default function BillingInsuranceFields({
         </FormField>
 
         <FormField label="Policy Start Date">
-          <input
-            type="date"
+          <CustomDatePicker
             value={form.policy_start_date}
             onChange={(e) => updateField('policy_start_date', e.target.value)}
             className={inputClass()}
@@ -141,8 +142,7 @@ export default function BillingInsuranceFields({
         </FormField>
 
         <FormField label="Policy Expiry Date">
-          <input
-            type="date"
+          <CustomDatePicker
             value={form.policy_expiry_date}
             onChange={(e) => updateField('policy_expiry_date', e.target.value)}
             className={inputClass()}

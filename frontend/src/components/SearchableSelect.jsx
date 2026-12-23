@@ -105,8 +105,8 @@ export default function SearchableSelect({
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
-        className={`flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm transition hover:border-teal-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:cursor-not-allowed disabled:bg-slate-100 ${
-          isOpen ? 'border-teal-500 ring-2 ring-teal-500/20' : ''
+        className={`flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 shadow-2xs transition hover:border-slate-300 focus:border-[#0b7a53] focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 ${
+          isOpen ? '!border-[#0b7a53] ring-2 ring-emerald-100' : ''
         }`}
       >
         <span className={`block truncate ${!selectedOption ? 'text-slate-400' : 'font-medium'}`}>
@@ -136,7 +136,7 @@ export default function SearchableSelect({
               <X className="h-3.5 w-3.5" />
             </span>
           )}
-          <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${isOpen ? 'rotate-180 text-teal-600' : ''}`} />
+          <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform duration-150 ${isOpen ? 'rotate-180 text-[#0b7a53]' : ''}`} />
         </div>
       </button>
 
@@ -199,10 +199,10 @@ export default function SearchableSelect({
                   <div
                     key={opt.value}
                     onClick={() => handleSelect(opt.value)}
-                    className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-xs transition-colors ${
+                    className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
                       isSelected
-                        ? 'bg-teal-50 font-semibold text-teal-900'
-                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-[#e9f3f0] font-semibold text-[#1f6b58]'
+                        : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
                     <div className="flex flex-col truncate pr-2">
@@ -225,7 +225,7 @@ export default function SearchableSelect({
                           {opt.badge}
                         </span>
                       )}
-                      {isSelected && <Check className="h-3.5 w-3.5 text-teal-600" />}
+                      {isSelected && <Check className="h-3.5 w-3.5 text-[#0b7a53]" />}
                     </div>
                   </div>
                 )

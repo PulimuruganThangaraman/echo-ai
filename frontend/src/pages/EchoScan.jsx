@@ -3,6 +3,7 @@ import { Save, Trash2, Image, Camera } from 'lucide-react'
 import { scanService } from '../api/scanService'
 import { patientService } from '../api/patientService'
 import SearchableSelect from '../components/SearchableSelect'
+import CustomDatePicker from '../components/CustomDatePicker'
 
 function EchoScan() {
   const [patients, setPatients] = useState([])
@@ -318,9 +319,8 @@ function EchoScan() {
             </div>
             <div>
               <label className="label">LMP</label>
-              <input
-                type="date"
-                className="input"
+              <CustomDatePicker
+                className="h-10 border-slate-300"
                 value={scanData.lmp || ''}
                 onChange={(e) => setScanData({...scanData, lmp: e.target.value})}
               />

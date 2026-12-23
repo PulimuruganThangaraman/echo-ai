@@ -389,8 +389,8 @@ export const patientService = {
     }
   },
 
-  convertToPatientVisit: async (patientId) => {
-    const response = await api.post(`/patients/${patientId}/convert-to-registered`);
+  convertToPatientVisit: async (patientId, payload = {}) => {
+    const response = await api.post(`/patients/${patientId}/convert-to-registered`, payload);
     invalidatePatients();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('echoai_visits_updated'));

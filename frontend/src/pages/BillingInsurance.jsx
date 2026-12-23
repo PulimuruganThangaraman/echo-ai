@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Receipt, Save, Users } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { getCurrentUser } from '../api/authService'
 import SearchableSelect from '../components/SearchableSelect'
+import CustomSelect from '../components/CustomSelect'
 import BillingInsuranceFields, { validateBillingInsurance } from '../components/BillingInsuranceFields'
 import { formatISTDateTime } from '../utils/dateTime'
 import { resolvePatientDisplayId } from '../utils/patientId'
@@ -221,11 +222,11 @@ export default function BillingInsurance() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Appointment / Visit Record
                   </label>
-                  <select
+                  <CustomSelect
                     value={selectedVisitId}
                     onChange={(e) => handleVisitChange(e.target.value)}
                     disabled={patientVisits.length === 0}
-                    className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-100 disabled:text-slate-500"
+                    className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-lg"
                   >
                     {patientVisits.length === 0 ? (
                       <option value="">No visits recorded (Insurance only)</option>
@@ -236,7 +237,7 @@ export default function BillingInsurance() {
                         </option>
                       ))
                     )}
-                  </select>
+                  </CustomSelect>
                 </div>
               )}
             </div>

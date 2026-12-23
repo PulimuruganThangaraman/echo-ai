@@ -31,6 +31,8 @@ import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import AddableSelect from '../components/AddableSelect'
+import CustomSelect from '../components/CustomSelect'
+import CustomDatePicker from '../components/CustomDatePicker'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import Measurements from './Measurements'
 import { getCurrentUser } from '../api/authService'
@@ -811,16 +813,12 @@ function EditPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Date of Birth (Locked)</label>
-                      <div className="relative">
-                        <input
-                          id="field-dob"
-                          type="date"
-                          disabled
-                          className={`${lockedInputClass} pr-10`}
-                          value={formData.dob}
-                        />
-                        <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                      </div>
+                      <CustomDatePicker
+                        id="field-dob"
+                        disabled
+                        className={`h-10 ${lockedInputClass}`}
+                        value={formData.dob}
+                      />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -835,7 +833,7 @@ function EditPatient() {
                       </div>
                       <div>
                         <label className={labelClass}>Unit (Locked)</label>
-                        <select
+                        <CustomSelect
                           disabled
                           className={`${selectClass} bg-slate-100 text-slate-500 cursor-not-allowed`}
                           value={formData.age_unit || 'Years'}
@@ -843,7 +841,7 @@ function EditPatient() {
                           <option value="Years">Years</option>
                           <option value="Months">Months</option>
                           <option value="Days">Days</option>
-                        </select>
+                        </CustomSelect>
                       </div>
                     </div>
                     <div>
@@ -1192,8 +1190,8 @@ function EditPatient() {
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       Scan type
                     </label>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    <CustomSelect
+                      className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
                       value={newVisitInput.scan_type}
                       onChange={(e) => {
                         const nextScanType = e.target.value
@@ -1213,15 +1211,15 @@ function EditPatient() {
                       <option value="Adult Echo">Adult Echo</option>
                       <option value="Fetal Echo">Fetal Echo</option>
                       <option value="Pediatric Echo">Pediatric Echo</option>
-                    </select>
+                    </CustomSelect>
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       Report template
                     </label>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    <CustomSelect
+                      className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
                       value={newVisitInput.report_template_id}
                       onChange={(e) => {
                         const tmplId = e.target.value
@@ -1239,7 +1237,7 @@ function EditPatient() {
                           {template.title || template.name || template.scan_type}
                         </option>
                       ))}
-                    </select>
+                    </CustomSelect>
                   </div>
 
                   <div className="min-w-[220px]">
@@ -1257,22 +1255,24 @@ function EditPatient() {
                       </button> */}
                     </div>
                     <div className="flex gap-1.5">
-                      <select
-                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 transition"
-                        value={newVisitInput.referral_doctor}
-                        onChange={(e) => {
-                          const val = e.target.value
-                          setNewVisitInput((prev) => ({ ...prev, referral_doctor: val }))
-                          setFormData((prev) => ({ ...prev, family_doctor: val }))
-                        }}
-                      >
-                        <option value="">Select</option>
-                        {referralOptions.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex-1 min-w-0">
+                        <CustomSelect
+                          className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
+                          value={newVisitInput.referral_doctor}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setNewVisitInput((prev) => ({ ...prev, referral_doctor: val }))
+                            setFormData((prev) => ({ ...prev, family_doctor: val }))
+                          }}
+                        >
+                          <option value="">Select</option>
+                          {referralOptions.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </CustomSelect>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setIsReferralModalOpen(true)}

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -1378,10 +1378,11 @@ def delete_patient(patient_id: int):
 
 
 @app.post('/api/patients/{patient_id}/convert-to-registered')
-def convert_to_registered_patient(patient_id: str):
+def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(None)):
     conn = get_db()
     cursor = conn.cursor()
     placeholder_ids = {'', '#', 'AUTO', 'PENDING', '01', '001'}
+    payload = data if isinstance(data, dict) else {}
 
     try:
         conn.execute('BEGIN IMMEDIATE')
@@ -1401,8 +1402,9 @@ def convert_to_registered_patient(patient_id: str):
             conn.close()
             raise HTTPException(status_code=404, detail="Patient record not found")
 
-        current_pid = str(existing['patient_id'] or '').strip()
-        existing_status = str(existing['registration_status'] or '').strip().lower()
+        existing_dict = dict(existing)
+        current_pid = str(existing_dict.get('patient_id') or '').strip()
+        existing_status = str(existing_dict.get('registration_status') or '').strip().lower()
         if existing_status != 'pending' and current_pid.upper() not in placeholder_ids:
             conn.rollback()
             conn.close()
@@ -1412,21 +1414,139 @@ def convert_to_registered_patient(patient_id: str):
             )
 
         new_patient_id, seq_num, _, prefix, _ = _compute_next_patient_id(conn)
+        requested_pid = str(payload.get('patient_id') or '').strip()
+        if requested_pid and requested_pid.upper() not in placeholder_ids:
+            conflict = conn.execute(
+                'SELECT 1 FROM patients WHERE UPPER(patient_id) = UPPER(?) AND id != ?',
+                (requested_pid, existing_dict['id']),
+            ).fetchone()
+            if not conflict:
+                new_patient_id = requested_pid
+
+        # Merge optional registration fields while preserving existing values if omitted
+        def pick(key, fallback_key=None):
+            val = payload.get(key)
+            if val is None and fallback_key:
+                val = payload.get(fallback_key)
+            if val is not None:
+                return val
+            return existing_dict.get(key)
+
         cursor.execute(
-            "UPDATE patients SET patient_id = ?, registration_status = 'registered', converted_from_pending = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (new_patient_id, existing['id']),
+            '''
+            UPDATE patients SET
+                patient_id = ?,
+                registration_status = 'registered',
+                converted_from_pending = 1,
+                salutation = ?,
+                first_name = ?,
+                last_name = ?,
+                gender = ?,
+                dob = ?,
+                age = ?,
+                age_unit = ?,
+                blood_group = ?,
+                marital_status = ?,
+                ethnic_origin = ?,
+                occupation = ?,
+                mobile = ?,
+                phone1 = ?,
+                phone2 = ?,
+                email = ?,
+                emergency_contact_relation = ?,
+                street = ?,
+                address = ?,
+                address_line_2 = ?,
+                area = ?,
+                city = ?,
+                district_city = ?,
+                state = ?,
+                pincode = ?,
+                zip_code = ?,
+                country = ?,
+                allergies = ?,
+                current_medicines = ?,
+                chronic_conditions = ?,
+                family_doctor = ?,
+                referred_by = ?,
+                insurance_provider = ?,
+                policy_number = ?,
+                policy_start_date = ?,
+                policy_expiry_date = ?,
+                policy_validity = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            ''',
+            (
+                new_patient_id,
+                pick('salutation'),
+                pick('first_name'),
+                pick('last_name'),
+                pick('gender'),
+                pick('dob'),
+                pick('age'),
+                pick('age_unit') or 'Years',
+                pick('blood_group'),
+                pick('marital_status'),
+                pick('ethnic_origin'),
+                pick('occupation'),
+                pick('mobile', 'phone1'),
+                pick('phone1', 'mobile'),
+                pick('phone2'),
+                pick('email'),
+                pick('emergency_contact_relation'),
+                pick('street', 'address'),
+                pick('address', 'street'),
+                pick('address_line_2', 'area'),
+                pick('area', 'address_line_2'),
+                pick('city', 'district_city'),
+                pick('district_city', 'city'),
+                pick('state'),
+                pick('pincode', 'zip_code'),
+                pick('zip_code', 'pincode'),
+                pick('country') or 'India',
+                pick('allergies'),
+                pick('current_medicines'),
+                pick('chronic_conditions'),
+                pick('family_doctor', 'referred_by'),
+                pick('referred_by', 'family_doctor'),
+                pick('insurance_provider'),
+                pick('policy_number'),
+                pick('policy_start_date'),
+                pick('policy_expiry_date'),
+                pick('policy_validity'),
+                existing_dict['id'],
+            ),
         )
+
+        # Update billing fields on the linked visit if provided, without altering S.No or appointment details
+        visit_id = payload.get('visit_id')
+        if visit_id is not None and str(visit_id).strip().isdigit():
+            v_updates = []
+            v_params = []
+            for b_key in ('total_fee', 'final_fee', 'payment_method', 'invoice_number'):
+                if b_key in payload and payload.get(b_key) is not None and payload.get(b_key) != '':
+                    v_updates.append(f'{b_key} = ?')
+                    v_params.append(payload.get(b_key))
+            if v_updates:
+                v_updates.append('updated_at = CURRENT_TIMESTAMP')
+                v_params.extend([int(visit_id), existing_dict['id']])
+                cursor.execute(
+                    f"UPDATE visits SET {', '.join(v_updates)} WHERE id = ? AND patient_id = ?",
+                    v_params,
+                )
+
         cursor.execute(
             '''
             INSERT INTO audit_logs (
                 entity_type, entity_id, action, field_name, old_value, new_value, performed_by, role
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ''',
-            ('patient', str(existing['id']), 'convert_to_registered', 'patient_id', current_pid or '#', new_patient_id, 'Front Desk / Staff', 'front_desk'),
+            ('patient', str(existing_dict['id']), 'convert_to_registered', 'patient_id', current_pid or '#', new_patient_id, payload.get('performed_by') or 'Front Desk / Staff', payload.get('role') or 'front_desk'),
         )
         cursor.execute(
             "UPDATE scans SET patient_display_id = ? WHERE patient_id = ? AND (patient_display_id IS NULL OR UPPER(TRIM(patient_display_id)) IN ('', '#', 'AUTO', 'PENDING', '01', '001'))",
-            (new_patient_id, existing['id']),
+            (new_patient_id, existing_dict['id']),
         )
 
         setting = conn.execute('SELECT next_number FROM settings WHERE id = 1').fetchone()
@@ -1440,7 +1560,7 @@ def convert_to_registered_patient(patient_id: str):
                 conn.execute('UPDATE settings SET next_number = ? WHERE id = 1', (next_val,))
 
         conn.commit()
-        updated = conn.execute('SELECT * FROM patients WHERE id = ?', (existing['id'],)).fetchone()
+        updated = conn.execute('SELECT * FROM patients WHERE id = ?', (existing_dict['id'],)).fetchone()
         conn.close()
         return {"success": True, "data": _map_patient_row(updated)}
     except HTTPException:

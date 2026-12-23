@@ -24,6 +24,9 @@ import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import AddableSelect from '../components/AddableSelect'
+import CustomSelect from '../components/CustomSelect'
+import CustomDatePicker from '../components/CustomDatePicker'
+import { getISTTodayDateStr } from '../utils/dateTime'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
@@ -884,10 +887,11 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Date of Birth *</label>
-                      <input
+                      <CustomDatePicker
                         id="field-dob"
-                        type="date"
-                        className={getInputClass('dob')}
+                        max={getISTTodayDateStr()}
+                        error={formErrors.dob}
+                        className={`h-10 ${getInputClass('dob')}`}
                         value={formData.dob}
                         onChange={(e) => handleDobChange(e.target.value)}
                       />
@@ -902,7 +906,7 @@ function NewPatient() {
                       </div>
                       <div>
                         <label className={labelClass}>Unit</label>
-                        <select
+                        <CustomSelect
                           className={selectClass}
                           value={formData.age_unit || 'Years'}
                           onChange={(e) => {
@@ -915,7 +919,7 @@ function NewPatient() {
                           <option value="Years">Years</option>
                           <option value="Months">Months</option>
                           <option value="Days">Days</option>
-                        </select>
+                        </CustomSelect>
                       </div>
                     </div>
                     <div>
@@ -946,7 +950,7 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Marital Status</label>
-                      <select
+                      <CustomSelect
                         className={selectClass}
                         value={formData.marital_status}
                         onChange={(e) => updateFormField('marital_status', e.target.value)}
@@ -960,11 +964,11 @@ function NewPatient() {
                         {formData.marital_status && !maritalStatuses.includes(formData.marital_status) && (
                           <option value={formData.marital_status}>{formData.marital_status}</option>
                         )}
-                      </select>
+                      </CustomSelect>
                     </div>
                     <div>
                       <label className={labelClass}>Ethnic Origin</label>
-                      <select
+                      <CustomSelect
                         className={selectClass}
                         value={formData.ethnic_origin || 'Indian'}
                         onChange={(e) => updateFormField('ethnic_origin', e.target.value)}
@@ -974,7 +978,7 @@ function NewPatient() {
                             {origin}
                           </option>
                         ))}
-                      </select>
+                      </CustomSelect>
                     </div>
                   </div>
                 </div>
@@ -1252,8 +1256,8 @@ function NewPatient() {
                         </span>
                       )} */}
                     </div>
-                    <select
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    <CustomSelect
+                      className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
                       value={newVisitInput.scan_type}
                       onChange={(e) => {
                         const nextScanType = e.target.value
@@ -1268,7 +1272,7 @@ function NewPatient() {
                       <option value="Adult Echo">Adult Echo</option>
                       <option value="Fetal Echo">Fetal Echo</option>
                       <option value="Pediatric Echo">Pediatric Echo</option>
-                    </select>
+                    </CustomSelect>
                   </div>
 
                   {!currentUser.isFrontDesk && (
@@ -1278,8 +1282,8 @@ function NewPatient() {
                           Report template
                         </label>
                       </div>
-                      <select
-                        className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                      <CustomSelect
+                        className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
                         value={newVisitInput.report_template_id}
                         onChange={(e) => {
                           setNewVisitInput((prev) => ({
@@ -1292,7 +1296,7 @@ function NewPatient() {
                         <option value="Adult Echo">Adult Echo</option>
                         <option value="Fetal Echo">Fetal Echo</option>
                         <option value="Pediatric Echo">Pediatric Echo</option>
-                      </select>
+                      </CustomSelect>
                     </div>
                   )}
 
@@ -1311,32 +1315,35 @@ function NewPatient() {
                       </button> */}
                     </div>
                     <div className="flex gap-1.5">
-                      <select
-                        id="field-referral_doctor"
-                        className={`w-full h-10 px-3 text-sm rounded-lg outline-none transition ${
-                          formErrors.referral_doctor
-                            ? 'border border-red-500 ring-1 ring-red-500 bg-red-50/10 focus:ring-2 focus:ring-red-200 focus:border-red-500'
-                            : 'bg-white border border-slate-300 hover:border-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100'
-                        }`}
-                        value={newVisitInput.referral_doctor}
-                        onChange={(e) => {
-                          const val = e.target.value
-                          setNewVisitInput((prev) => ({ ...prev, referral_doctor: val }))
-                          setFormData((prev) => ({ ...prev, family_doctor: val }))
-                          if (val.trim()) {
-                            clearFieldError('referral_doctor')
-                          } else if (hasSubmitted || visitAddAttempted) {
-                            setFormErrors((prev) => ({ ...prev, referral_doctor: 'Referral Doctor / Institute is required' }))
-                          }
-                        }}
-                      >
-                        <option value="">Select</option>
-                        {referralOptions.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex-1 min-w-0">
+                        <CustomSelect
+                          id="field-referral_doctor"
+                          error={formErrors.referral_doctor}
+                          className={`w-full h-10 px-3 text-sm rounded-lg ${
+                            formErrors.referral_doctor
+                              ? 'border border-red-500 ring-1 ring-red-500 bg-red-50/10'
+                              : 'bg-white border border-slate-200'
+                          }`}
+                          value={newVisitInput.referral_doctor}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setNewVisitInput((prev) => ({ ...prev, referral_doctor: val }))
+                            setFormData((prev) => ({ ...prev, family_doctor: val }))
+                            if (val.trim()) {
+                              clearFieldError('referral_doctor')
+                            } else if (hasSubmitted || visitAddAttempted) {
+                              setFormErrors((prev) => ({ ...prev, referral_doctor: 'Referral Doctor / Institute is required' }))
+                            }
+                          }}
+                        >
+                          <option value="">Select</option>
+                          {referralOptions.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </CustomSelect>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setIsReferralModalOpen(true)}

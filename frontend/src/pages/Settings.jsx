@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import CustomSelect from '../components/CustomSelect'
 import { useSearchParams } from 'react-router-dom'
 import { Eye, Plus, Save, Trash2, Upload } from 'lucide-react'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
@@ -586,15 +587,15 @@ function ReportConfig({ data, setData }) {
                     />
                   </td>
                   <td>
-                    <select
-                      className="field-control"
+                    <CustomSelect
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
                       value={row.font}
                       onChange={(e) => update(index, 'font', e.target.value)}
                     >
                       {['Arial', 'Calibri', 'Times New Roman'].map((v) => (
                         <option key={v}>{v}</option>
                       ))}
-                    </select>
+                    </CustomSelect>
                   </td>
                   <td>
                     <input
@@ -613,15 +614,15 @@ function ReportConfig({ data, setData }) {
                     </td>
                   ))}
                   <td>
-                    <select
-                      className="field-control"
+                    <CustomSelect
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
                       value={row.align}
                       onChange={(e) => update(index, 'align', e.target.value)}
                     >
                       {['Left', 'Center', 'Right'].map((v) => (
                         <option key={v}>{v}</option>
                       ))}
-                    </select>
+                    </CustomSelect>
                   </td>
                   <td>
                     <input

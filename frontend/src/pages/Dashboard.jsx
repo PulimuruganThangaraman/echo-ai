@@ -1,5 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
+import CustomSelect from '../components/CustomSelect'
+import CustomDatePicker from '../components/CustomDatePicker'
 import {
   Activity,
   Baby,
@@ -440,17 +442,18 @@ export default function Dashboard() {
             </div>
 
             {/* Scan Type Dropdown */}
-            <select
+            <CustomSelect
               aria-label="Filter by scan type"
               value={selectedScanType}
               onChange={(e) => setSelectedScanType(e.target.value)}
-              className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs outline-none transition hover:bg-slate-50 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/20 cursor-pointer"
+              minWidth={150}
+              className="h-9 min-w-[140px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800"
             >
               <option value="All">All Scans</option>
               <option value="Adult Echo">Adult Echo</option>
               <option value="Fetal Echo">Fetal Echo</option>
               <option value="Pediatric Echo">Pediatric Echo</option>
-            </select>
+            </CustomSelect>
 
             {/* Datewise Filter Button */}
             <div className="relative">
@@ -523,20 +526,18 @@ export default function Dashboard() {
                     <div className="border-t border-slate-100 p-2 space-y-2 bg-slate-50 rounded-xl mt-1">
                       <div>
                         <label className="text-[10px] font-semibold text-slate-500">From Date</label>
-                        <input
-                          type="date"
+                        <CustomDatePicker
                           value={customStartDate}
                           onChange={(e) => setCustomStartDate(e.target.value)}
-                          className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                          className="h-8 rounded-lg border-slate-300 px-2 text-xs"
                         />
                       </div>
                       <div>
                         <label className="text-[10px] font-semibold text-slate-500">To Date</label>
-                        <input
-                          type="date"
+                        <CustomDatePicker
                           value={customEndDate}
                           onChange={(e) => setCustomEndDate(e.target.value)}
-                          className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                          className="h-8 rounded-lg border-slate-300 px-2 text-xs"
                         />
                       </div>
                       <button

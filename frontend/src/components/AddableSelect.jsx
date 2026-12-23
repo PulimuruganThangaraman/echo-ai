@@ -258,12 +258,12 @@ export default function AddableSelect({
                           }}
                           className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition cursor-pointer ${
                             isSelected
-                              ? 'bg-teal-50 font-semibold text-teal-800'
+                              ? 'bg-[#e9f3f0] font-semibold text-[#1f6b58]'
                               : 'text-slate-700 hover:bg-slate-50'
                           }`}
                         >
                           <span className="truncate">{option}</span>
-                          {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-teal-600" />}
+                          {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[#0b7a53]" />}
                         </button>
                       )
                     })

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, FileDown, FileText, L
 import { useSearchParams } from 'react-router-dom'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import SearchableSelect from '../components/SearchableSelect'
+import CustomSelect from '../components/CustomSelect'
 import FetalEchoTemplateReport from '../components/FetalEchoTemplateReport'
 import ReportImagesTab from '../components/ReportImagesTab'
 import IcdCommentsInput from '../components/IcdCommentsInput'
@@ -1109,8 +1110,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           </label>
           <label className="field-label">
             <span className="select-none">Visit</span>
-            <select
-              className="field-control"
+            <CustomSelect
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
               value={visitId}
               onChange={(e) => {
                 const newVisitId = e.target.value
@@ -1127,7 +1128,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
                   {visit.visit_date ? new Date(visit.visit_date).toLocaleString() : visit.id}
                 </option>
               ))}
-            </select>
+            </CustomSelect>
           </label>
           <Field
             label="Report title *"
@@ -1650,9 +1651,9 @@ function CustomMeasurements({ data, setData }) {
           <div key={index} className="grid gap-2 md:grid-cols-[1fr_1fr_140px_1fr_auto]">
             <input className="field-control" placeholder="Measurement name" value={row.name} onChange={(e) => update(index, 'name', e.target.value)} />
             <input className="field-control" placeholder="Value" value={row.value} onChange={(e) => update(index, 'value', e.target.value)} />
-            <select className="field-control" value={row.unit} onChange={(e) => update(index, 'unit', e.target.value)}>
+            <CustomSelect className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" value={row.unit} onChange={(e) => update(index, 'unit', e.target.value)}>
               {['mm', 'cm', 'm/s', 'cm/s', 'mmHg', '%', 'ms'].map((unit) => <option key={unit}>{unit}</option>)}
-            </select>
+            </CustomSelect>
             <input className="field-control" placeholder="Z-score / comment" value={row.comment || ''} onChange={(e) => update(index, 'comment', e.target.value)} />
             <button className="secondary-button" onClick={() => setData({ ...data, customMeasurements: rows.filter((_, i) => i !== index) })}>
               <Trash2 className="h-4 w-4" />
@@ -2128,15 +2129,15 @@ function AdultPulsedDoppler({ data, setData, errors = {} }) {
                 <tr key={site.prefix} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
                   <td className="py-2 px-3 font-semibold text-slate-800">{site.label}</td>
                   <td className="py-2 px-2">
-                    <select
-                      className="field-control text-xs py-1"
+                    <CustomSelect
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                       value={selected.suffix}
                       onChange={(e) => inputs.update(paramKey, e.target.value)}
                     >
                       {columns.map((col) => (
                         <option key={col.suffix} value={col.suffix}>{col.label}</option>
                       ))}
-                    </select>
+                    </CustomSelect>
                   </td>
                   <td className="py-2 px-2">
                     <div className="flex items-center gap-2">

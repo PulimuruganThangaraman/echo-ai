@@ -13,6 +13,7 @@ import { patientService } from '../api/patientService'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
+import CustomSelect from '../components/CustomSelect'
 
 export default function Reports() {
   const navigate = useNavigate()
@@ -237,8 +238,8 @@ export default function Reports() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <select
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
+            <CustomSelect
+              className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
               value={selectedScanType}
               onChange={(e) => setSelectedScanType(e.target.value)}
             >
@@ -246,10 +247,10 @@ export default function Reports() {
               <option value="Fetal Echo">Fetal Echo</option>
               <option value="Pediatric Echo">Pediatric Echo</option>
               <option value="Adult Echo">Adult Echo</option>
-            </select>
+            </CustomSelect>
 
-            <select
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
+            <CustomSelect
+              className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
             >
@@ -258,7 +259,7 @@ export default function Reports() {
               <option value="In Progress">In Progress</option>
               <option value="Pending Sign-off">Pending Sign-off</option>
               <option value="Completed">Completed</option>
-            </select>
+            </CustomSelect>
           </div>
         </div>
 
@@ -373,18 +374,19 @@ export default function Reports() {
             </div>
             <div className="flex items-center gap-1.5 border-l border-slate-200 pl-3">
               <span className="text-slate-500">Rows:</span>
-              <select
+              <CustomSelect
                 value={pageSize}
                 onChange={(e) => {
                   setPageSize(Number(e.target.value))
                   setCurrentPage(1)
                 }}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-teal-500"
+                minWidth={72}
+                className="h-8 w-[68px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
               >
                 <option value={10}>10</option>
                 <option value={20}>20</option>
                 <option value={50}>50</option>
-              </select>
+              </CustomSelect>
             </div>
           </div>
 

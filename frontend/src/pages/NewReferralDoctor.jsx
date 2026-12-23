@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Save, X, Building2, User } from 'lucide-react'
 import { referralDoctorService } from '../api/referralDoctorService'
 import AddableSelect from '../components/AddableSelect'
+import CustomSelect from '../components/CustomSelect'
 
 function NewReferralDoctor() {
   const navigate = useNavigate()
@@ -78,8 +79,8 @@ function NewReferralDoctor() {
                 <>
                   <div>
                     <label className="label">Salutation</label>
-                    <select
-                      className="input"
+                    <CustomSelect
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
                       value={formData.salutation}
                       onChange={(e) => setFormData({...formData, salutation: e.target.value})}
                     >
@@ -88,7 +89,7 @@ function NewReferralDoctor() {
                       <option value="Mr.">Mr.</option>
                       <option value="Mrs.">Mrs.</option>
                       <option value="Ms.">Ms.</option>
-                    </select>
+                    </CustomSelect>
                   </div>
 
                   <div>

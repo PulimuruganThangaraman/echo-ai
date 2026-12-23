@@ -30,10 +30,32 @@ function isTriggerClippedByAncestors(triggerEl, rect, viewportHeight, viewportWi
   return false
 }
 
+function getAncestorVerticalBounds(triggerEl, viewportHeight, margin) {
+  let top = margin
+  let bottom = viewportHeight - margin
+  if (!triggerEl) return { top, bottom }
+  let parent = triggerEl.parentElement
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    try {
+      const style = window.getComputedStyle(parent)
+      const overflowY = style.overflowY
+      if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden') {
+        const pRect = parent.getBoundingClientRect()
+        top = Math.max(top, pRect.top + 4)
+        bottom = Math.min(bottom, pRect.bottom - 4)
+      }
+    } catch {
+      break
+    }
+    parent = parent.parentElement
+  }
+  return { top, bottom }
+}
+
 /**
- * Pure downward-only positioning calculation for floating dropdown menus.
- * Always opens directly below the trigger input and clamps maxHeight to
- * available space below so the menu scrolls internally when space is limited.
+ * Positioning calculation for floating dropdown menus.
+ * Opens directly below the trigger input when sufficient space is available;
+ * flips upward when space below is tight and more space is available above.
  */
 export function computeDropdownPosition({
   rect,
@@ -43,9 +65,19 @@ export function computeDropdownPosition({
   minWidth = 0,
   gap = 4,
   margin = 8,
+  boundaryTop = margin,
+  boundaryBottom = viewportHeight - margin,
+  placement = 'auto',
 }) {
-  const spaceBelow = Math.max(0, viewportHeight - rect.bottom - gap - margin)
-  const maxHeight = Math.max(60, Math.min(maxMenuHeight, spaceBelow))
+  const effectiveTop = Math.max(margin, boundaryTop)
+  const effectiveBottom = Math.min(viewportHeight - margin, boundaryBottom)
+  const spaceBelow = Math.max(0, effectiveBottom - rect.bottom - gap)
+  const spaceAbove = Math.max(0, rect.top - effectiveTop - gap)
+
+  const openUpward =
+    placement !== 'bottom' &&
+    spaceBelow < Math.min(maxMenuHeight, 160) &&
+    spaceAbove > spaceBelow
 
   const width = Math.max(rect.width, minWidth)
   const clampedLeft = Math.max(
@@ -53,11 +85,24 @@ export function computeDropdownPosition({
     Math.min(rect.left, Math.max(margin, viewportWidth - width - margin)),
   )
 
+  if (openUpward) {
+    return {
+      placement: 'top',
+      top: undefined,
+      bottom: Math.round(viewportHeight - rect.top + gap),
+      left: Math.round(clampedLeft),
+      width: Math.round(width),
+      maxHeight: Math.round(Math.max(80, Math.min(maxMenuHeight, spaceAbove))),
+    }
+  }
+
   return {
+    placement: 'bottom',
     top: Math.round(rect.bottom + gap),
+    bottom: undefined,
     left: Math.round(clampedLeft),
     width: Math.round(width),
-    maxHeight: Math.round(maxHeight),
+    maxHeight: Math.round(Math.max(80, Math.min(maxMenuHeight, spaceBelow))),
   }
 }
 
@@ -69,6 +114,7 @@ export function useDropdownPosition({
   maxMenuHeight = 240,
   minWidth = 0,
   gap = 4,
+  placement = 'auto',
 }) {
   const [menuStyle, setMenuStyle] = useState({
     top: 0,
@@ -88,6 +134,7 @@ export function useDropdownPosition({
       onCloseRef.current?.()
       return false
     }
+    const bounds = getAncestorVerticalBounds(triggerEl, window.innerHeight, 8)
     const next = computeDropdownPosition({
       rect,
       viewportHeight: window.innerHeight,
@@ -95,10 +142,15 @@ export function useDropdownPosition({
       maxMenuHeight,
       minWidth,
       gap,
+      boundaryTop: bounds.top,
+      boundaryBottom: bounds.bottom,
+      placement,
     })
     setMenuStyle((prev) => {
       if (
+        prev.placement === next.placement &&
         prev.top === next.top &&
+        prev.bottom === next.bottom &&
         prev.left === next.left &&
         prev.width === next.width &&
         prev.maxHeight === next.maxHeight
@@ -108,7 +160,7 @@ export function useDropdownPosition({
       return next
     })
     return true
-  }, [triggerRef, maxMenuHeight, minWidth, gap])
+  }, [triggerRef, maxMenuHeight, minWidth, gap, placement])
 
   useLayoutEffect(() => {
     if (!isOpen) return undefined

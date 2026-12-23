@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import CustomSelect from '../components/CustomSelect'
+import CustomDatePicker from '../components/CustomDatePicker'
 import {
   BarChart3,
   ClipboardList,
@@ -158,9 +160,9 @@ function AdvancedQuery() {
       <Panel className="min-w-0">
         <div className="grid gap-4 p-4">
           <Field label="Save as query name">
-            <select className="field-control">
+            <CustomSelect className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
               <option>Select</option>
-            </select>
+            </CustomSelect>
           </Field>
           <Panel title="Select columns to print">
             <div className="max-h-44 overflow-auto rounded-lg border border-slate-200 bg-white p-2">
@@ -196,9 +198,9 @@ function RuleOfThreeQuery() {
             <DateField label="From Date" defaultValue={today} />
             <DateField label="To Date" defaultValue={today} />
             <Field label="Template name" className="sm:col-span-2">
-              <select className="field-control">
+              <CustomSelect className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
                 <option>Select</option>
-              </select>
+              </CustomSelect>
             </Field>
           </div>
           <Panel title="Template">
@@ -384,11 +386,16 @@ function TextAreaField({ label, rows = 3 }) {
 }
 
 function DateField({ label, defaultValue, withCheckbox = false }) {
+  const [val, setVal] = useState(defaultValue || '')
   return (
     <Field label={label}>
       <div className="flex items-center gap-2">
         {withCheckbox ? <input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-teal-600" /> : null}
-        <input type="date" defaultValue={defaultValue} className="field-control" />
+        <CustomDatePicker
+          value={val}
+          onChange={(e) => setVal(e.target.value)}
+          className="h-10 border-slate-300"
+        />
       </div>
     </Field>
   )
@@ -397,11 +404,11 @@ function DateField({ label, defaultValue, withCheckbox = false }) {
 function SelectField({ label, options }) {
   return (
     <Field label={label}>
-      <select className="field-control">
+      <CustomSelect className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
         {options.map((option) => (
           <option key={option}>{option}</option>
         ))}
-      </select>
+      </CustomSelect>
     </Field>
   )
 }

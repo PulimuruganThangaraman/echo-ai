@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
+import CustomSelect from '../components/CustomSelect'
 
 // Helper to extract physiological measurements from either structured report or text findings
 function getScanMeasurements(scan) {
@@ -232,8 +233,8 @@ export default function Measurements({ patientId = null, patientRecord = null, e
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <select
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
+            <CustomSelect
+              className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
               value={selectedScanType}
               onChange={(e) => setSelectedScanType(e.target.value)}
             >
@@ -241,7 +242,7 @@ export default function Measurements({ patientId = null, patientRecord = null, e
               <option value="Adult Echo">Adult Echo</option>
               <option value="Pediatric Echo">Pediatric Echo</option>
               <option value="Fetal Echo">Fetal Echo</option>
-            </select>
+            </CustomSelect>
           </div>
         </div>
       ) : (
@@ -254,8 +255,8 @@ export default function Measurements({ patientId = null, patientRecord = null, e
               2D Dimensions, M-Mode &amp; Functional metrics, Z-Scores, and Doppler hemodynamics for this patient.
             </p>
           </div>
-          <select
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-500"
+          <CustomSelect
+            className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
             value={selectedScanType}
             onChange={(e) => setSelectedScanType(e.target.value)}
           >
@@ -263,7 +264,7 @@ export default function Measurements({ patientId = null, patientRecord = null, e
             <option value="Adult Echo">Adult Echo</option>
             <option value="Pediatric Echo">Pediatric Echo</option>
             <option value="Fetal Echo">Fetal Echo</option>
-          </select>
+          </CustomSelect>
         </div>
       )}
 
@@ -526,18 +527,19 @@ export default function Measurements({ patientId = null, patientRecord = null, e
             </div>
             <div className="flex items-center gap-1.5 border-l border-slate-200 pl-3">
               <span className="text-slate-500">Rows:</span>
-              <select
+              <CustomSelect
                 value={pageSize}
                 onChange={(e) => {
                   setPageSize(Number(e.target.value))
                   setCurrentPage(1)
                 }}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-teal-500"
+                minWidth={72}
+                className="h-8 w-[68px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
               >
                 <option value={10}>10</option>
                 <option value={20}>20</option>
                 <option value={50}>50</option>
-              </select>
+              </CustomSelect>
             </div>
           </div>
 

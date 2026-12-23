@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import PatientVisitScheduler from './PatientVisitScheduler'
+import CustomSelect from './CustomSelect'
 
 /**
  * Previous Doctor / Clinical role Visits & Appointments view.
@@ -115,18 +116,19 @@ export default function DoctorVisitsView({
               >
                 Filter:
               </label>
-              <select
+              <CustomSelect
                 id="visits-filter-select"
                 value={activeFilter}
                 onChange={(e) => handleFilterClick(e.target.value)}
-                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 cursor-pointer"
+                minWidth={210}
+                className="h-9 min-w-[200px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
               >
                 {filterTabs.map((tab) => (
                   <option key={tab.key} value={tab.key}>
                     {tab.label} ({tab.count})
                   </option>
                 ))}
-              </select>
+              </CustomSelect>
             </div>
           </div>
         </div>

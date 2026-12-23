@@ -20,6 +20,7 @@ import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import { formatPatientAge } from '../data/locationData'
+import CustomSelect from '../components/CustomSelect'
 
 const PAGE_SIZE = 10
 const standardDisciplines = ['Adult Echo', 'Fetal Echo', 'Pediatric Echo']
@@ -209,19 +210,20 @@ export default function Patients() {
           <div className="flex items-center gap-2.5">
             {/* Discipline Select */}
             <div className="relative">
-              <Filter className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <select
+              <Filter className="pointer-events-none absolute left-3 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <CustomSelect
                 aria-label="Discipline filter"
                 value={discipline}
                 onChange={(e) => setDiscipline(e.target.value)}
-                className="h-9 rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-xs font-semibold text-slate-700 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10 cursor-pointer"
+                minWidth={170}
+                className="h-9 min-w-[165px] rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs font-semibold text-slate-700"
               >
                 {disciplineOptions.map((opt) => (
                   <option key={opt} value={opt}>
                     {opt}
                   </option>
                 ))}
-              </select>
+              </CustomSelect>
             </div>
 
             {/* New Patient Intake Shortcut Button */}

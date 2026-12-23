@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import CustomSelect from '../components/CustomSelect'
 import {
   User,
   Mail,
@@ -1318,14 +1319,14 @@ export default function Profile() {
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Avatar Display Style
                 </label>
-                <select
+                <CustomSelect
                   value={formData.avatarType}
                   onChange={(e) => handleInputChange('avatarType', e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 font-semibold focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-100 transition"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 font-semibold"
                 >
                   <option value="photo">Professional Studio Portrait Photo</option>
                   <option value="initials">Monogram Initials Badge</option>
-                </select>
+                </CustomSelect>
               </div>
 
               {/* Clinical Bio */}

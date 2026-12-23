@@ -49,6 +49,7 @@ import { getCurrentUser } from '../api/authService'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import PatientDetailsModal from '../components/PatientDetailsModal'
 import BookAppointmentModal from '../components/BookAppointmentModal'
+import ConvertToPatientModal from '../components/ConvertToPatientModal'
 import DoctorVisitsView from '../components/DoctorVisitsView'
 import PatientVisitScheduler from '../components/PatientVisitScheduler'
 import SearchableSelect from '../components/SearchableSelect'
@@ -88,6 +89,7 @@ export default function Visits() {
   })
   const [contextMenuState, setContextMenuState] = useState(null)
   const [convertConfirmVisit, setConvertConfirmVisit] = useState(null)
+  const [convertModalVisit, setConvertModalVisit] = useState(null)
   const [convertingPatient, setConvertingPatient] = useState(false)
   const [convertError, setConvertError] = useState('')
   const [revertConfirmVisit, setRevertConfirmVisit] = useState(null)
@@ -154,9 +156,9 @@ export default function Visits() {
   // Keep activeFilter in sync with URL filter param
   useEffect(() => {
     const f = searchParams.get('filter') || searchParams.get('scanType') || searchParams.get('type')
-    setActiveFilter(f || defaultFilterKey)
+    setActiveFilter(f || (patientParam ? 'all' : defaultFilterKey))
     setCurrentPage(1)
-  }, [searchParams, defaultFilterKey])
+  }, [searchParams, defaultFilterKey, patientParam])
 
   const handleFilterClick = (filterKey) => {
     setActiveFilter(filterKey)
@@ -1058,7 +1060,24 @@ export default function Visits() {
           }}
         />
 
-        <ReferralDoctorModal
+        <ConvertToPatientModal
+        open={Boolean(convertModalVisit)}
+        visitRecord={convertModalVisit}
+        referralOptions={referralOptions}
+        currentUser={currentUser}
+        onClose={() => setConvertModalVisit(null)}
+        onConverted={async (convertedPatient) => {
+          const assignedId = convertedPatient?.patient_id || ''
+          await refreshDirectoryData()
+          setStatus(
+            assignedId
+              ? `Converted to registered patient (${assignedId}) successfully.`
+              : 'Converted to registered patient successfully.'
+          )
+        }}
+      />
+
+      <ReferralDoctorModal
           open={referralOpen}
           onClose={() => setReferralOpen(false)}
           onSaved={loadReferralDoctors}
@@ -1080,8 +1099,34 @@ export default function Visits() {
     )
   }
 
+  useEffect(() => {
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
   return (
     <div className="w-full space-y-4">
+      {status && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 shadow-2xs"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>{status}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStatus('')}
+            className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {/* Main White Appointments & Visits Directory Container */}
       <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] w-full">
         {/* Heading + Book an Appointment + Filter & Search Controls */}
@@ -1091,7 +1136,7 @@ export default function Visits() {
             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               <h1 className="text-xl font-bold tracking-tight text-slate-900 truncate">
                 {selectedPatient && patient
-                  ? `Visits & Appointments for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()
+                  ? `Visits for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()
                   : 'Appointments & Visits Directory'}
               </h1>
               {selectedPatient && (
@@ -1234,6 +1279,7 @@ export default function Visits() {
                 <th className="py-3 px-4 whitespace-nowrap">Gender</th>
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
                 <th className="py-3 px-4 whitespace-nowrap">Scan / Appointment Type</th>
+                <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
                 <th className="py-3 px-5 text-center whitespace-nowrap">Actions</th>
               </tr>
             </thead>
@@ -1329,7 +1375,38 @@ export default function Visits() {
                       {getScanBadge(visit.scanType, visit.isConsultation)}
                     </td>
 
-                    {/* 7. Actions */}
+                    {/* 7. Conversion */}
+                    <td
+                      className="py-3 px-4 text-center whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {!isRegistered ? (
+                        <button
+                          type="button"
+                          onClick={() => setConvertModalVisit(visit)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                          <span>Convert to Patient</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetPatientId = visit.patient?.id || visit.patient_id
+                            if (targetPatientId) {
+                              navigate(`/visits?patient=${encodeURIComponent(String(targetPatientId))}&addVisit=1`)
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                          <span>Convert to Visit</span>
+                        </button>
+                      )}
+                    </td>
+
+                    {/* 8. Actions */}
                     <td
                       className="py-3 px-5 text-center whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
@@ -1944,6 +2021,23 @@ export default function Visits() {
             `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
               v.scanType || v.scan_type || 'Adult Echo'
             )}`
+          )
+        }}
+      />
+
+      <ConvertToPatientModal
+        open={Boolean(convertModalVisit)}
+        visitRecord={convertModalVisit}
+        referralOptions={referralOptions}
+        currentUser={currentUser}
+        onClose={() => setConvertModalVisit(null)}
+        onConverted={async (convertedPatient) => {
+          const assignedId = convertedPatient?.patient_id || ''
+          await refreshDirectoryData()
+          setStatus(
+            assignedId
+              ? `Converted to registered patient (${assignedId}) successfully.`
+              : 'Converted to registered patient successfully.'
           )
         }}
       />

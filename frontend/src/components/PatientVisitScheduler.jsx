@@ -1,6 +1,7 @@
 import { CalendarCheck, CheckCircle2, Edit3, FileText, Plus } from 'lucide-react'
 import { formatPatientAge } from '../data/locationData'
 import { resolvePatientDisplayId } from '../utils/patientId'
+import CustomSelect from './CustomSelect'
 
 /**
  * Shared inline Selected Patient Record + Schedule New Appointment (Add Visit) section
@@ -113,9 +114,8 @@ export default function PatientVisitScheduler({
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Scan type *
             </label>
-            <select
-              required
-              className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+            <CustomSelect
+              className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-lg"
               value={visitData.scan_type || defaultScanType}
               onChange={(e) => {
                 const nextScanType = e.target.value
@@ -128,7 +128,7 @@ export default function PatientVisitScheduler({
               <option value="Adult Echo">Adult Echo</option>
               <option value="Fetal Echo">Fetal Echo</option>
               <option value="Pediatric Echo">Pediatric Echo</option>
-            </select>
+            </CustomSelect>
           </div>
 
           {!currentUser?.isFrontDesk && (
@@ -136,8 +136,8 @@ export default function PatientVisitScheduler({
               <label className="block text-xs font-medium text-slate-600 mb-1">
                 Report template
               </label>
-              <select
-                className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+              <CustomSelect
+                className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-lg"
                 value={visitData.report_template_id}
                 onChange={(e) => {
                   setVisitData((prev) => ({
@@ -150,7 +150,7 @@ export default function PatientVisitScheduler({
                 <option value="Adult Echo">Adult Echo</option>
                 <option value="Fetal Echo">Fetal Echo</option>
                 <option value="Pediatric Echo">Pediatric Echo</option>
-              </select>
+              </CustomSelect>
             </div>
           )}
 
@@ -159,19 +159,20 @@ export default function PatientVisitScheduler({
               Referral Doctor / Hospital *
             </label>
             <div className="flex gap-1.5">
-              <select
-                required
-                className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-                value={visitData.referral_doctor}
-                onChange={(e) => setVisitData({ ...visitData, referral_doctor: e.target.value })}
-              >
-                <option value="">Select</option>
-                {referralOptions.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+              <div className="flex-1 min-w-0">
+                <CustomSelect
+                  className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-lg"
+                  value={visitData.referral_doctor}
+                  onChange={(e) => setVisitData({ ...visitData, referral_doctor: e.target.value })}
+                >
+                  <option value="">Select</option>
+                  {referralOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </CustomSelect>
+              </div>
               <button
                 type="button"
                 onClick={onOpenReferralModal}

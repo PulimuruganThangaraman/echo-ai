@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
+import CustomDatePicker from '../components/CustomDatePicker'
 import { scanService } from '../api/scanService'
 
 import ImagesModal from '../components/ImagesModal'
@@ -1267,11 +1268,11 @@ function LmpModal({ report, updateReport, onLmpDateChange, onClose, onSave }) {
             </label>
             <label className="field-label">
               LMP Date
-              <input type="date" className="field-control" value={report.lmp.lmp_date} onChange={(event) => onLmpDateChange(event.target.value)} />
+              <CustomDatePicker className="h-10 border-slate-300" value={report.lmp.lmp_date} onChange={(event) => onLmpDateChange(event.target.value)} />
             </label>
             <label className="field-label">
               EDD
-              <input type="date" className="field-control" value={report.lmp.edd} onChange={(event) => updateReport(['lmp', 'edd'], event.target.value)} />
+              <CustomDatePicker className="h-10 border-slate-300" value={report.lmp.edd} onChange={(event) => updateReport(['lmp', 'edd'], event.target.value)} />
             </label>
             <span className="rounded-lg bg-blue-50 px-3 py-2 font-semibold italic text-blue-800 lg:col-span-3">LMP GA: {ga || '0 W 0 D'}</span>
           </div>

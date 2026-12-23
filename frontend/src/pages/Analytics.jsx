@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import CustomSelect from '../components/CustomSelect'
 import {
   Download,
   Plus,
@@ -652,16 +653,17 @@ function Results({ rows, onExport }) {
             {/* Rows Per Page Selector */}
             <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
               <span className="hidden sm:inline">Rows:</span>
-              <select
+              <CustomSelect
                 value={pageSize}
                 onChange={(e) => setPageSize(Number(e.target.value))}
-                className="h-9 rounded-xl border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100/70 focus:border-[#0f5449] focus:outline-none cursor-pointer"
+                minWidth={115}
+                className="h-9 min-w-[115px] rounded-xl border border-slate-200/90 bg-white px-2.5 text-xs font-semibold text-slate-700"
               >
                 <option value={10}>10 per page</option>
                 <option value={25}>25 per page</option>
                 <option value={50}>50 per page</option>
                 <option value={100}>100 per page</option>
-              </select>
+              </CustomSelect>
             </div>
 
             {/* Export Button */}

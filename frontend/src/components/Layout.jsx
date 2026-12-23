@@ -62,6 +62,19 @@ function buildBreadcrumbs(pathname, search) {
     return crumbs
   }
 
+  if (first === 'visits') {
+    const hasPatient = Boolean(
+      params.get('patient') || params.get('patientId') || params.get('patient_id')
+    )
+    if (hasPatient) {
+      crumbs.push({ label: 'Appointment', to: '/visits' })
+      crumbs.push({ label: 'Visits' })
+    } else {
+      crumbs.push({ label: 'Appointment' })
+    }
+    return crumbs
+  }
+
   if (first === 'echo-studies') {
     const fromParam = String(params.get('from') || '').trim().toLowerCase()
     const openedFromAppointment =

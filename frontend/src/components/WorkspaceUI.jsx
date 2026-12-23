@@ -2,6 +2,7 @@ import { Check, ChevronDown, Save } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AddableSelect from './AddableSelect'
+import CustomDatePicker from './CustomDatePicker'
 import { useDropdownPosition } from '../utils/useDropdownPosition'
 
 function CustomSelect({ options = [], value = '', onChange, onBlur, disabled = false, className = 'field-control', id }) {
@@ -231,6 +232,15 @@ export function Field({ label, optionField, addable = false, type = 'text', valu
           onBlur={onBlur}
           disabled={disabled}
           className={controlClass}
+        />
+      ) : type === 'date' ? (
+        <CustomDatePicker
+          id={id}
+          value={value ?? ''}
+          onChange={(e) => onChange?.(e.target.value)}
+          disabled={disabled}
+          error={hasError}
+          className={`h-10 ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : 'border-slate-200'}`}
         />
       ) : type === 'textarea' ? (
         <textarea className={`field-control h-auto py-2 ${hasError ? 'border-red-500 ring-1 ring-red-500 bg-red-50/10' : ''} ${disabled ? 'bg-slate-100 cursor-not-allowed text-slate-500' : ''}`} rows={rows} placeholder={placeholder} disabled={disabled} {...common} />
