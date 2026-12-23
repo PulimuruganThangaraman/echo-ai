@@ -1054,7 +1054,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${overallStatusBadgeClass}`}
             title="Overall report status"
           >
-            {overallReportStatus}
+            {overallReportStatus === 'Completed' ? 'Report Completed' : overallReportStatus}
           </span>
           <button
             type="button"
@@ -1822,7 +1822,7 @@ function Impression({
                 label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required to finalize report)'}
                 checkboxLabel="Finalize Report"
                 type="checkbox"
-                value={Boolean(data.isFinalized || isFinalized || data.reportCompleted)}
+                value={Boolean(data.isFinalized || isFinalized)}
                 disabled={!isDoctor || isFinalized}
                 onChange={(value) => {
                   if (isFinalized || !isDoctor) return
@@ -3288,7 +3288,8 @@ function FetalFinalImpression({
                 label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required to finalize report)'}
                 checkboxLabel="Finalize Report"
                 type="checkbox"
-                value={Boolean(data.isFinalized || isFinalized || data.reportCompleted || data.reportDone === 'Completed')}
+                // Ticks only when the doctor actually finalizes; Report done = Completed must not tick it.
+                value={Boolean(data.isFinalized || isFinalized)}
                 disabled={!isDoctor || isFinalized}
                 onChange={handleReportCompletedToggle}
               />

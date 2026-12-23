@@ -297,7 +297,7 @@ export default function HomeOverview() {
 
     const urgentCount = pendingScans.filter((s) => Boolean(s.abnormal)).length
     // Reports are keyed by patient + scan type (same match ClinicalWorkspace uses).
-    //  - Doctor ticks "Complete"          -> signed off  -> leaves "Waiting for Signature"
+    //  - Doctor finalizes the report       -> signed off  -> leaves "Waiting for Signature"
     //  - Report done set to "Completed"   -> written up  -> leaves "Report to be Completed"
     // Front Desk scan completion does NOT change report-stage counts.
     const signedKeys = new Set()
@@ -305,13 +305,14 @@ export default function HomeOverview() {
     reports.forEach((r) => {
       const d = parseReportData(r)
       const key = reportKey(r.patient_id, r.scan_type)
-      const signed = d.doctorSignedOff ?? Boolean(d.reportCompleted) // legacy fallback
+      const signed = Boolean(d.isFinalized) || (d.doctorSignedOff ?? Boolean(d.reportCompleted)) // legacy fallback
       if (signed) signedKeys.add(key)
       if (d.reportDone === 'Completed') doneKeys.add(key)
     })
     const isScanReportSigned = (s) => {
       const sd = parseReportData(s)
-      return Boolean(sd.isFinalized || sd.doctorSignedOff || sd.reportCompleted || signedKeys.has(reportKey(s.patient_id, s.scan_type)))
+      // reportCompleted is also set by Report done = Completed, so it must not count as a signature.
+      return Boolean(sd.isFinalized || sd.doctorSignedOff || signedKeys.has(reportKey(s.patient_id, s.scan_type)))
     }
     const isScanReportDone = (s) => {
       const sd = parseReportData(s)
