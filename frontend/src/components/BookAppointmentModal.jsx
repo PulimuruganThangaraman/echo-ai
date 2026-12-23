@@ -176,6 +176,7 @@ export default function BookAppointmentModal({
   const [errors, setErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
+  const submittingRef = useRef(false)
   const [successMsg, setSuccessMsg] = useState('')
   const contactInputRef = useRef(null)
   const altInputRef = useRef(null)
@@ -435,6 +436,7 @@ export default function BookAppointmentModal({
   }
 
   const handleSubmit = async (isDraft = false) => {
+    if (submittingRef.current || saving) return
     setSubmitError('')
     if (!isDraft) {
       const sectionsToValidate = visibleSections
@@ -453,6 +455,7 @@ export default function BookAppointmentModal({
       return
     }
 
+    submittingRef.current = true
     setSaving(true)
     try {
       const computedAge = ageInfo.age !== '' ? ageInfo.age : existingPatientRecord?.age || null
@@ -571,7 +574,7 @@ export default function BookAppointmentModal({
             patient_display_id: savedPatient.patient_id,
             visit_id: newVisit.id,
             scan_type: determinedScanType,
-            status: 'draft',
+            status: 'In Progress',
             normal: 1,
           })
           .catch(() => {})
@@ -589,6 +592,7 @@ export default function BookAppointmentModal({
     } catch (err) {
       setSubmitError(err?.response?.data?.detail || err?.message || 'Unable to book appointment')
     } finally {
+      submittingRef.current = false
       setSaving(false)
     }
   }

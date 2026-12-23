@@ -73,6 +73,7 @@ export default function Visits() {
   const [allClinicScans, setAllClinicScans] = useState([])
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const addingVisitRef = useRef(false)
   const [status, setStatus] = useState('')
   const [templates, setTemplates] = useState([])
   const [referralOpen, setReferralOpen] = useState(false)
@@ -95,8 +96,9 @@ export default function Visits() {
   const [appointmentCategory, setAppointmentCategory] = useState('Scan') // 'Scan' | 'Doctor'
   const [consultantDoctor, setConsultantDoctor] = useState('Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)')
 
+  const defaultFilterKey = !currentUser?.isClinician ? 'today' : 'all'
   const filterParam =
-    searchParams.get('filter') || searchParams.get('scanType') || searchParams.get('type') || 'all'
+    searchParams.get('filter') || searchParams.get('scanType') || searchParams.get('type') || defaultFilterKey
   const [activeFilter, setActiveFilter] = useState(filterParam)
   const [tableSearchQuery, setTableSearchQuery] = useState('')
   const [visitTypeOpen, setVisitTypeOpen] = useState(false)
@@ -152,22 +154,22 @@ export default function Visits() {
   // Keep activeFilter in sync with URL filter param
   useEffect(() => {
     const f = searchParams.get('filter') || searchParams.get('scanType') || searchParams.get('type')
-    if (f) {
-      setActiveFilter(f)
-      setCurrentPage(1)
-    }
-  }, [searchParams])
+    setActiveFilter(f || defaultFilterKey)
+    setCurrentPage(1)
+  }, [searchParams, defaultFilterKey])
 
   const handleFilterClick = (filterKey) => {
     setActiveFilter(filterKey)
     setCurrentPage(1)
     const newParams = new URLSearchParams(searchParams)
-    if (filterKey === 'all') {
+    if (filterKey === defaultFilterKey) {
       newParams.delete('filter')
       newParams.delete('scanType')
       newParams.delete('type')
     } else {
       newParams.set('filter', filterKey)
+      newParams.delete('scanType')
+      newParams.delete('type')
     }
     setSearchParams(newParams, { replace: true })
   }
@@ -270,11 +272,10 @@ export default function Visits() {
 
   const refreshDirectoryData = useCallback(async () => {
     try {
-      const visitParams = !currentUser?.isClinician ? { unregistered_only: true } : {}
       const [patientResult, templateResult, allVisitsResult, scansResult] = await Promise.all([
         patientService.getPatients(),
         workspaceService.getTemplates(),
-        patientService.getAllVisits(visitParams).catch(() => ({ data: [] })),
+        patientService.getAllVisits().catch(() => ({ data: [] })),
         scanService.getScans().catch(() => ({ data: [] })),
       ])
       setPatients(patientResult.data || [])
@@ -497,6 +498,7 @@ export default function Visits() {
 
   const addVisit = async (event, shouldOpenReport = false) => {
     if (event?.preventDefault) event.preventDefault()
+    if (addingVisitRef.current || saving) return
     if (!selectedPatient) {
       alert('Please select a patient before scheduling an appointment')
       return
@@ -510,6 +512,7 @@ export default function Visits() {
       alert('Referral Doctor / Institute is required')
       return
     }
+    addingVisitRef.current = true
     setSaving(true)
     setStatus('')
     try {
@@ -542,7 +545,7 @@ export default function Visits() {
             patient_display_id: selectedPatientRecord.patient_id,
             visit_id: newVisit.id,
             scan_type: determinedScanType,
-            status: 'draft',
+            status: 'In Progress',
             normal: 1,
           })
           if (scanResult?.data) {
@@ -580,6 +583,7 @@ export default function Visits() {
     } catch (error) {
       alert(error.response?.data?.detail || 'Unable to schedule appointment')
     } finally {
+      addingVisitRef.current = false
       setSaving(false)
     }
   }
@@ -647,8 +651,66 @@ export default function Visits() {
       return Array.from(patientVisitsMap.values())
     }
 
-    return allVisits
-  }, [selectedPatient, patient, visits, allVisits])
+    const uniqueVisitsMap = new Map()
+    allVisits.forEach((v) => {
+      if (!v || v.id === undefined || v.id === null) return
+      const key = String(v.id)
+      if (!uniqueVisitsMap.has(key)) {
+        uniqueVisitsMap.set(key, v)
+      }
+    })
+    const uniqueVisits = Array.from(uniqueVisitsMap.values())
+
+    const visitedPatientIds = new Set()
+    uniqueVisits.forEach((v) => {
+      if (v.patient_id !== undefined && v.patient_id !== null) {
+        visitedPatientIds.add(String(v.patient_id))
+      }
+      if (v.patient_display_id) {
+        visitedPatientIds.add(String(v.patient_display_id))
+      }
+    })
+
+    const seenPatientOnlyIds = new Set()
+    const patientOnlyEntries = []
+    patients.forEach((p) => {
+      if (!p || p.id === undefined || p.id === null) return
+      const pidStr = String(p.id)
+      if (seenPatientOnlyIds.has(pidStr)) return
+      const regState = getPatientRegistrationState(p)
+      if (!regState.isRegistered) return
+      const codeStr = p.patient_id ? String(p.patient_id) : ''
+      if (visitedPatientIds.has(pidStr) || (codeStr && visitedPatientIds.has(codeStr))) {
+        return
+      }
+      seenPatientOnlyIds.add(pidStr)
+      patientOnlyEntries.push({
+        id: `patient-only-${p.id}`,
+        patient_id: p.id,
+        patient_display_id: regState.displayId,
+        s_no: null,
+        visit_date: '',
+        visit_type: '',
+        scan_type: '',
+        created_at: p.created_at || p.registration_date || '',
+        isPatientOnly: true,
+      })
+    })
+
+    const getSortTimestamp = (entry) => {
+      const raw = entry.created_at || entry.updated_at || entry.visit_date || ''
+      const ms = raw ? new Date(raw).getTime() : 0
+      return Number.isNaN(ms) ? 0 : ms
+    }
+
+    return [...uniqueVisits, ...patientOnlyEntries].sort((a, b) => {
+      const timeDiff = getSortTimestamp(b) - getSortTimestamp(a)
+      if (timeDiff !== 0) return timeDiff
+      const aId = typeof a.id === 'number' ? a.id : 0
+      const bId = typeof b.id === 'number' ? b.id : 0
+      return bId - aId
+    })
+  }, [selectedPatient, patient, visits, allVisits, patients])
 
   // Map enriched visits
   const enrichedVisits = useMemo(() => {
@@ -669,7 +731,7 @@ export default function Visits() {
       const matchedScan = scansByVisitId.get(String(v.id))
 
       let rawScanType = matchedScan?.scan_type || v.scan_type || ''
-      if (!rawScanType) {
+      if (!rawScanType && !v.isPatientOnly) {
         const vt = (v.visit_type || '').toLowerCase()
         if (vt.includes('fetal')) rawScanType = 'Fetal Echo'
         else if (vt.includes('pediatric')) rawScanType = 'Pediatric Echo'
@@ -680,17 +742,23 @@ export default function Visits() {
       }
 
       const isConsultation =
+        !v.isPatientOnly &&
         (String(v.visit_type || '').toLowerCase() === 'consultation' ||
           String(v.visit_type || '').toLowerCase().includes('consult')) &&
         !matchedScan
 
-      const scanType = isConsultation ? 'Doctor Consultation' : rawScanType
+      const scanType = v.isPatientOnly
+        ? 'Not Scheduled'
+        : isConsultation
+          ? 'Doctor Consultation'
+          : rawScanType
 
       const patientName = p
         ? `${p.salutation || ''} ${p.first_name || ''} ${p.last_name || ''}`.trim()
         : v.patient_name || `Patient #${v.patient_id}`
 
-      const patientDisplayId = resolvePatientDisplayId(p, v)
+      const regState = getPatientRegistrationState(p, v)
+      const patientDisplayId = regState.displayId
       const patientInitials = (p?.first_name || patientName || 'P')
         .split(' ')
         .filter(Boolean)
@@ -698,13 +766,17 @@ export default function Visits() {
         .slice(0, 2)
         .join('')
 
-      const regRaw = resolveRegistrationTimestamp(p, v)
+      const regRaw =
+        !v.isPatientOnly && (v.created_at || v.updated_at)
+          ? v.created_at || v.updated_at
+          : resolveRegistrationTimestamp(p, v)
 
       return {
         ...v,
         patient: p,
         patientName,
         patientDisplayId,
+        isRegisteredPatient: regState.isRegistered,
         patientInitials: patientInitials || 'PT',
         patientAge: formatPatientAge(p, v.visit_date) || '—',
         patientGender: p?.gender === 'M' ? 'Male' : p?.gender === 'F' ? 'Female' : p?.gender || '—',
@@ -728,6 +800,7 @@ export default function Visits() {
     let scansCount = 0
 
     enrichedVisits.forEach((v) => {
+      if (v.isPatientOnly) return
       if (v.dateInfo.isToday) today++
       if (v.dateInfo.isUpcoming) upcoming++
       if (v.scanType === 'Adult Echo') adult++
@@ -819,6 +892,13 @@ export default function Visits() {
   }, [currentPage, totalPages])
 
   const getScanBadge = (scanType, isConsultation, withIcon = false) => {
+    if (scanType === 'Not Scheduled') {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400">
+          <span>Not Scheduled</span>
+        </span>
+      )
+    }
     if (isConsultation) {
       return (
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
@@ -948,10 +1028,12 @@ export default function Visits() {
           }}
           onOpenReport={(v) => {
             setPatientDetailsState({ open: false, visit: null, initialTab: 'overview' })
+            const isCompleted =
+              String(v.matchedScan?.status || v.status || '').trim().toLowerCase() === 'completed'
             navigate(
               `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
                 v.scanType || v.scan_type || 'Adult Echo'
-              )}`
+              )}${isCompleted ? '&tab=Preview' : ''}`
             )
           }}
         />
@@ -1145,9 +1227,9 @@ export default function Visits() {
           <table className="w-full text-left text-xs text-slate-600 border-collapse">
             <thead className="bg-slate-50/60 text-[11px] font-bold tracking-wide text-slate-700 border-b border-slate-200">
               <tr>
-                <th className="py-3 px-4 text-center whitespace-nowrap">S.No</th>
+                <th className="py-3 px-4 text-center whitespace-nowrap">A.No</th>
                 <th className="py-3 px-4 whitespace-nowrap">ID</th>
-                <th className="py-3 px-4 whitespace-nowrap">Date of Registration</th>
+                <th className="py-3 px-4 whitespace-nowrap">Appointment Registration</th>
                 <th className="py-3 px-4 min-w-[170px] whitespace-nowrap">Name</th>
                 <th className="py-3 px-4 whitespace-nowrap">Gender</th>
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
@@ -1165,37 +1247,52 @@ export default function Visits() {
                       ? 'bg-sky-50 text-sky-700 border-sky-200'
                       : 'bg-slate-100 text-slate-700 border-slate-200'
 
+                const isRegistered = Boolean(
+                  visit.isRegisteredPatient ?? getPatientRegistrationState(visit.patient, visit).isRegistered
+                )
+                const handleRowAction = () => {
+                  if (isRegistered) {
+                    setSchedulePatientId(String(visit.patient?.id || visit.patient_id || ''))
+                    setAppointmentCategory('Scan')
+                    setBookingModalOpen(true)
+                    return
+                  }
+                  setPatientDetailsState({
+                    open: true,
+                    visit,
+                    initialTab: 'overview',
+                  })
+                }
+
                 return (
                   <tr
                     key={visit.id || index}
                     tabIndex={0}
                     role="button"
-                    aria-label={`View details for ${visit.patientName}`}
-                    onClick={() =>
-                      setPatientDetailsState({
-                        open: true,
-                        visit,
-                        initialTab: 'overview',
-                      })
+                    aria-label={
+                      isRegistered
+                        ? `Book appointment for ${visit.patientName}`
+                        : `View details for ${visit.patientName}`
                     }
+                    onClick={handleRowAction}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget && e.target.closest('button, a, input, select')) {
                         return
                       }
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        setPatientDetailsState({
-                          open: true,
-                          visit,
-                          initialTab: 'overview',
-                        })
+                        handleRowAction()
                       }
                     }}
                     className="cursor-pointer hover:bg-[#eef7f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0b7a53] transition group"
                   >
-                    {/* 1. S.No (Unique Appointment Serial Number) */}
+                    {/* 1. A.No (Daily sequential on Today's Appointments; persisted sequence on All Visits / other filters) */}
                     <td className="py-3 px-4 text-center font-semibold text-slate-700 whitespace-nowrap">
-                      {visit.s_no ?? visit.id}
+                      {activeFilter.toLowerCase().trim() === 'today'
+                        ? (currentPage - 1) * pageSize + index + 1
+                        : visit.isPatientOnly
+                          ? 'N/A'
+                          : (visit.s_no ?? visit.id)}
                     </td>
 
                     {/* 2. ID (Actual unique Patient ID) */}
@@ -1341,12 +1438,12 @@ export default function Visits() {
                   <span>View All Clinic Appointments ({allVisits.length})</span>
                 </button>
               ) : (
-                (tableSearchQuery || activeFilter !== 'all') && (
+                (tableSearchQuery || activeFilter !== defaultFilterKey) && (
                   <button
                     type="button"
                     onClick={() => {
                       setTableSearchQuery('')
-                      handleFilterClick('all')
+                      handleFilterClick(defaultFilterKey)
                     }}
                     className="mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold hover:bg-teal-100 cursor-pointer"
                   >
@@ -1452,6 +1549,7 @@ export default function Visits() {
         currentUser={currentUser}
         onOpenReferralModal={() => setReferralOpen(true)}
         onBooked={() => {
+          setCurrentPage(1)
           refreshDirectoryData()
         }}
       />
@@ -1586,20 +1684,24 @@ export default function Visits() {
               </button>
             )}
 
-            <div className="my-1 border-t border-slate-100" />
+            {!menuVisit.isPatientOnly && (
+              <>
+                <div className="my-1 border-t border-slate-100" />
 
-            <button
-              type="button"
-              onClick={() => {
-                const v = contextMenuState.visit
-                setContextMenuState(null)
-                deleteVisit(v.id, v.patient_id)
-              }}
-              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Delete</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = contextMenuState.visit
+                    setContextMenuState(null)
+                    deleteVisit(v.id, v.patient_id)
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
           </div>
         )
       })()}

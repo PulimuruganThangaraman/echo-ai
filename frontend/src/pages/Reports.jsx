@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   FileText,
@@ -28,11 +28,11 @@ export default function Reports() {
   const [pageSize, setPageSize] = useState(10)
   const [navigationError, setNavigationError] = useState('')
 
-  useEffect(() => {
+  const fetchRegisteredReports = useCallback(() => {
     Promise.all([
-      patientService.getPatients(),
-      scanService.getScans(),
-      workspaceService.getReports().catch(() => ({ data: [] })),
+      patientService.getPatients({ registered_only: true }),
+      scanService.getScans({ registered_only: true }),
+      workspaceService.getReports({ registered_only: true }).catch(() => ({ data: [] })),
     ])
       .then(([p, s, cr]) => {
         setPatients(p.data || [])
@@ -42,6 +42,19 @@ export default function Reports() {
       .catch((err) => console.error(err))
       .finally(() => setLoading(false))
   }, [])
+
+  useEffect(() => {
+    fetchRegisteredReports()
+    const handleSync = () => fetchRegisteredReports()
+    window.addEventListener('echoai_patients_updated', handleSync)
+    window.addEventListener('echoai_visits_updated', handleSync)
+    window.addEventListener('focus', handleSync)
+    return () => {
+      window.removeEventListener('echoai_patients_updated', handleSync)
+      window.removeEventListener('echoai_visits_updated', handleSync)
+      window.removeEventListener('focus', handleSync)
+    }
+  }, [fetchRegisteredReports])
 
   // Reset to page 1 on filter or search changes
   useEffect(() => {
@@ -184,7 +197,9 @@ export default function Reports() {
     if (scan.report_id) {
       query.set('reportId', String(scan.report_id))
     }
-    if (preview) {
+    const isCompleted =
+      getEffectiveReportStatus(scan) === 'Completed' || isReportCompleteChecked(scan)
+    if (preview || isCompleted) {
       query.set('tab', 'Preview')
     }
     navigate(`/echo-studies?${query.toString()}`)

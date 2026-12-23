@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { Search, ChevronDown, X, Check } from 'lucide-react'
+import { useDropdownPosition } from '../utils/useDropdownPosition'
 
 /**
  * A searchable custom dropdown select component.
@@ -25,6 +27,8 @@ export default function SearchableSelect({
   const [isOpen, setIsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const containerRef = useRef(null)
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
   const searchInputRef = useRef(null)
 
   // Find selected option
@@ -50,7 +54,9 @@ export default function SearchableSelect({
   // Close dropdown on outside click
   useEffect(() => {
     function handleClickOutside(event) {
-      if (containerRef.current && !containerRef.current.contains(event.target)) {
+      const inContainer = containerRef.current && containerRef.current.contains(event.target)
+      const inMenu = menuRef.current && menuRef.current.contains(event.target)
+      if (!inContainer && !inMenu) {
         setIsOpen(false)
         setSearchQuery('')
       }
@@ -58,6 +64,18 @@ export default function SearchableSelect({
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
+
+  const menuStyle = useDropdownPosition({
+    isOpen,
+    triggerRef,
+    menuRef,
+    onClose: () => {
+      setIsOpen(false)
+      setSearchQuery('')
+    },
+    maxMenuHeight: 288,
+    minWidth: 280,
+  })
 
   // Auto focus search input when opened
   useEffect(() => {
@@ -83,6 +101,7 @@ export default function SearchableSelect({
     <div className={`relative inline-block text-left ${className}`} ref={containerRef}>
       {/* Trigger Button */}
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
@@ -122,10 +141,22 @@ export default function SearchableSelect({
       </button>
 
       {/* Dropdown Menu */}
-      {isOpen && (
-        <div className="absolute left-0 z-50 mt-1.5 max-h-72 w-full min-w-[280px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ring-1 ring-black/5 animate-in fade-in-50 zoom-in-95">
-          {/* Search Box */}
-          <div className="p-2 border-b border-slate-100 bg-slate-50/80 sticky top-0 backdrop-blur-xs z-10">
+      {isOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: 'fixed',
+              top: `${menuStyle.top}px`,
+              left: `${menuStyle.left}px`,
+              width: `${menuStyle.width}px`,
+              maxHeight: `${menuStyle.maxHeight}px`,
+              zIndex: 9999,
+            }}
+            className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ring-1 ring-black/5"
+          >
+            {/* Search Box */}
+            <div className="shrink-0 p-2 border-b border-slate-100 bg-slate-50/80 backdrop-blur-xs">
             <div className="relative flex items-center">
               <Search className="absolute left-2.5 h-4 w-4 text-slate-400 pointer-events-none" />
               <input
@@ -149,7 +180,7 @@ export default function SearchableSelect({
           </div>
 
           {/* Options List */}
-          <div className="max-h-56 overflow-y-auto p-1 text-sm scrollbar-thin scrollbar-thumb-slate-200">
+          <div className="min-h-0 flex-1 overflow-y-auto p-1 text-sm scrollbar-thin scrollbar-thumb-slate-200">
             {/* Clear/Unselect Option - only show when something is selected and no search query */}
             {value !== '' && value !== null && value !== undefined && !searchQuery.trim() && (
               <div
@@ -205,8 +236,9 @@ export default function SearchableSelect({
               </div>
             )}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   )
 }

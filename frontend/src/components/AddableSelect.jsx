@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Plus, Search, X } from 'lucide-react'
 import { customOptionService } from '../api/customOptionService'
+import { useDropdownPosition } from '../utils/useDropdownPosition'
 
 export default function AddableSelect({
   field,
@@ -22,7 +23,6 @@ export default function AddableSelect({
   const [customOptions, setCustomOptions] = useState([])
   const [isAdding, setIsAdding] = useState(false)
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
-  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 240 })
   const [searchQuery, setSearchQuery] = useState('')
   const [newValue, setNewValue] = useState('')
   const [saving, setSaving] = useState(false)
@@ -78,30 +78,8 @@ export default function AddableSelect({
   }, [isAdding, isDropdownOpen])
 
   useEffect(() => {
-    if (!isDropdownOpen || !triggerRef.current) return
-
-    const updatePosition = () => {
-      if (!triggerRef.current) return
-      const rect = triggerRef.current.getBoundingClientRect()
-      const spaceBelow = window.innerHeight - rect.bottom
-      const estimatedMenuHeight = 280
-      const openAbove = spaceBelow < estimatedMenuHeight && rect.top > spaceBelow
-      setMenuStyle({
-        top: openAbove ? Math.max(8, rect.top - estimatedMenuHeight - 4) : rect.bottom + 4,
-        left: rect.left,
-        width: rect.width,
-      })
-    }
-
-    updatePosition()
-    window.addEventListener('resize', updatePosition)
-    window.addEventListener('scroll', updatePosition, true)
-    if (searchInputRef.current) {
+    if (isDropdownOpen && searchInputRef.current) {
       searchInputRef.current.focus()
-    }
-    return () => {
-      window.removeEventListener('resize', updatePosition)
-      window.removeEventListener('scroll', updatePosition, true)
     }
   }, [isDropdownOpen])
 
@@ -120,6 +98,17 @@ export default function AddableSelect({
     if (!q) return allOptions
     return allOptions.filter((option) => String(option).toLowerCase().includes(q))
   }, [allOptions, searchQuery])
+
+  const menuStyle = useDropdownPosition({
+    isOpen: isDropdownOpen,
+    triggerRef,
+    menuRef,
+    onClose: () => {
+      setIsDropdownOpen(false)
+      setSearchQuery('')
+    },
+    maxMenuHeight: 280,
+  })
 
   const toggleAdding = () => {
     if (disabled) return
@@ -199,12 +188,13 @@ export default function AddableSelect({
                   top: `${menuStyle.top}px`,
                   left: `${menuStyle.left}px`,
                   width: `${menuStyle.width}px`,
+                  maxHeight: menuStyle.maxHeight ? `${menuStyle.maxHeight}px` : undefined,
                   zIndex: 9999,
                 }}
-                className="rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+                className="rounded-xl border border-slate-200 bg-white shadow-xl flex flex-col overflow-hidden"
               >
                 {searchable && (
-                  <div className="border-b border-slate-100 p-2 bg-slate-50/70">
+                  <div className="shrink-0 border-b border-slate-100 p-2 bg-slate-50/70">
                     <div className="relative flex items-center">
                       <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
                       <input
@@ -240,7 +230,7 @@ export default function AddableSelect({
                   </div>
                 )}
 
-                <div className="max-h-56 overflow-y-auto p-1 text-xs">
+                <div className="min-h-0 flex-1 overflow-y-auto p-1 text-xs">
                   {value && (
                     <button
                       type="button"

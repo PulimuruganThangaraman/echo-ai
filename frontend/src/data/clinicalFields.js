@@ -189,7 +189,7 @@ export const impressionFields = [
   t('primaryConsultant', 'Primary consultant *'),
   t('secondConsultant', 'Second consultant (optional)'),
   s('auditDone', 'Audit done', ['No', 'Yes']),
-  s('reportDone', 'Report done', ['Not completed', 'In progress', 'Completed']),
+  s('reportDone', 'Report done', ['In progress', 'Completed']),
   t('auditedBy', 'Audited by'),
   t('typedBy', 'Report typed by'),
 ]

@@ -9,8 +9,8 @@ const invalidateDashboardStats = () => {
 };
 
 export const scanService = {
-  getScans: async () => {
-    const response = await api.get('/scans');
+  getScans: async (params = {}) => {
+    const response = await api.get('/scans', { params });
     return response.data;
   },
 
@@ -43,6 +43,20 @@ export const scanService = {
       { headers: { 'x-user-role': role || '' } }
     );
     invalidateDashboardStats();
+    return response.data;
+  },
+
+  updateScanStatus: async (id, status, role) => {
+    const response = await api.patch(
+      `/scans/${id}/status`,
+      { status, role },
+      { headers: { 'x-user-role': role || '' } }
+    );
+    invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
     return response.data;
   },
 
