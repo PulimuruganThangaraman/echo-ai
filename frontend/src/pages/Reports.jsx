@@ -205,68 +205,67 @@ export default function Reports() {
   }
 
   return (
-    <div className="p-4">
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        {/* Header section */}
-        <div className="px-6 pt-6 pb-4">
-          <div className="flex items-center gap-2 text-teal-700 font-semibold text-xs uppercase tracking-wider">
-            <FileText className="w-4 h-4" /> Clinical Reports Hub
-          </div>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900">Echocardiography Reports</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Access, draft, review, and print Adult, Pediatric, and Fetal Echo reports.
-          </p>
+    <div className="w-full space-y-5">
+      {/* Header section */}
+      <div>
+        {/* <div className="flex items-center gap-2 text-teal-700 font-semibold text-xs uppercase tracking-wider">
+          <FileText className="w-4 h-4" /> Clinical Reports Hub
+        </div> */}
+        <h1 className="mt-1 text-2xl font-bold text-slate-900">Echocardiography Reports</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Access, draft, review, and print Adult, Pediatric, and Fetal Echo reports.
+        </p>
+      </div>
+
+      {navigationError && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+          {navigationError}
+        </div>
+      )}
+
+      {/* Search & Filters Row */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
+          <input
+            type="text"
+            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-10 pr-4 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+            placeholder="Search report by Patient Name or ID..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
         </div>
 
-        {navigationError && (
-          <div className="mx-6 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-            {navigationError}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <CustomSelect
+            className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+            value={selectedScanType}
+            onChange={(e) => setSelectedScanType(e.target.value)}
+          >
+            <option value="All">All Study Types</option>
+            <option value="Fetal Echo">Fetal Echo</option>
+            <option value="Pediatric Echo">Pediatric Echo</option>
+            <option value="Adult Echo">Adult Echo</option>
+          </CustomSelect>
 
-        {/* Search & Filters Row */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 pb-4">
-          <div className="relative flex-1 min-w-[240px] max-w-md">
-            <input
-              type="text"
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-10 pr-4 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-              placeholder="Search report by Patient Name or ID..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <CustomSelect
-              className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-              value={selectedScanType}
-              onChange={(e) => setSelectedScanType(e.target.value)}
-            >
-              <option value="All">All Study Types</option>
-              <option value="Fetal Echo">Fetal Echo</option>
-              <option value="Pediatric Echo">Pediatric Echo</option>
-              <option value="Adult Echo">Adult Echo</option>
-            </CustomSelect>
-
-            <CustomSelect
-              className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-            >
-              <option value="All">All Statuses</option>
-              <option value="Draft">Draft</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Pending Sign-off">Pending Sign-off</option>
-              <option value="Completed">Completed</option>
-            </CustomSelect>
-          </div>
+          <CustomSelect
+            className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+          >
+            <option value="All">All Statuses</option>
+            <option value="Draft">Draft</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Pending Sign-off">Pending Sign-off</option>
+            <option value="Completed">Completed</option>
+          </CustomSelect>
         </div>
+      </div>
 
-        {/* Reports Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600 border-b border-slate-200">
+      {/* Reports Table */}
+      <div className="w-full overflow-x-auto">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-600 border-y border-slate-200">
               <tr>
                 <th className="px-4 py-3 w-16">S.No</th>
                 <th className="px-4 py-3">Patient</th>
@@ -365,7 +364,7 @@ export default function Reports() {
         </div>
 
         {/* Pagination Footer */}
-        <div className="flex flex-col gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between text-xs text-slate-600">
+        <div className="flex flex-col gap-3 border-t border-slate-200 py-3 sm:flex-row sm:items-center sm:justify-between text-xs text-slate-600">
           <div className="flex items-center gap-3">
             <div>
               Showing <span className="font-bold text-slate-900">{totalItems > 0 ? startIndex + 1 : 0}</span> to{' '}
@@ -459,7 +458,6 @@ export default function Reports() {
             </div>
           )}
         </div>
-      </div>
     </div>
   )
 }

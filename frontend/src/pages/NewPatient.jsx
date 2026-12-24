@@ -793,7 +793,7 @@ function NewPatient() {
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="h-full overflow-auto bg-white p-2 lg:p-3">
+      <form onSubmit={handleSubmit} className="h-full overflow-auto bg-white">
         <div className="w-full space-y-6">
           {/* Basic Information */}
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">

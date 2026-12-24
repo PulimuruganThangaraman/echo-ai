@@ -282,7 +282,13 @@ export default function Patients() {
                 return (
                   <tr
                     key={patient.id}
-                    onClick={() => navigate(`/visits?patient=${patient.id}`)}
+                    onClick={() =>
+                      navigate(
+                        currentUser.isFrontDesk
+                          ? `/patients/${patient.id}?addVisit=1`
+                          : `/patients/${patient.id}`
+                      )
+                    }
                     className="group cursor-pointer transition hover:bg-slate-50/80"
                   >
                     {useUnregisteredPatientsOnly && (

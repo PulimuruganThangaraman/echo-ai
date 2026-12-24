@@ -1093,7 +1093,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       )}
       <fieldset disabled={isFinalized} className="contents">
       <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]">
           <label className="field-label">
             <span className="select-none">Patient ID</span>
             <input
@@ -1150,20 +1150,22 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             hasError={Boolean(errors.indication)}
             error={errors.indication}
           />
-          <Field
-            label="Type of report"
-            type="select"
-            options={['Normal', 'Abnormal', 'Variant']}
-            value={data.reportType || 'Normal'}
-            onChange={(val) => {
-              setData((prev) => ({
-                ...prev,
-                reportType: val,
-                abnormal: val === 'Abnormal',
-                ambiguity: val === 'Variant',
-              }))
-            }}
-          />
+          {!usesMomFields(scanType) && (
+            <Field
+              label="Type of report"
+              type="select"
+              options={['Normal', 'Abnormal', 'Variant']}
+              value={data.reportType || 'Normal'}
+              onChange={(val) => {
+                setData((prev) => ({
+                  ...prev,
+                  reportType: val,
+                  abnormal: val === 'Abnormal',
+                  ambiguity: val === 'Variant',
+                }))
+              }}
+            />
+          )}
         </div>
       </Section>
       </fieldset>
@@ -1385,6 +1387,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           saving={saving}
           onScatterNormal={handleScatterNormal}
           normalImpressionLines={usesMomFields(scanType) ? adultNormalImpressionLines : []}
+          isMomWorkflow={usesMomFields(scanType)}
         />
       )}
 
@@ -1437,6 +1440,77 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           images={reportImages}
           onNavigateTab={isFinalized ? null : (tab) => setActiveTab(normalizeTabName(tab, scanType))}
           onPrevious={isFinalized ? null : (currentIndex > 0 ? handlePrevious : null)}
+          footerTopRow={
+            usesMomFields(scanType) ? (
+              <>
+                <div className="w-full sm:w-44 shrink-0">
+                  <Field
+                    label="Type of report"
+                    type="select"
+                    options={['Normal', 'Abnormal', 'Variant']}
+                    value={data.reportType || 'Normal'}
+                    disabled={isFinalized}
+                    onChange={(val) => {
+                      if (isFinalized) return
+                      setData((prev) => ({
+                        ...prev,
+                        reportType: val,
+                        abnormal: val === 'Abnormal',
+                        ambiguity: val === 'Variant',
+                      }))
+                    }}
+                  />
+                </div>
+
+                <div className="shrink-0">
+                  {isClinician ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2">
+                      <div>
+                        <p className="text-xs font-semibold text-indigo-900">
+                          {data.investigationStatus === 'Pending Sign-off'
+                            ? 'Submitted for Doctor Sign-off'
+                            : 'Ready for Doctor Review?'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving || isFinalized}
+                        onClick={() => save({ submitForSignOff: true })}
+                        className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        {saving
+                          ? 'Submitting...'
+                          : data.investigationStatus === 'Pending Sign-off'
+                            ? 'Resubmit for Sign-off'
+                            : 'Submit for Sign-off'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className={`min-w-[180px] ${isFinalized ? 'opacity-70' : ''}`}>
+                      <Field
+                        label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required)'}
+                        checkboxLabel="Finalize Report"
+                        type="checkbox"
+                        value={Boolean(data.isFinalized || isFinalized)}
+                        disabled={!isDoctor || isFinalized}
+                        onChange={(val) => {
+                          if (!isDoctor || isFinalized) return
+                          if (val) {
+                            setFinalizeModalOpen(true)
+                          }
+                        }}
+                      />
+                      {!isDoctor && (
+                        <p className="mt-1 text-xs text-amber-700 font-medium select-none">
+                          Non-doctor roles cannot finalize a report.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null
+          }
         />
       )}
 
@@ -2650,6 +2724,7 @@ function FetalFinalImpression({
   saving = false,
   onScatterNormal,
   normalImpressionLines = [],
+  isMomWorkflow = false,
 }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
@@ -2824,14 +2899,16 @@ function FetalFinalImpression({
   return (
     <div className="space-y-6">
       <Section title="Report Administrative Details">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field
-            label="Type of report"
-            type="select"
-            options={['Normal', 'Abnormal', 'Variant']}
-            value={data.reportType || 'Normal'}
-            onChange={(v) => update('reportType', v)}
-          />
+        <div className="flex flex-wrap gap-3 [&>*]:w-full sm:[&>*]:flex-[1_1_220px] [&>*]:min-w-0">
+          {!isMomWorkflow && (
+            <Field
+              label="Type of report"
+              type="select"
+              options={['Normal', 'Abnormal', 'Variant']}
+              value={data.reportType || 'Normal'}
+              onChange={(v) => update('reportType', v)}
+            />
+          )}
           <Field
             label="First line of report"
             value={data.firstLine || ''}
@@ -2909,46 +2986,6 @@ function FetalFinalImpression({
           />
         </div>
       </Section>
-
-      {normalImpressionLines.length > 0 && (
-        <Section title="Final Impression">
-          {/* Ticking a field adds its line to the Final impression text below (and unticking removes it). */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {normalImpressionLines.map((line) => {
-              const current = splitImpressionLines(data.impression)
-              const checked = current.includes(line)
-              return (
-                <label
-                  key={line}
-                  className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-xs font-semibold cursor-pointer transition ${
-                    checked ? 'border-teal-300 bg-teal-50/60 text-teal-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 accent-teal-700"
-                    checked={checked}
-                    onChange={() => {
-                      const next = checked ? current.filter((l) => l !== line) : [...current, line]
-                      update('impression', next.join('\n'))
-                    }}
-                  />
-                  {line}
-                </label>
-              )
-            })}
-          </div>
-          <div className="mt-4">
-            <Field
-              type="textarea"
-              rows={3}
-              label="Comments"
-              value={data.impressionComments}
-              onChange={(v) => update('impressionComments', v)}
-            />
-          </div>
-        </Section>
-      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Report Clinical Narrative">
@@ -3287,7 +3324,7 @@ function FetalFinalImpression({
             />
           </div>
 
-          {isClinician ? (
+          {!isMomWorkflow && (isClinician ? (
             <div className="mt-5 rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-indigo-900">
@@ -3318,7 +3355,7 @@ function FetalFinalImpression({
                 label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required to finalize report)'}
                 checkboxLabel="Finalize Report"
                 type="checkbox"
-                value={Boolean(data.isFinalized || isFinalized || data.reportCompleted || data.reportDone === 'Completed')}
+                value={Boolean(data.isFinalized || isFinalized)}
                 disabled={!isDoctor || isFinalized}
                 onChange={handleReportCompletedToggle}
               />
@@ -3328,7 +3365,7 @@ function FetalFinalImpression({
                 </p>
               )}
             </div>
-          )}
+          ))}
         </Section>
       </div>
     </div>
@@ -3359,7 +3396,7 @@ function ReferralLetter({ data, setData, doctors, patient }) {
   )
 }
 
-function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, images = [], onNavigateTab, onPrevious }) {
+function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, images = [], onNavigateTab, onPrevious, footerTopRow = null }) {
   if (usesFetalLayout(scanType)) {
     return (
       <FetalEchoTemplateReport
@@ -3374,6 +3411,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
         images={images}
         onNavigateTab={onNavigateTab}
         onPrevious={onPrevious}
+        footerTopRow={footerTopRow}
       />
     )
   }

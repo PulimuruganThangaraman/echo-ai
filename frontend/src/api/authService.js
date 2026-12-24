@@ -102,30 +102,8 @@ export function getCurrentUser() {
   }
 }
 
-const LOGIN_HISTORY_KEY = 'echoai_login_history'
-
-export function resolvePostLoginRoute(user) {
-  const identifier = String(
-    user?.id || user?.email || user?.userName || user?.role || 'default',
-  )
-    .trim()
-    .toLowerCase()
-
-  try {
-    const raw = localStorage.getItem(LOGIN_HISTORY_KEY)
-    const history = raw ? JSON.parse(raw) : {}
-    if (history && typeof history === 'object' && history[identifier]) {
-      return '/dashboard'
-    }
-    const nextHistory = {
-      ...(history && typeof history === 'object' ? history : {}),
-      [identifier]: true,
-    }
-    localStorage.setItem(LOGIN_HISTORY_KEY, JSON.stringify(nextHistory))
-    return '/home'
-  } catch {
-    return '/home'
-  }
+export function resolvePostLoginRoute() {
+  return '/home'
 }
 
 export function setCurrentUser(user, remember = false) {

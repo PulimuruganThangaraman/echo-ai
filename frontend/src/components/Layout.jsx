@@ -59,7 +59,7 @@ function buildBreadcrumbs(pathname, search) {
     } else if (segments[2] === 'edit') {
       crumbs.push({ label: 'Patient Details' })
     } else if (segments[1]) {
-      crumbs.push({ label: 'Patient' })
+      crumbs.push({ label: 'Visit' })
     }
     return crumbs
   }
@@ -134,9 +134,6 @@ function buildBreadcrumbs(pathname, search) {
 
 function Layout({ children }) {
   const location = useLocation()
-  const normalizedPath = location.pathname.replace(/\/+$/, '')
-  const isHomePage = normalizedPath === '/home'
-  const isAppointmentPage = normalizedPath === '/visits' || normalizedPath.startsWith('/visits/')
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
@@ -144,12 +141,12 @@ function Layout({ children }) {
       <Sidebar />
       <div className="flex h-full min-w-0 flex-1 flex-col px-4 pt-3 pb-4 lg:px-6">
         <header className="no-print mb-2.5 flex shrink-0 items-center justify-between gap-4 bg-transparent">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[17px] font-semibold leading-snug text-slate-500 min-w-0">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[12px] font-semibold leading-snug text-slate-500 min-w-0">
             {breadcrumbs.map((crumb, idx) => {
               const isLast = idx === breadcrumbs.length - 1
               return (
                 <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5 min-w-0">
-                  {idx > 0 && <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />}
+                  {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />}
                   {isLast || !crumb.to ? (
                     <span className="font-semibold text-slate-900 truncate">{crumb.label}</span>
                   ) : (
@@ -165,7 +162,7 @@ function Layout({ children }) {
           <NotificationDropdown />
         </header>
 
-        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage || isAppointmentPage ? '' : 'px-4 pt-4 pb-4 lg:px-6'}`}>
+        <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar">
           {children}
         </main>
       </div>

@@ -28,25 +28,19 @@ export default function PatientVisitScheduler({
     <>
       {showPatientRecord && (
         <section className="rounded-xl border border-teal-200 bg-white shadow-xs overflow-hidden">
-        <div className="flex items-center justify-between border-b border-teal-100 px-4 py-2.5 bg-teal-50/50">
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-teal-500 animate-pulse" />
-            <span className="text-xs font-bold text-teal-900 uppercase tracking-wider">
-              Selected Patient Record
-            </span>
-          </div>
           {!currentUser?.isFrontDesk && onEditPatient && (
-            <button
-              type="button"
-              onClick={() => onEditPatient(patient.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-teal-800 text-xs font-semibold shadow-2xs transition cursor-pointer"
-              title="Edit Patient Phone, Email & Address"
-            >
-              <Edit3 className="h-3.5 w-3.5 text-teal-600" />
-              <span>Edit Contact &amp; Address</span>
-            </button>
+            <div className="flex items-center justify-end border-b border-teal-100 px-4 py-2.5 bg-teal-50/50">
+              <button
+                type="button"
+                onClick={() => onEditPatient(patient.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-teal-300 bg-white hover:bg-teal-50 text-teal-800 text-xs font-semibold shadow-2xs transition cursor-pointer"
+                title="Edit Patient Phone, Email & Address"
+              >
+                <Edit3 className="h-3.5 w-3.5 text-teal-600" />
+                <span>Edit Contact &amp; Address</span>
+              </button>
+            </div>
           )}
-        </div>
         <div className="p-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <PatientField label="Patient ID" value={resolvePatientDisplayId(patient)} />

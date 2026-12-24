@@ -365,11 +365,16 @@ export default function HomeOverview() {
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
     return list
-      .sort((a, b) => (
-        (getAppointmentDate(a, visitMap)?.getTime() || 0) -
-        (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
-        (Number(a.id) || 0) - (Number(b.id) || 0)
-      ))
+      .sort((a, b) => {
+        const aUrgent = getScanPriority(a).value === 'urgent' ? 0 : 1
+        const bUrgent = getScanPriority(b).value === 'urgent' ? 0 : 1
+        if (aUrgent !== bUrgent) return aUrgent - bUrgent
+        return (
+          (getAppointmentDate(a, visitMap)?.getTime() || 0) -
+          (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
+          (Number(a.id) || 0) - (Number(b.id) || 0)
+        )
+      })
       .slice(0, HOME_SCAN_LIMIT)
   }, [uniqueScans, consultationRows, patientMap, visitMap, searchQuery, now])
 
@@ -577,32 +582,7 @@ export default function HomeOverview() {
             </div>
           </div>
 
-          {/* 3. Report Waiting for Signature */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
-              }
-            }}
-            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
-          >
-            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
-              <span>Report Waiting for Signature</span>
-              <FileCheck2 className="h-4 w-4 shrink-0 text-slate-500" />
-            </div>
-            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
-              {loading ? '—' : stats.waitingSignOffCount}
-            </div>
-            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
-              Start reviewing →
-            </div>
-          </div>
-
-          {/* 4. Report to be Completed */}
+          {/* 3. Report to be Completed */}
           <div
             role="button"
             tabIndex={0}
@@ -625,6 +605,31 @@ export default function HomeOverview() {
             <p className="mt-1 text-[13px] text-slate-500">Unfinished reports</p>
             <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
               Open reports →
+            </div>
+          </div>
+
+          {/* 4. Report Waiting for Signature */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
+              }
+            }}
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+          >
+            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
+              <span>Report Waiting for Signature</span>
+              <FileCheck2 className="h-4 w-4 shrink-0 text-slate-500" />
+            </div>
+            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
+              {loading ? '—' : stats.waitingSignOffCount}
+            </div>
+            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
+              Start reviewing →
             </div>
           </div>
         </div>

@@ -174,7 +174,7 @@ export default function NotificationDropdown() {
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition shadow-2xs cursor-pointer ${
+        className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition shadow-2xs cursor-pointer ${
           isOpen
             ? 'border-[#1f6b58] bg-[#e9f3f0] text-[#1f6b58]'
             : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -182,9 +182,9 @@ export default function NotificationDropdown() {
         aria-label="Notifications"
         aria-expanded={isOpen}
       >
-        <Bell className="h-4 w-4" />
+        <Bell className="h-3.5 w-3.5" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+          <span className="absolute -top-1 -right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}

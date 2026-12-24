@@ -68,7 +68,7 @@ export default function DoctorVisitsView({
         </div>
       )}
 
-      {/* Patient Info Card & Inline Schedule Form (Shown when a patient is selected) */}
+      {/* First: Schedule New Appointment (Shown when a patient is selected) */}
       {selectedPatient && patient && (
         <PatientVisitScheduler
           patient={patient}
@@ -82,11 +82,13 @@ export default function DoctorVisitsView({
           saving={saving}
           currentUser={currentUser}
           status={status}
+          showPatientRecord={false}
+          showAddVisitForm={true}
         />
       )}
 
-      {/* Main Readable Visits & Appointments Directory */}
-      <section className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden w-full flex-1 flex flex-col">
+      {/* Second: Main Readable Visits & Appointments Directory */}
+      <section className={`rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden w-full ${selectedPatient && patient ? '' : 'flex-1 flex flex-col'}`}>
         {/* Header & Controls */}
         <div className="border-b border-slate-200 p-4 bg-white">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -332,6 +334,25 @@ export default function DoctorVisitsView({
           </div>
         )}
       </section>
+
+      {/* Third: Patient Record Details (Shown when a patient is selected) */}
+      {selectedPatient && patient && (
+        <PatientVisitScheduler
+          patient={patient}
+          onEditPatient={onEditPatient}
+          visitData={visitData}
+          setVisitData={setVisitData}
+          defaultScanType={defaultScanType}
+          referralOptions={referralOptions}
+          onOpenReferralModal={onOpenReferralModal}
+          addVisit={addVisit}
+          saving={saving}
+          currentUser={currentUser}
+          status={status}
+          showPatientRecord={true}
+          showAddVisitForm={false}
+        />
+      )}
     </div>
   )
 }

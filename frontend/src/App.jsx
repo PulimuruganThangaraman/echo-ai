@@ -71,7 +71,7 @@ function LoginRoute() {
     return <Home />
   }
 
-  return isSignedIn() ? <Navigate to="/dashboard" replace /> : <Home />
+  return isSignedIn() ? <Navigate to="/home" replace /> : <Home />
 }
 
 function App() {
