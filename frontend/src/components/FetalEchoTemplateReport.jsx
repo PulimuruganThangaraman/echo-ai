@@ -582,9 +582,6 @@ export default function FetalEchoTemplateReport({
   const isAllDopplerEmpty = isMom
     ? momDopplerRows.length === 0 &&
       momTdiRows.length === 0 &&
-      isEmptyValue(fhrDisplay) &&
-      isEmptyValue(rhythmVal) &&
-      isEmptyValue(rhythmCommentsVal) &&
       isEmptyValue(dopplerComments)
     : dopplerList.every((item) => isEmptyValue(item.val)) &&
       isEmptyValue(fhrDisplay) &&
@@ -1188,10 +1185,12 @@ export default function FetalEchoTemplateReport({
         })()}
 
         {/* ========================================================================= */}
-        {/* 3. PULSED DOPPLER                                                         */}
+        {/* 3. PULSED DOPPLER (LEFT) & FINAL IMPRESSION (RIGHT)                       */}
         {/* ========================================================================= */}
+        {(!isAllDopplerEmpty || hasFinalImpressionContent) && (
+          <div className={(!isAllDopplerEmpty && hasFinalImpressionContent) ? 'mb-10 grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-6 items-start' : ''}>
         {!isAllDopplerEmpty && (
-          <section className={`mb-10 avoid-break ${!printSections.doppler ? 'print:hidden' : ''}`}>
+          <section className={`${hasFinalImpressionContent ? '' : 'mb-10'} avoid-break ${!printSections.doppler ? 'print:hidden' : ''}`}>
             <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
               <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
                 Pulsed Doppler
@@ -1293,7 +1292,7 @@ export default function FetalEchoTemplateReport({
             )}
 
             {(() => {
-              const hasRateRhythm = !isEmptyValue(fhrDisplay) || !isEmptyValue(rhythmVal) || !isEmptyValue(rhythmCommentsVal)
+              const hasRateRhythm = isFetal && (!isEmptyValue(fhrDisplay) || !isEmptyValue(rhythmVal) || !isEmptyValue(rhythmCommentsVal))
               const hasDopplerComments = !isEmptyValue(dopplerComments)
               if (!hasRateRhythm && !hasDopplerComments) return null
               const twoCol = hasRateRhythm && hasDopplerComments
@@ -1352,6 +1351,70 @@ export default function FetalEchoTemplateReport({
               )
             })()}
           </section>
+        )}
+
+        {hasFinalImpressionContent && (
+          <section className={`${!isAllDopplerEmpty ? '' : 'mb-10'} avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
+                Final Impression
+              </h2>
+              {renderSectionEditIcon('Final Impression', 'Final Impression')}
+            </div>
+
+            <div className="space-y-4">
+              {!isEmptyValue(impressionText) && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 avoid-break">
+                  <div className="text-xs sm:text-sm print:text-xs font-semibold text-slate-900 whitespace-pre-line leading-relaxed">
+                    {String(impressionText).trim()}
+                  </div>
+                </div>
+              )}
+
+              {icdEntries.length > 0 && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
+                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
+                    ICD Diagnosis Codes
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {icdEntries.map((item, idx) => (
+                      <span
+                        key={item.code || idx}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800"
+                      >
+                        {item.code && <strong className="text-teal-800">{item.code}</strong>}
+                        {(item.description || item.label) && <span>{item.description || item.label}</span>}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!isEmptyValue(finalAdditionalComments) && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
+                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
+                    Additional Comments
+                  </div>
+                  <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                    {String(finalAdditionalComments).trim()}
+                  </div>
+                </div>
+              )}
+
+              {!isEmptyValue(footerComments) && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
+                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
+                    Footer Comments
+                  </div>
+                  <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                    {String(footerComments).trim()}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+          </div>
         )}
 
         {/* ========================================================================= */}
@@ -1453,71 +1516,6 @@ export default function FetalEchoTemplateReport({
                   </div>
                 )
               })}
-            </div>
-          </section>
-        )}
-
-        {/* ========================================================================= */}
-        {/* 6. FINAL IMPRESSION & CLINICAL NARRATIVE                                  */}
-        {/* ========================================================================= */}
-        {hasFinalImpressionContent && (
-          <section className={`mb-10 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
-              <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                Final Impression
-              </h2>
-              {renderSectionEditIcon('Final Impression', 'Final Impression')}
-            </div>
-
-            <div className="space-y-4">
-              {!isEmptyValue(impressionText) && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 avoid-break">
-                  <div className="text-xs sm:text-sm print:text-xs font-semibold text-slate-900 whitespace-pre-line leading-relaxed">
-                    {String(impressionText).trim()}
-                  </div>
-                </div>
-              )}
-
-              {icdEntries.length > 0 && (
-                <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
-                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
-                    ICD Diagnosis Codes
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {icdEntries.map((item, idx) => (
-                      <span
-                        key={item.code || idx}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800"
-                      >
-                        {item.code && <strong className="text-teal-800">{item.code}</strong>}
-                        {(item.description || item.label) && <span>{item.description || item.label}</span>}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {!isEmptyValue(finalAdditionalComments) && (
-                <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
-                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
-                    Additional Comments
-                  </div>
-                  <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                    {String(finalAdditionalComments).trim()}
-                  </div>
-                </div>
-              )}
-
-              {!isEmptyValue(footerComments) && (
-                <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
-                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
-                    Footer Comments
-                  </div>
-                  <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                    {String(footerComments).trim()}
-                  </div>
-                </div>
-              )}
             </div>
           </section>
         )}
@@ -1739,15 +1737,17 @@ function EchoSubsection({ title, items }) {
             className={`px-3.5 py-2 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}
           >
             <div className="grid grid-cols-[1fr_110px] items-center gap-3">
-              <span className="font-medium text-slate-900 break-words">{item.label}</span>
-              <div className="flex justify-center text-center">{fmtEchoVal(item.val)}</div>
-            </div>
-            {!isEmptyValue(item.comment) && (
-              <div className="mt-1 text-[11px] text-slate-600 leading-relaxed whitespace-pre-line">
-                <span className="font-semibold text-slate-700">Comment:</span>{' '}
-                {String(item.comment).trim()}
+              <div>
+                <span className="font-medium text-slate-900 break-words">{item.label}</span>
+                {!isEmptyValue(item.comment) && (
+                  <div className="mt-1 text-[11px] text-slate-600 leading-relaxed whitespace-pre-line">
+                    <span className="font-semibold text-slate-700">Comment:</span>{' '}
+                    {String(item.comment).trim()}
+                  </div>
+                )}
               </div>
-            )}
+              <div className="flex items-center justify-center text-center">{fmtEchoVal(item.val)}</div>
+            </div>
           </div>
         ))}
       </div>

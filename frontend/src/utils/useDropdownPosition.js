@@ -135,11 +135,14 @@ export function useDropdownPosition({
       return false
     }
     const bounds = getAncestorVerticalBounds(triggerEl, window.innerHeight, 8)
+    const menuHeight = menuRef?.current?.scrollHeight
+      ? Math.min(maxMenuHeight, menuRef.current.scrollHeight)
+      : Math.min(maxMenuHeight, 160)
     const next = computeDropdownPosition({
       rect,
       viewportHeight: window.innerHeight,
       viewportWidth: window.innerWidth,
-      maxMenuHeight,
+      maxMenuHeight: menuHeight,
       minWidth,
       gap,
       boundaryTop: bounds.top,

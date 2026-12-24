@@ -106,6 +106,7 @@ export default function Visits() {
   const [revertConfirmVisit, setRevertConfirmVisit] = useState(null)
   const [revertingPatient, setRevertingPatient] = useState(false)
   const [revertError, setRevertError] = useState('')
+  const [priorityUpdating, setPriorityUpdating] = useState(null)
   const [cancelConfirmVisit, setCancelConfirmVisit] = useState(null)
   const [cancellingVisit, setCancellingVisit] = useState(false)
   const [cancelError, setCancelError] = useState('')
@@ -795,6 +796,11 @@ export default function Visits() {
 
       return {
         ...v,
+        scan: matchedScan || null,
+        scanId: matchedScan?.id || null,
+        priority: matchedScan?.priority || '',
+        priority_set_by: matchedScan?.priority_set_by || '',
+        abnormal: Boolean(matchedScan?.abnormal),
         patient: p,
         patientName,
         patientDisplayId,
@@ -992,7 +998,46 @@ export default function Visits() {
     )
   }
 
-  if (!currentUser.isFrontDesk) {
+  const getVisitPriority = (visit) => {
+    if (visit.isConsultation || visit.isPatientOnly || !visit.scanId) {
+      return { value: 'normal', byAi: false, editable: false }
+    }
+    const manual = String(visit.priority || '').toLowerCase()
+    const value = manual === 'urgent' || manual === 'normal' ? manual : visit.abnormal ? 'urgent' : 'normal'
+    const byAi = manual !== 'urgent' && manual !== 'normal' && Boolean(visit.abnormal)
+    const editable = currentUser?.isFrontDesk ? visit.priority_set_by !== 'doctor' : true
+    return { value, byAi, editable }
+  }
+
+  const handleTogglePriority = async (visit) => {
+    const { value, editable } = getVisitPriority(visit)
+    if (!editable || !visit.scanId || priorityUpdating === visit.scanId) return
+    const next = value === 'urgent' ? 'normal' : 'urgent'
+    const setBy = currentUser?.isFrontDesk ? 'frontdesk' : 'doctor'
+    const previous = { priority: visit.priority, priority_set_by: visit.priority_set_by }
+    const apply = (patch) =>
+      setAllClinicScans((list) => list.map((s) => (s.id === visit.scanId ? { ...s, ...patch } : s)))
+
+    apply({ priority: next, priority_set_by: setBy })
+    setPriorityUpdating(visit.scanId)
+    try {
+      const res = await scanService.updateScanPriority(visit.scanId, next, currentUser?.role)
+      if (res?.data) apply({ priority: res.data.priority, priority_set_by: res.data.priority_set_by })
+    } catch (err) {
+      apply(previous)
+      window.alert(err?.response?.data?.detail || 'Could not update priority. Please try again.')
+    } finally {
+      setPriorityUpdating(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
+  if (!currentUser.isFrontDesk && selectedPatient) {
     return (
       <div className="w-full flex-1 flex flex-col">
         <DoctorVisitsView
@@ -1124,12 +1169,6 @@ export default function Visits() {
       </div>
     )
   }
-
-  useEffect(() => {
-    if (!status) return
-    const timer = window.setTimeout(() => setStatus(''), 4000)
-    return () => window.clearTimeout(timer)
-  }, [status])
 
   return (
     <div className="w-full flex-1 flex flex-col space-y-4">
@@ -1316,7 +1355,10 @@ export default function Visits() {
                 <th className="py-3 px-4 whitespace-nowrap">Gender</th>
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
                 <th className="py-3 px-4 whitespace-nowrap">Scan / Appointment Type</th>
-                <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
+                <th className="py-3 px-4 whitespace-nowrap">Priority</th>
+                {currentUser.isFrontDesk && (
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
+                )}
                 <th className="py-3 px-5 text-center whitespace-nowrap">Actions</th>
               </tr>
             </thead>
@@ -1414,121 +1456,119 @@ export default function Visits() {
                       {getScanBadge(visit.scanType, visit.isConsultation)}
                     </td>
 
-                    {/* 7. Conversion */}
+                    {/* 7. Priority */}
                     <td
-                      className="py-3 px-4 text-center whitespace-nowrap"
+                      className="py-3 px-4 whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {isCancelled ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
-                          Cancelled
+                      {visit.isConsultation || visit.isPatientOnly || !visit.scanId ? (
+                        <span className="inline-flex items-center rounded-full border border-transparent bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500">
+                          Normal
                         </span>
-                      ) : !isRegistered ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (currentUser.isFrontDesk) {
-                              navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
-                                state: { visitRecord: visit },
-                              })
-                            } else {
-                              setConvertModalVisit(visit)
+                      ) : (() => {
+                        const { value: priority, byAi, editable } = getVisitPriority(visit)
+                        const isUrgent = priority === 'urgent'
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePriority(visit)}
+                            disabled={!editable || priorityUpdating === visit.scanId}
+                            title={
+                              editable
+                                ? `Click to mark as ${isUrgent ? 'Normal' : 'Urgent'}`
+                                : 'Priority set by doctor; front desk cannot change it'
                             }
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
-                        >
-                          <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                          <span>Convert to Patient</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetPatientId = visit.patient?.id || visit.patient_id
-                            if (targetPatientId) {
-                              navigate(`/visits?patient=${encodeURIComponent(String(targetPatientId))}&addVisit=1`)
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
-                        >
-                          <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
-                          <span>Convert to Visit</span>
-                        </button>
-                      )}
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs transition ${
+                              isUrgent
+                                ? 'border-rose-200/70 bg-rose-50 font-semibold text-rose-700'
+                                : 'border-transparent bg-slate-100 font-medium text-slate-600'
+                            } ${
+                              editable
+                                ? isUrgent
+                                  ? 'cursor-pointer hover:bg-rose-100'
+                                  : 'cursor-pointer hover:bg-slate-200'
+                                : 'cursor-not-allowed opacity-70'
+                            }`}
+                          >
+                            {isUrgent ? (byAi ? 'Urgent by AI' : 'Urgent') : 'Normal'}
+                          </button>
+                        )
+                      })()}
                     </td>
+
+                    {/* 8. Conversion (Front Desk only) */}
+                    {currentUser.isFrontDesk && (
+                      <td
+                        className="py-3 px-4 text-center whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isCancelled ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
+                            Cancelled
+                          </span>
+                        ) : !isRegistered ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentUser.isFrontDesk) {
+                                navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
+                                  state: { visitRecord: visit },
+                                })
+                              } else {
+                                setConvertModalVisit(visit)
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
+                          >
+                            <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                            <span>Convert to Patient</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetPatientId = visit.patient?.id || visit.patient_id
+                              if (targetPatientId) {
+                                navigate(`/visits?patient=${encodeURIComponent(String(targetPatientId))}&addVisit=1`)
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                            <span>Convert to Visit</span>
+                          </button>
+                        )}
+                      </td>
+                    )}
 
                     {/* 8. Actions */}
                     <td
                       className="py-3 px-5 text-center whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {!currentUser.isFrontDesk ? (
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSchedulePatientId(String(visit.patient_id || ''))
-                              setAppointmentCategory('Scan')
-                              setBookingModalOpen(true)
-                            }}
-                            title={`Schedule another appointment for ${visit.patientName}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 shadow-2xs transition cursor-pointer whitespace-nowrap"
-                          >
-                            <CalendarCheck className="h-3 w-3 text-emerald-700" />
-                            <span>Schedule</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigate(
-                                `/echo-studies?patient=${visit.patient_id}&visit=${visit.id || ''}&type=${encodeURIComponent(
-                                  visit.scanType || 'Adult Echo'
-                                )}`
-                              )
-                            }}
-                            title="Open scan reporting study"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#0b7a53] hover:bg-[#096444] text-white shadow-2xs transition cursor-pointer whitespace-nowrap"
-                          >
-                            <FileText className="h-3 w-3" />
-                            <span>Report</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => deleteVisit(visit.id, visit.patient_id)}
-                            className="rounded p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
-                            title="Delete visit record"
-                            aria-label={`Delete visit for ${visit.patientName}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            const rect = e.currentTarget.getBoundingClientRect()
-                            const menuHeight = 232
-                            const openUp = rect.bottom + menuHeight > window.innerHeight - 12
-                            setContextMenuState((prev) =>
-                              prev?.visit?.id === visit.id
-                                ? null
-                                : {
-                                  visit,
-                                  top: openUp ? Math.max(12, rect.top - menuHeight - 6) : rect.bottom + 6,
-                                  right: Math.max(12, window.innerWidth - rect.right),
-                                }
-                            )
-                          }}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800 transition cursor-pointer"
-                          title="More actions"
-                          aria-label={`More actions for ${visit.patientName}`}
-                        >
-                          <MoreVertical className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          const menuHeight = 232
+                          const openUp = rect.bottom + menuHeight > window.innerHeight - 12
+                          setContextMenuState((prev) =>
+                            prev?.visit?.id === visit.id
+                              ? null
+                              : {
+                                visit,
+                                top: openUp ? Math.max(12, rect.top - menuHeight - 6) : rect.bottom + 6,
+                                right: Math.max(12, window.innerWidth - rect.right),
+                              }
+                          )
+                        }}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800 transition cursor-pointer"
+                        title="More actions"
+                        aria-label={`More actions for ${visit.patientName}`}
+                      >
+                        <MoreVertical className="h-3.5 w-3.5" />
+                      </button>
                     </td>
                   </tr>
                 )
@@ -1729,7 +1769,7 @@ export default function Visits() {
                 onClick={() => {
                   const v = contextMenuState.visit
                   setContextMenuState(null)
-                  selectPatient(v.patient_id, true)
+                  setSchedulePatientId(String(v.patient_id || ''))
                   setAppointmentCategory('Doctor')
                   setBookingModalOpen(true)
                 }}
@@ -1805,22 +1845,6 @@ export default function Visits() {
               >
                 <UserPlus className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
                 <span>Convert to Patient/Visit</span>
-              </button>
-            )}
-
-            {canRevertConversion && !isCancelled && (
-              <button
-                type="button"
-                onClick={() => {
-                  const v = contextMenuState.visit
-                  setContextMenuState(null)
-                  setRevertError('')
-                  setRevertConfirmVisit(v)
-                }}
-                className="flex w-full items-center gap-2.5 px-3.5 py-2 bg-[#e9f3f0] text-[#1f6b58] hover:bg-[#dceee8] font-semibold transition cursor-pointer"
-              >
-                <Undo2 className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
-                <span>Revert to Unregistered</span>
               </button>
             )}
 

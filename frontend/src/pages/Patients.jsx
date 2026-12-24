@@ -344,21 +344,6 @@ export default function Patients() {
                     {/* Actions */}
                     <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            navigate(
-                              currentUser.isFrontDesk
-                                ? `/patients/${patient.id}?addVisit=1`
-                                : `/patients/${patient.id}`
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition shadow-2xs cursor-pointer"
-                          title="Schedule appointment (Scan or Doctor consultation)"
-                        >
-                          <Calendar className="h-3 w-3 text-teal-600" />
-                          <span>Schedule</span>
-                        </button>
                         {!currentUser.isFrontDesk && (
                           <button
                             type="button"
@@ -369,7 +354,6 @@ export default function Patients() {
                             <Edit className="h-3.5 w-3.5" />
                           </button>
                         )}
-
                       </div>
                     </td>
                   </tr>

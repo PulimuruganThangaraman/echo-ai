@@ -232,6 +232,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [visitId, setVisitId] = useState(params.get('visit') || '')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [normalAppliedValues, setNormalAppliedValues] = useState(null)
   const [savedTick, setSavedTick] = useState(0)
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false)
   const [isFinalizing, setIsFinalizing] = useState(false)
@@ -277,7 +278,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           setZScoreRefs(res.data)
         }
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [])
 
   const patientOptions = useMemo(() => {
@@ -317,7 +318,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           if (match.findings && typeof match.findings === 'string' && match.findings.startsWith('{')) {
             try {
               parsedData = { ...parsedData, ...JSON.parse(match.findings) }
-            } catch (e) {}
+            } catch (e) { }
           }
           const resolvedStatus = match.status || parsedData.investigationStatus || 'Draft'
           const hasExplicitCompleted = typeof parsedData.reportCompleted === 'boolean'
@@ -326,10 +327,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             : String(resolvedStatus).toLowerCase() === 'completed' || parsedData.reportDone === 'Completed'
           const isFinalizedRecord = Boolean(
             parsedData.isFinalized ||
-              parsedData.finalized ||
-              parsedData.is_finalized ||
-              String(resolvedStatus).toLowerCase() === 'completed' ||
-              isCompletedStatus,
+            parsedData.finalized ||
+            parsedData.is_finalized ||
+            String(resolvedStatus).toLowerCase() === 'completed' ||
+            isCompletedStatus,
           )
           const mergedData = {
             ...emptyData(scanType),
@@ -573,51 +574,100 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       'NO VALVAR REGURGITATION\nNORMAL LV AND RV CONTRACTILITY\nNO EVIDENCE OF PAH\nNO EFFUSION',
   }
 
-  const handleScatterNormal = () => {
+  const currentScanIdParam = params.get('scanId') || ''
+  useEffect(() => {
+    setNormalAppliedValues(null)
+  }, [scanType, visitId, currentScanIdParam])
+
+  const handleToggleDefaultNormal = () => {
     if (isFinalized) return
+
+    if (normalAppliedValues) {
+      setData((prev) => {
+        const updated = { ...prev }
+        Object.entries(normalAppliedValues).forEach(([key, appliedVal]) => {
+          updated[key] = typeof appliedVal === 'boolean' ? false : ''
+        })
+        echoSectionsFor(scanType).forEach((section) => {
+          section.fields.forEach((field) => {
+            if (field.type === 'select') {
+              updated[field.key] = ''
+            }
+            if (`${field.key}Comment` in updated) {
+              updated[`${field.key}Comment`] = ''
+            }
+          })
+        })
+        if (!usesMomFields(scanType)) {
+          updated.rhythm = ''
+          updated.rhythmComments = ''
+        }
+        updated.impression = ''
+        updated.headerComments = ''
+        updated.footerComments = ''
+        updated.finalAdditionalComments = ''
+        updated.additionalComments = ''
+        updated.comments = ''
+        updated.dopplerComments = ''
+        updated.auditorComments = ''
+        updated.internalComments = ''
+        updated.impressionComments = ''
+        updated.icdComments = []
+        updated.icdCode = ''
+        updated.disclaimer = ''
+        updated.disclaimerComments = ''
+        updated.reportType = 'Normal'
+        updated.abnormal = false
+        updated.ambiguity = false
+        return updated
+      })
+      setNormalAppliedValues(null)
+      return
+    }
+
     const defaultImpression =
       DEFAULT_NORMAL_IMPRESSION_BY_TYPE[scanType] || DEFAULT_NORMAL_IMPRESSION_BY_TYPE['Adult Echo']
-    const existingImpression = String(data.impression || '').trim()
-    const shouldReplaceImpression =
-      !existingImpression ||
-      existingImpression === defaultImpression ||
-      window.confirm('Final Impression already contains text. Replace it with the default normal impression?')
+    const applied = {}
+    const updated = { ...data }
 
-    setData((prev) => {
-      const updated = { ...prev }
-      echoSectionsFor(scanType).forEach((section) => {
-        section.fields.forEach((field) => {
-          if (field.type === 'select') {
-            if (field.options?.includes('Absent')) {
-              updated[field.key] = 'Absent'
-            } else if (field.options?.includes('Normal')) {
-              updated[field.key] = 'Normal'
-            } else if (field.options?.length > 0) {
-              updated[field.key] = field.options[0]
-            }
+    echoSectionsFor(scanType).forEach((section) => {
+      section.fields.forEach((field) => {
+        if (field.type === 'select') {
+          let nextVal = ''
+          if (field.options?.includes('Absent')) {
+            nextVal = 'Absent'
+          } else if (field.options?.includes('Normal')) {
+            nextVal = 'Normal'
+          } else if (field.options?.length > 0) {
+            nextVal = field.options[0]
           }
-        })
+          if (nextVal) {
+            updated[field.key] = nextVal
+            applied[field.key] = nextVal
+          }
+        }
+        if (`${field.key}Comment` in updated) {
+          updated[`${field.key}Comment`] = ''
+        }
       })
-      updated.rhythm = 'Normal'
-      if (usesMomFields(scanType) && !String(prev.impression || '').trim()) {
-        updated.impression = adultNormalImpressionLines.join('\n')
-      }
-      updated.reportType = 'Normal'
-      updated.abnormal = false
-      updated.ambiguity = false
-      updated.headerComments = ''
-      updated.footerComments = ''
-      updated.finalAdditionalComments = ''
-      updated.dopplerComments = ''
-      updated.comments = ''
-      if (shouldReplaceImpression) {
-        updated.impression = defaultImpression
-      }
-      return updated
     })
-    if (shouldReplaceImpression) {
-      setErrors((prev) => ({ ...prev, impression: '' }))
+
+    if (!usesMomFields(scanType)) {
+      updated.rhythm = 'Normal'
+      updated.rhythmComments = ''
+      applied.rhythm = 'Normal'
     }
+
+    updated.impression = defaultImpression
+    applied.impression = defaultImpression
+    updated.reportType = 'Normal'
+    applied.reportType = 'Normal'
+    updated.abnormal = false
+    updated.ambiguity = false
+
+    setData(updated)
+    setNormalAppliedValues(applied)
+    setErrors((prev) => ({ ...prev, impression: '' }))
   }
 
   const handleLmpChange = (val) => {
@@ -803,17 +853,17 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         // Adult/Pediatric split the sections over two tabs: only check the tab being saved.
         .filter((section) => !scopeTab || !usesMomFields(scanType) || section.title === scopeTab)
         .forEach((section) => {
-        section.fields.forEach((field) => {
-          const val = data[field.key]
-          if (val && String(val).toLowerCase() === 'abnormal') {
-            const commentKey = `${field.key}Comment`
-            const commentVal = data[commentKey]
-            if (!commentVal || !String(commentVal).trim()) {
-              newErrors[commentKey] = `${field.label} comment is required when marked abnormal`
+          section.fields.forEach((field) => {
+            const val = data[field.key]
+            if (val && String(val).toLowerCase() === 'abnormal') {
+              const commentKey = `${field.key}Comment`
+              const commentVal = data[commentKey]
+              if (!commentVal || !String(commentVal).trim()) {
+                newErrors[commentKey] = `${field.label} comment is required when marked abnormal`
+              }
             }
-          }
+          })
         })
-      })
     }
 
     const isCompleted = data.reportDone === 'Completed' || data.reportCompleted || data.doctorSignedOff
@@ -1060,20 +1110,25 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           <button
             type="button"
             className="secondary-button inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={handleScatterNormal}
+            onClick={handleToggleDefaultNormal}
             disabled={isFinalized}
-            title="Scatter normal findings across all sections"
+            title={
+              normalAppliedValues
+                ? 'Clear values populated by Default Normal'
+                : 'Populate empty report fields with default Normal values'
+            }
           >
-            <Sparkles className="h-4 w-4 text-teal-600" />
-            Scatter Normal
-          </button>
-          <button
-            className="primary-button disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={() => save()}
-            disabled={saving || isFinalized}
-          >
-            <Save className="h-4 w-4" />
-            {saving ? 'Saving…' : 'Save report'}
+            {normalAppliedValues ? (
+              <>
+                <X className="h-4 w-4 text-slate-500" />
+                Clear
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4 text-teal-600" />
+                Default Normal
+              </>
+            )}
           </button>
           {saved && (
             <span className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700">
@@ -1092,82 +1147,66 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </div>
       )}
       <fieldset disabled={isFinalized} className="contents">
-      <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
-        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]">
-          <label className="field-label">
-            <span className="select-none">Patient ID</span>
-            <input
-              type="text"
-              readOnly
-              className="field-control bg-slate-50 text-slate-700 cursor-default"
-              value={
-                patient
-                  ? (patient.patient_id || String(patient.id || ''))
-                  : (patientId || '')
-              }
-              placeholder="Patient ID"
-            />
-          </label>
-          <label className="field-label">
-            <span className="select-none">Visit</span>
-            <CustomSelect
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-              value={visitId}
-              onChange={(e) => {
-                const newVisitId = e.target.value
-                setVisitId(newVisitId)
-                const newVisit = visits.find((v) => String(v.id) === String(newVisitId))
-                if (newVisit?.notes) {
-                  setData((prev) => ({ ...prev, indication: newVisit.notes }))
+        <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]">
+            <label className="field-label">
+              <span className="select-none">Patient ID</span>
+              <input
+                type="text"
+                readOnly
+                className="field-control bg-slate-50 text-slate-700 cursor-default"
+                value={
+                  patient
+                    ? (patient.patient_id || String(patient.id || ''))
+                    : (patientId || '')
                 }
-              }}
-            >
-              <option value="">Select</option>
-              {visits.map((visit) => (
-                <option key={visit.id} value={visit.id}>
-                  {visit.visit_date ? new Date(visit.visit_date).toLocaleString() : visit.id}
-                </option>
-              ))}
-            </CustomSelect>
-          </label>
-          <Field
-            label="Report title *"
-            value={data.reportTitle}
-            onChange={(value) => {
-              setData((prev) => ({ ...prev, reportTitle: value }))
-              if (value?.trim()) setErrors((prev) => ({ ...prev, reportTitle: '' }))
-            }}
-            hasError={Boolean(errors.reportTitle)}
-            error={errors.reportTitle}
-          />
-          <Field
-            label="Indication *"
-            value={data.indication}
-            onChange={(value) => {
-              setData((prev) => ({ ...prev, indication: value }))
-              if (value?.trim()) setErrors((prev) => ({ ...prev, indication: '' }))
-            }}
-            hasError={Boolean(errors.indication)}
-            error={errors.indication}
-          />
-          {!usesMomFields(scanType) && (
+                placeholder="Patient ID"
+              />
+            </label>
+            <label className="field-label">
+              <span className="select-none">Visit</span>
+              <CustomSelect
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                value={visitId}
+                onChange={(e) => {
+                  const newVisitId = e.target.value
+                  setVisitId(newVisitId)
+                  const newVisit = visits.find((v) => String(v.id) === String(newVisitId))
+                  if (newVisit?.notes) {
+                    setData((prev) => ({ ...prev, indication: newVisit.notes }))
+                  }
+                }}
+              >
+                <option value="">Select</option>
+                {visits.map((visit) => (
+                  <option key={visit.id} value={visit.id}>
+                    {visit.visit_date ? new Date(visit.visit_date).toLocaleString() : visit.id}
+                  </option>
+                ))}
+              </CustomSelect>
+            </label>
             <Field
-              label="Type of report"
-              type="select"
-              options={['Normal', 'Abnormal', 'Variant']}
-              value={data.reportType || 'Normal'}
-              onChange={(val) => {
-                setData((prev) => ({
-                  ...prev,
-                  reportType: val,
-                  abnormal: val === 'Abnormal',
-                  ambiguity: val === 'Variant',
-                }))
+              label="Report title *"
+              value={data.reportTitle}
+              onChange={(value) => {
+                setData((prev) => ({ ...prev, reportTitle: value }))
+                if (value?.trim()) setErrors((prev) => ({ ...prev, reportTitle: '' }))
               }}
+              hasError={Boolean(errors.reportTitle)}
+              error={errors.reportTitle}
             />
-          )}
-        </div>
-      </Section>
+            <Field
+              label="Indication *"
+              value={data.indication}
+              onChange={(value) => {
+                setData((prev) => ({ ...prev, indication: value }))
+                if (value?.trim()) setErrors((prev) => ({ ...prev, indication: '' }))
+              }}
+              hasError={Boolean(errors.indication)}
+              error={errors.indication}
+            />
+          </div>
+        </Section>
       </fieldset>
 
       <div className="mt-4">
@@ -1183,249 +1222,249 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       </div>
       <fieldset disabled={isFinalized} className="contents">
 
-      {activeTab === 'Gestation Details' && (
-        <Section title="Pregnancy dating">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field
-              label="LMP *"
-              type="date"
-              value={data.lmp}
-              onChange={handleLmpChange}
-              hasError={Boolean(errors.lmp)}
-              error={errors.lmp}
-            />
-            <Field
-              label="EDD *"
-              type="date"
-              value={data.edd}
-              onChange={handleEddChange}
-              hasError={Boolean(errors.edd)}
-              error={errors.edd}
-            />
-            <Field
-              label="Gestational age – weeks"
-              type="number"
-              min={0}
-              value={data.gaWeeks}
-              onChange={(val) => setData((prev) => ({ ...prev, gaWeeks: val }))}
-              hasError={Boolean(errors.gaWeeks)}
-              error={errors.gaWeeks}
-            />
-            <Field
-              label="Days"
-              type="number"
-              min={0}
-              value={data.gaDays}
-              onChange={(val) => setData((prev) => ({ ...prev, gaDays: val }))}
-              hasError={Boolean(errors.gaDays)}
-              error={errors.gaDays}
-            />
-            <Field
-              label="Dating method"
-              type="select"
-              options={['LMP', 'EDD', 'Embryo transfer', 'Ultrasound']}
-              addable
-              optionField="datingMethod"
-              value={data.datingMethod}
-              onChange={(val) => setData((prev) => ({ ...prev, datingMethod: val }))}
-            />
-            <Field
-              label="Embryo transfer date"
-              type="date"
-              value={data.etDate}
-              onChange={handleEtDateChange}
-              hasError={Boolean(errors.etDate)}
-              error={errors.etDate}
-            />
-            <Field
-              label="Blastocyst transfer date"
-              type="date"
-              value={data.btDate}
-              onChange={handleBtDateChange}
-            />
-            <Field
-              label="Number of fetuses *"
-              type="select"
-              options={['Single', 'Twins', 'Triplets', 'Four']}
-              addable
-              optionField="fetuses"
-              value={data.fetuses}
-              onChange={(val) => {
-                setData((prev) => ({ ...prev, fetuses: val }))
-                if (val && String(val).trim()) setErrors((prev) => ({ ...prev, fetuses: '' }))
-              }}
-              hasError={Boolean(errors.fetuses)}
-              error={errors.fetuses}
-            />
+        {activeTab === 'Gestation Details' && (
+          <Section title="Pregnancy dating">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field
+                label="LMP *"
+                type="date"
+                value={data.lmp}
+                onChange={handleLmpChange}
+                hasError={Boolean(errors.lmp)}
+                error={errors.lmp}
+              />
+              <Field
+                label="EDD *"
+                type="date"
+                value={data.edd}
+                onChange={handleEddChange}
+                hasError={Boolean(errors.edd)}
+                error={errors.edd}
+              />
+              <Field
+                label="Gestational age – weeks"
+                type="number"
+                min={0}
+                value={data.gaWeeks}
+                onChange={(val) => setData((prev) => ({ ...prev, gaWeeks: val }))}
+                hasError={Boolean(errors.gaWeeks)}
+                error={errors.gaWeeks}
+              />
+              <Field
+                label="Days"
+                type="number"
+                min={0}
+                value={data.gaDays}
+                onChange={(val) => setData((prev) => ({ ...prev, gaDays: val }))}
+                hasError={Boolean(errors.gaDays)}
+                error={errors.gaDays}
+              />
+              <Field
+                label="Dating method"
+                type="select"
+                options={['LMP', 'EDD', 'Embryo transfer', 'Ultrasound']}
+                addable
+                optionField="datingMethod"
+                value={data.datingMethod}
+                onChange={(val) => setData((prev) => ({ ...prev, datingMethod: val }))}
+              />
+              <Field
+                label="Embryo transfer date"
+                type="date"
+                value={data.etDate}
+                onChange={handleEtDateChange}
+                hasError={Boolean(errors.etDate)}
+                error={errors.etDate}
+              />
+              <Field
+                label="Blastocyst transfer date"
+                type="date"
+                value={data.btDate}
+                onChange={handleBtDateChange}
+              />
+              <Field
+                label="Number of fetuses *"
+                type="select"
+                options={['Single', 'Twins', 'Triplets', 'Four']}
+                addable
+                optionField="fetuses"
+                value={data.fetuses}
+                onChange={(val) => {
+                  setData((prev) => ({ ...prev, fetuses: val }))
+                  if (val && String(val).trim()) setErrors((prev) => ({ ...prev, fetuses: '' }))
+                }}
+                hasError={Boolean(errors.fetuses)}
+                error={errors.fetuses}
+              />
+            </div>
+          </Section>
+        )}
+
+        {usesMomFields(scanType) && activeTab === 'Patient Information' && (
+          <AdultPatientInformation
+            patient={patient}
+            visit={visits.find((v) => String(v.id) === String(visitId))}
+            data={{ ...data, ...calculated }}
+            setData={setData}
+            errors={errors}
+            setErrors={setErrors}
+          />
+        )}
+
+        {usesMomFields(scanType) && (activeTab === ADULT_SITUS_TAB || activeTab === ADULT_VALVES_TAB) && (
+          <div className="space-y-4">
+            {adultEchoSections
+              .filter((section) => section.title === activeTab)
+              .map((section) => (
+                <Section key={section.title} title={section.title}>
+                  <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
+                </Section>
+              ))}
+            {activeTab === ADULT_VALVES_TAB && (
+              <Section title="Additional Comments">
+                <Field
+                  type="textarea"
+                  rows={5}
+                  label="Additional comments"
+                  value={data.comments}
+                  onChange={(value) => setData((prev) => ({ ...prev, comments: value }))}
+                />
+              </Section>
+            )}
           </div>
-        </Section>
-      )}
+        )}
 
-      {usesMomFields(scanType) && activeTab === 'Patient Information' && (
-        <AdultPatientInformation
-          patient={patient}
-          visit={visits.find((v) => String(v.id) === String(visitId))}
-          data={{ ...data, ...calculated }}
-          setData={setData}
-          errors={errors}
-          setErrors={setErrors}
-        />
-      )}
-
-      {usesMomFields(scanType) && (activeTab === ADULT_SITUS_TAB || activeTab === ADULT_VALVES_TAB) && (
-        <div className="space-y-4">
-          {adultEchoSections
-            .filter((section) => section.title === activeTab)
-            .map((section) => (
+        {/* Structural Details / Echo details */}
+        {(activeTab === 'Structural Details' || activeTab === 'Echo details') && (
+          <div className="space-y-4">
+            {echoSectionsFor(scanType).map((section) => (
               <Section key={section.title} title={section.title}>
                 <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
               </Section>
             ))}
-          {activeTab === ADULT_VALVES_TAB && (
-            <Section title="Additional Comments">
-              <Field
-                type="textarea"
-                rows={5}
-                label="Additional comments"
-                value={data.comments}
-                onChange={(value) => setData((prev) => ({ ...prev, comments: value }))}
-              />
+            <Section title="Additional details">
+              <div className="grid gap-3">
+                <Field
+                  type="textarea"
+                  rows={5}
+                  label="Additional comments"
+                  value={data.comments}
+                  onChange={(value) => setData({ ...data, comments: value })}
+                />
+              </div>
             </Section>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* Structural Details / Echo details */}
-      {(activeTab === 'Structural Details' || activeTab === 'Echo details') && (
-        <div className="space-y-4">
-          {echoSectionsFor(scanType).map((section) => (
-            <Section key={section.title} title={section.title}>
-              <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
-            </Section>
-          ))}
-          <Section title="Additional details">
-            <div className="grid gap-3">
-              <Field
-                type="textarea"
-                rows={5}
-                label="Additional comments"
-                value={data.comments}
-                onChange={(value) => setData({ ...data, comments: value })}
-              />
-            </div>
+        {/* Fetal Cardiac Biometry */}
+        {usesMomFields(scanType) && isBiometryTab(activeTab) && (
+          <AdultCardiometry data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
+        )}
+        {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
+          <FetalCardiometry
+            data={{ ...data, ...calculated }}
+            setData={setData}
+            calculated={calculated}
+            zScoreRefs={zScoreRefs}
+          />
+        )}
+
+        {/* Fetal Pulsed Doppler */}
+        {usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+          <AdultPulsedDoppler data={data} setData={setData} errors={errors} />
+        )}
+        {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
+          <FetalPulsedDoppler
+            data={{ ...data, ...calculated }}
+            setData={setData}
+            calculated={calculated}
+            errors={errors}
+            setErrors={setErrors}
+          />
+        )}
+
+        {/* Fetal M Mode */}
+        {usesMomFields(scanType) && activeTab === 'M mode' && (
+          <AdultMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
+        )}
+        {usesFetalLayout(scanType) && !usesMomFields(scanType) && activeTab === 'M mode' && (
+          <FetalMMode
+            data={{ ...data, ...calculated }}
+            setData={setData}
+            calculated={calculated}
+            errors={errors}
+          />
+        )}
+
+        {/* Fetal Images */}
+        {usesFetalLayout(scanType) && activeTab === 'Images' && (
+          <ReportImagesTab
+            patientId={patientId}
+            visitId={visitId}
+            images={reportImages}
+            setImages={setReportImages}
+            selectedImageIds={data.selectedImageIds}
+            onSelectedImageIdsChange={(ids) => setData((prev) => ({ ...prev, selectedImageIds: ids }))}
+            currentUser={currentUser}
+            loading={loadingImages}
+          />
+        )}
+
+        {/* Fetal Final Impression */}
+        {usesFetalLayout(scanType) && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
+          <FetalFinalImpression
+            data={data}
+            setData={setData}
+            doctors={doctors}
+            errors={errors}
+            setErrors={setErrors}
+            isDoctor={isDoctor}
+            isClinician={isClinician}
+            isFinalized={isFinalized}
+            onRequestFinalize={() => setFinalizeModalOpen(true)}
+            onSubmitForSignOff={() => save({ submitForSignOff: true })}
+            saving={saving}
+            onScatterNormal={handleToggleDefaultNormal}
+            normalImpressionLines={usesMomFields(scanType) ? adultNormalImpressionLines : []}
+            isMomWorkflow={usesMomFields(scanType)}
+          />
+        )}
+
+        {/* Non-Fetal Echo tabs */}
+        {!usesFetalLayout(scanType) && fields.length > 0 && (
+          <Section title={activeTab} description="All blank measurements are omitted from the final report. Calculated fields update when their source measurements are entered.">
+            {['Biometry', 'Aortic'].includes(activeTab) ? (
+              <ZScoreGrid fields={fields} data={{ ...data, ...calculated }} setData={setData} />
+            ) : (
+              <FieldGrid fields={fields} data={{ ...data, ...calculated }} setData={setData} />
+            )}
+            {Object.keys(calculated).length > 0 && (
+              <div className="mt-4 rounded-lg bg-primary-50 p-3 text-sm text-primary-800">
+                Calculated: {Object.entries(calculated).map(([key, value]) => (
+                  <span className="mr-4" key={key}>
+                    <strong>{key.replace(/([A-Z])/g, ' $1')}:</strong> {value}
+                  </span>
+                ))}
+              </div>
+            )}
           </Section>
-        </div>
-      )}
+        )}
 
-      {/* Fetal Cardiac Biometry */}
-      {usesMomFields(scanType) && isBiometryTab(activeTab) && (
-        <AdultCardiometry data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
-      )}
-      {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
-        <FetalCardiometry
-          data={{ ...data, ...calculated }}
-          setData={setData}
-          calculated={calculated}
-          zScoreRefs={zScoreRefs}
-        />
-      )}
-
-      {/* Fetal Pulsed Doppler */}
-      {usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
-        <AdultPulsedDoppler data={data} setData={setData} errors={errors} />
-      )}
-      {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
-        <FetalPulsedDoppler
-          data={{ ...data, ...calculated }}
-          setData={setData}
-          calculated={calculated}
-          errors={errors}
-          setErrors={setErrors}
-        />
-      )}
-
-      {/* Fetal M Mode */}
-      {usesMomFields(scanType) && activeTab === 'M mode' && (
-        <AdultMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
-      )}
-      {usesFetalLayout(scanType) && !usesMomFields(scanType) && activeTab === 'M mode' && (
-        <FetalMMode
-          data={{ ...data, ...calculated }}
-          setData={setData}
-          calculated={calculated}
-          errors={errors}
-        />
-      )}
-
-      {/* Fetal Images */}
-      {usesFetalLayout(scanType) && activeTab === 'Images' && (
-        <ReportImagesTab
-          patientId={patientId}
-          visitId={visitId}
-          images={reportImages}
-          setImages={setReportImages}
-          selectedImageIds={data.selectedImageIds}
-          onSelectedImageIdsChange={(ids) => setData((prev) => ({ ...prev, selectedImageIds: ids }))}
-          currentUser={currentUser}
-          loading={loadingImages}
-        />
-      )}
-
-      {/* Fetal Final Impression */}
-      {usesFetalLayout(scanType) && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
-        <FetalFinalImpression
-          data={data}
-          setData={setData}
-          doctors={doctors}
-          errors={errors}
-          setErrors={setErrors}
-          isDoctor={isDoctor}
-          isClinician={isClinician}
-          isFinalized={isFinalized}
-          onRequestFinalize={() => setFinalizeModalOpen(true)}
-          onSubmitForSignOff={() => save({ submitForSignOff: true })}
-          saving={saving}
-          onScatterNormal={handleScatterNormal}
-          normalImpressionLines={usesMomFields(scanType) ? adultNormalImpressionLines : []}
-          isMomWorkflow={usesMomFields(scanType)}
-        />
-      )}
-
-      {/* Non-Fetal Echo tabs */}
-      {!usesFetalLayout(scanType) && fields.length > 0 && (
-        <Section title={activeTab} description="All blank measurements are omitted from the final report. Calculated fields update when their source measurements are entered.">
-          {['Biometry', 'Aortic'].includes(activeTab) ? (
-            <ZScoreGrid fields={fields} data={{ ...data, ...calculated }} setData={setData} />
-          ) : (
-            <FieldGrid fields={fields} data={{ ...data, ...calculated }} setData={setData} />
-          )}
-          {Object.keys(calculated).length > 0 && (
-            <div className="mt-4 rounded-lg bg-primary-50 p-3 text-sm text-primary-800">
-              Calculated: {Object.entries(calculated).map(([key, value]) => (
-                <span className="mr-4" key={key}>
-                  <strong>{key.replace(/([A-Z])/g, ' $1')}:</strong> {value}
-                </span>
-              ))}
-            </div>
-          )}
-        </Section>
-      )}
-
-      {!usesFetalLayout(scanType) && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
-      {!usesFetalLayout(scanType) && activeTab === 'Impression' && (
-        <Impression
-          data={data}
-          setData={setData}
-          doctors={doctors}
-          errors={errors}
-          setErrors={setErrors}
-          isDoctor={isDoctor}
-          isClinician={Boolean(currentUser?.isClinician)}
-          isFinalized={isFinalized}
-          onRequestFinalize={() => setFinalizeModalOpen(true)}
-        />
-      )}
-      {activeTab === 'Referral letter' && <ReferralLetter data={data} setData={setData} doctors={doctors} patient={patient} />}
+        {!usesFetalLayout(scanType) && activeTab === 'Custom measurements' && <CustomMeasurements data={data} setData={setData} />}
+        {!usesFetalLayout(scanType) && activeTab === 'Impression' && (
+          <Impression
+            data={data}
+            setData={setData}
+            doctors={doctors}
+            errors={errors}
+            setErrors={setErrors}
+            isDoctor={isDoctor}
+            isClinician={Boolean(currentUser?.isClinician)}
+            isFinalized={isFinalized}
+            onRequestFinalize={() => setFinalizeModalOpen(true)}
+          />
+        )}
+        {activeTab === 'Referral letter' && <ReferralLetter data={data} setData={setData} doctors={doctors} patient={patient} />}
       </fieldset>
       {activeTab === 'Preview' && (
         <ReportPreview
@@ -1441,75 +1480,73 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           onNavigateTab={isFinalized ? null : (tab) => setActiveTab(normalizeTabName(tab, scanType))}
           onPrevious={isFinalized ? null : (currentIndex > 0 ? handlePrevious : null)}
           footerTopRow={
-            usesMomFields(scanType) ? (
-              <>
-                <div className="w-full sm:w-44 shrink-0">
-                  <Field
-                    label="Type of report"
-                    type="select"
-                    options={['Normal', 'Abnormal', 'Variant']}
-                    value={data.reportType || 'Normal'}
-                    disabled={isFinalized}
-                    onChange={(val) => {
-                      if (isFinalized) return
-                      setData((prev) => ({
-                        ...prev,
-                        reportType: val,
-                        abnormal: val === 'Abnormal',
-                        ambiguity: val === 'Variant',
-                      }))
-                    }}
-                  />
-                </div>
+            <>
+              <div className="w-full sm:w-44 shrink-0">
+                <Field
+                  label="Type of report"
+                  type="select"
+                  options={['Normal', 'Abnormal', 'Variant']}
+                  value={data.reportType || 'Normal'}
+                  disabled={isFinalized}
+                  onChange={(val) => {
+                    if (isFinalized) return
+                    setData((prev) => ({
+                      ...prev,
+                      reportType: val,
+                      abnormal: val === 'Abnormal',
+                      ambiguity: val === 'Variant',
+                    }))
+                  }}
+                />
+              </div>
 
-                <div className="shrink-0">
-                  {isClinician ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2">
-                      <div>
-                        <p className="text-xs font-semibold text-indigo-900">
-                          {data.investigationStatus === 'Pending Sign-off'
-                            ? 'Submitted for Doctor Sign-off'
-                            : 'Ready for Doctor Review?'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={saving || isFinalized}
-                        onClick={() => save({ submitForSignOff: true })}
-                        className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
-                      >
-                        {saving
-                          ? 'Submitting...'
-                          : data.investigationStatus === 'Pending Sign-off'
-                            ? 'Resubmit for Sign-off'
-                            : 'Submit for Sign-off'}
-                      </button>
+              <div className="shrink-0">
+                {isClinician ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2">
+                    <div>
+                      <p className="text-xs font-semibold text-indigo-900">
+                        {data.investigationStatus === 'Pending Sign-off'
+                          ? 'Submitted for Doctor Sign-off'
+                          : 'Ready for Doctor Review?'}
+                      </p>
                     </div>
-                  ) : (
-                    <div className={`min-w-[180px] ${isFinalized ? 'opacity-70' : ''}`}>
-                      <Field
-                        label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required)'}
-                        checkboxLabel="Finalize Report"
-                        type="checkbox"
-                        value={Boolean(data.isFinalized || isFinalized)}
-                        disabled={!isDoctor || isFinalized}
-                        onChange={(val) => {
-                          if (!isDoctor || isFinalized) return
-                          if (val) {
-                            setFinalizeModalOpen(true)
-                          }
-                        }}
-                      />
-                      {!isDoctor && (
-                        <p className="mt-1 text-xs text-amber-700 font-medium select-none">
-                          Non-doctor roles cannot finalize a report.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : null
+                    <button
+                      type="button"
+                      disabled={saving || isFinalized}
+                      onClick={() => save({ submitForSignOff: true })}
+                      className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      {saving
+                        ? 'Submitting...'
+                        : data.investigationStatus === 'Pending Sign-off'
+                          ? 'Resubmit for Sign-off'
+                          : 'Submit for Sign-off'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className={`min-w-[180px] ${isFinalized ? 'opacity-70' : ''}`}>
+                    <Field
+                      label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required)'}
+                      checkboxLabel="Finalize Report"
+                      type="checkbox"
+                      value={Boolean(data.isFinalized || isFinalized)}
+                      disabled={!isDoctor || isFinalized}
+                      onChange={(val) => {
+                        if (!isDoctor || isFinalized) return
+                        if (val) {
+                          setFinalizeModalOpen(true)
+                        }
+                      }}
+                    />
+                    {!isDoctor && (
+                      <p className="mt-1 text-xs text-amber-700 font-medium select-none">
+                        Non-doctor roles cannot finalize a report.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
           }
         />
       )}
@@ -1611,9 +1648,8 @@ function FindingGrid({ fields, data, setData, errors = {}, setErrors }) {
         return (
           <div
             key={field.key}
-            className={`grid gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 ${
-              field.sideKey ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-            }`}
+            className={`grid gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 ${field.sideKey ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+              }`}
           >
             <Field
               label={field.label}
@@ -1757,8 +1793,8 @@ function Impression({
 
   const currentReportType = data.reportType || (
     data.abnormal ? 'Abnormal' :
-    data.ambiguity ? 'Ambiguous' :
-    'Normal'
+      data.ambiguity ? 'Ambiguous' :
+        'Normal'
   )
 
   const handleDetailsDataChange = (updated) => {
@@ -2433,9 +2469,8 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                               <input
                                 type="text"
                                 readOnly={isAuto}
-                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                                  isAuto ? 'bg-slate-50 cursor-default' : ''
-                                }`}
+                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${isAuto ? 'bg-slate-50 cursor-default' : ''
+                                  }`}
                                 placeholder={isAuto ? 'Auto' : 'Z-score'}
                                 value={isAuto ? (calculated[item.zKey] ?? '') : (data[item.zKey] ?? calculated[item.zKey] ?? '')}
                                 onChange={isAuto ? undefined : (e) => update(item.zKey, e.target.value)}
@@ -2450,9 +2485,8 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                         <input
                           type="text"
                           readOnly={isAuto}
-                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                            isAuto ? 'bg-slate-50 cursor-default' : ''
-                          }`}
+                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${isAuto ? 'bg-slate-50 cursor-default' : ''
+                            }`}
                           placeholder={isAuto ? 'Auto' : 'Z-score'}
                           value={isAuto ? (calculated[pair.right.zKey] ?? '') : (data[pair.right.zKey] ?? calculated[pair.right.zKey] ?? '')}
                           onChange={isAuto ? undefined : (e) => update(pair.right.zKey, e.target.value)}
@@ -2512,9 +2546,8 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                               <input
                                 type="text"
                                 readOnly={isAuto}
-                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                                  isAuto ? 'bg-slate-50 cursor-default' : ''
-                                }`}
+                                className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${isAuto ? 'bg-slate-50 cursor-default' : ''
+                                  }`}
                                 placeholder={isAuto ? 'Auto' : 'Z-score'}
                                 value={isAuto ? (calculated[item.zKey] ?? '') : (data[item.zKey] ?? calculated[item.zKey] ?? '')}
                                 onChange={isAuto ? undefined : (e) => update(item.zKey, e.target.value)}
@@ -2529,9 +2562,8 @@ function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
                         <input
                           type="text"
                           readOnly={isAuto}
-                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${
-                            isAuto ? 'bg-slate-50 cursor-default' : ''
-                          }`}
+                          className={`field-control text-xs py-1 text-center font-semibold text-teal-800 ${isAuto ? 'bg-slate-50 cursor-default' : ''
+                            }`}
                           placeholder={isAuto ? 'Auto' : 'Z-score'}
                           value={isAuto ? (calculated[pair.left.zKey] ?? '') : (data[pair.left.zKey] ?? calculated[pair.left.zKey] ?? '')}
                           onChange={isAuto ? undefined : (e) => update(pair.left.zKey, e.target.value)}
@@ -2900,15 +2932,6 @@ function FetalFinalImpression({
     <div className="space-y-6">
       <Section title="Report Administrative Details">
         <div className="flex flex-wrap gap-3 [&>*]:w-full sm:[&>*]:flex-[1_1_220px] [&>*]:min-w-0">
-          {!isMomWorkflow && (
-            <Field
-              label="Type of report"
-              type="select"
-              options={['Normal', 'Abnormal', 'Variant']}
-              value={data.reportType || 'Normal'}
-              onChange={(v) => update('reportType', v)}
-            />
-          )}
           <Field
             label="First line of report"
             value={data.firstLine || ''}
@@ -3052,9 +3075,8 @@ function FetalFinalImpression({
                     className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
                   >
                     <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                        openTemplateDropdown === 'impression' ? 'rotate-180 text-teal-600' : ''
-                      }`}
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${openTemplateDropdown === 'impression' ? 'rotate-180 text-teal-600' : ''
+                        }`}
                     />
                   </button>
                 </div>
@@ -3167,9 +3189,8 @@ function FetalFinalImpression({
                     className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 shadow-2xs transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
                   >
                     <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                        openTemplateDropdown === 'disclaimer' ? 'rotate-180 text-teal-600' : ''
-                      }`}
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${openTemplateDropdown === 'disclaimer' ? 'rotate-180 text-teal-600' : ''
+                        }`}
                     />
                   </button>
                 </div>
@@ -3323,49 +3344,6 @@ function FetalFinalImpression({
               }}
             />
           </div>
-
-          {!isMomWorkflow && (isClinician ? (
-            <div className="mt-5 rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-indigo-900">
-                  {data.investigationStatus === 'Pending Sign-off'
-                    ? 'Submitted for Doctor Sign-off'
-                    : 'Ready for Doctor Review?'}
-                </p>
-                <p className="text-[11px] text-indigo-700">
-                  Clinicians submit prepared reports to Pending Sign-off for Doctor approval.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => onSubmitForSignOff?.()}
-                className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
-              >
-                {saving
-                  ? 'Submitting...'
-                  : data.investigationStatus === 'Pending Sign-off'
-                    ? 'Resubmit for Sign-off'
-                    : 'Submit for Sign-off'}
-              </button>
-            </div>
-          ) : (
-            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <Field
-                label={isDoctor ? 'Finalize Report' : 'Finalize Report (Doctor role required to finalize report)'}
-                checkboxLabel="Finalize Report"
-                type="checkbox"
-                value={Boolean(data.isFinalized || isFinalized)}
-                disabled={!isDoctor || isFinalized}
-                onChange={handleReportCompletedToggle}
-              />
-              {!isDoctor && (
-                <p className="mt-1 text-xs text-amber-700 font-medium select-none">
-                  Note: Non-doctor roles cannot finalize a report.
-                </p>
-              )}
-            </div>
-          ))}
         </Section>
       </div>
     </div>
@@ -3453,11 +3431,10 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
               type="button"
               disabled={!isReportCompleted}
               onClick={() => isReportCompleted && window.print()}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                isReportCompleted
-                  ? 'secondary-button cursor-pointer'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-              }`}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${isReportCompleted
+                ? 'secondary-button cursor-pointer'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                }`}
               title={isReportCompleted ? 'Print' : 'Mark report as Complete to enable printing'}
             >
               <Printer className="h-4 w-4" />Print
@@ -3466,11 +3443,10 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
               type="button"
               disabled={!isReportCompleted}
               onClick={() => isReportCompleted && window.print()}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                isReportCompleted
-                  ? 'secondary-button cursor-pointer'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-              }`}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${isReportCompleted
+                ? 'secondary-button cursor-pointer'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                }`}
               title={isReportCompleted ? 'Save as PDF' : 'Mark report as Complete to enable PDF export'}
             >
               <FileDown className="h-4 w-4" />PDF
@@ -3486,9 +3462,8 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
         </div>
         {(data.indication || data.headerComments) && (
           <div
-            className={`mt-4 grid grid-cols-1 ${
-              data.indication && data.headerComments ? 'sm:grid-cols-2 print:grid-cols-2' : ''
-            } gap-4`}
+            className={`mt-4 grid grid-cols-1 ${data.indication && data.headerComments ? 'sm:grid-cols-2 print:grid-cols-2' : ''
+              } gap-4`}
           >
             {data.indication && (
               <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 avoid-break">

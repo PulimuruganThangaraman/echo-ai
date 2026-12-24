@@ -185,7 +185,9 @@ export default function AddableSelect({
                 role="listbox"
                 style={{
                   position: 'fixed',
-                  top: `${menuStyle.top}px`,
+                  ...(menuStyle.placement === 'top' && menuStyle.bottom !== undefined
+                    ? { bottom: `${menuStyle.bottom}px` }
+                    : { top: `${menuStyle.top}px` }),
                   left: `${menuStyle.left}px`,
                   width: `${menuStyle.width}px`,
                   maxHeight: menuStyle.maxHeight ? `${menuStyle.maxHeight}px` : undefined,
