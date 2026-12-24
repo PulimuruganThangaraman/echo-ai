@@ -26,6 +26,7 @@ const PAGE_SIZE = 10
 const standardDisciplines = ['Adult Echo', 'Fetal Echo', 'Pediatric Echo']
 
 const normalizeId = (value) => String(value ?? '').trim()
+const normalizeDiscipline = (value) => String(value ?? '').trim()
 
 function patientDisciplines(patient, disciplineMap) {
   const disciplines = new Set()
@@ -34,6 +35,13 @@ function patientDisciplines(patient, disciplineMap) {
     matches?.forEach((discipline) => disciplines.add(discipline))
   })
   return [...disciplines]
+}
+
+function getPatientDiscipline(patient, disciplineMap) {
+  const directDiscipline = normalizeDiscipline(patient.discipline || patient.scan_type)
+  if (directDiscipline) return directDiscipline
+  const disciplines = patientDisciplines(patient, disciplineMap)
+  return disciplines[0] || ''
 }
 
 const PATIENT_AVATAR_CLASS = 'bg-[#1f6b58] text-white border-[#1f6b58]'
@@ -46,6 +54,9 @@ const DISCIPLINE_CONFIG = {
 }
 
 function renderDisciplineLabel(discipline) {
+  if (!discipline) {
+    return <span className="text-xs font-medium text-slate-400">—</span>
+  }
   const { icon: Icon, colorClass } = DISCIPLINE_CONFIG[discipline] || {
     icon: Activity,
     colorClass: 'text-purple-700',
@@ -117,12 +128,13 @@ export default function Patients() {
     const map = new Map()
 
     scans.forEach((scan) => {
-      if (!scan.scan_type) return
+      const scanType = normalizeDiscipline(scan.scan_type)
+      if (!scanType) return
       ;[scan.patient_id, scan.patient_display_id].forEach((id) => {
         const key = normalizeId(id)
         if (!key) return
         if (!map.has(key)) map.set(key, new Set())
-        map.get(key).add(scan.scan_type)
+        map.get(key).add(scanType)
       })
     })
 
@@ -131,12 +143,16 @@ export default function Patients() {
 
   const disciplineOptions = useMemo(() => {
     const found = new Set(standardDisciplines)
-    scans.forEach((scan) => scan.scan_type && found.add(scan.scan_type))
+    scans.forEach((scan) => {
+      const scanType = normalizeDiscipline(scan.scan_type)
+      if (scanType) found.add(scanType)
+    })
     return ['All disciplines', ...found]
   }, [scans])
 
   const filteredPatients = useMemo(() => {
     const term = searchTerm.trim().toLowerCase()
+    const selectedDiscipline = normalizeDiscipline(discipline).toLowerCase()
 
     return patients.filter((patient) => {
       const matchesSearch = !term || [
@@ -148,8 +164,10 @@ export default function Patients() {
         patient.email,
       ].some((value) => String(value ?? '').toLowerCase().includes(term))
 
-      const disciplines = patientDisciplines(patient, disciplineMap)
-      const matchesDiscipline = discipline === 'All disciplines' || disciplines.includes(discipline)
+      const patientDiscipline = getPatientDiscipline(patient, disciplineMap)
+      const matchesDiscipline =
+        discipline === 'All disciplines' ||
+        patientDiscipline.toLowerCase() === selectedDiscipline
 
       return matchesSearch && matchesDiscipline
     })
@@ -258,8 +276,7 @@ export default function Patients() {
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {paginatedPatients.map((patient, idx) => {
-                const disciplines = patientDisciplines(patient, disciplineMap)
-                const mainDiscipline = disciplines[0] || 'Fetal Echo'
+                const mainDiscipline = getPatientDiscipline(patient, disciplineMap)
                 const displayId = resolvePatientDisplayId(patient)
 
                 return (
@@ -326,8 +343,8 @@ export default function Patients() {
                           onClick={() =>
                             navigate(
                               currentUser.isFrontDesk
-                                ? `/visits?patient=${patient.id}&addVisit=1`
-                                : `/visits?patient=${patient.id}`
+                                ? `/patients/${patient.id}?addVisit=1`
+                                : `/patients/${patient.id}`
                             )
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition shadow-2xs cursor-pointer"

@@ -100,6 +100,9 @@ function App() {
         <Route path="/patients/new" element={
           <ProtectedPage><NewPatient /></ProtectedPage>
         } />
+        <Route path="/patients/:id" element={
+          <ProtectedPage><Visits /></ProtectedPage>
+        } />
         <Route path="/patients/:id/edit" element={
           <ProtectedPage><EditPatient /></ProtectedPage>
         } />

@@ -19,12 +19,15 @@ export default function PatientVisitScheduler({
   saving,
   currentUser,
   status,
+  showPatientRecord = true,
+  showAddVisitForm = true,
 }) {
   if (!patient) return null
 
   return (
     <>
-      <section className="rounded-xl border border-teal-200 bg-white shadow-xs overflow-hidden">
+      {showPatientRecord && (
+        <section className="rounded-xl border border-teal-200 bg-white shadow-xs overflow-hidden">
         <div className="flex items-center justify-between border-b border-teal-100 px-4 py-2.5 bg-teal-50/50">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-teal-500 animate-pulse" />
@@ -73,9 +76,11 @@ export default function PatientVisitScheduler({
             <PatientField label="Family doctor" value={patient?.family_doctor || patient?.referred_by} wide />
           </div>
         </div>
-      </section>
+        </section>
+      )}
 
-      <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+      {showAddVisitForm && (
+        <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 bg-slate-50/70">
           <div className="flex items-center gap-2">
             <CalendarCheck className="h-4 w-4 text-teal-600" />
@@ -238,7 +243,8 @@ export default function PatientVisitScheduler({
             </button>
           )}
         </form>
-      </section>
+        </section>
+      )}
     </>
   )
 }

@@ -56,8 +56,10 @@ function buildBreadcrumbs(pathname, search) {
     crumbs.push({ label: 'Patients', to: '/patients' })
     if (segments[1] === 'new') {
       crumbs.push({ label: 'New Patient' })
-    } else if (segments[1]) {
+    } else if (segments[2] === 'edit') {
       crumbs.push({ label: 'Patient Details' })
+    } else if (segments[1]) {
+      crumbs.push({ label: 'Patient' })
     }
     return crumbs
   }
@@ -132,7 +134,9 @@ function buildBreadcrumbs(pathname, search) {
 
 function Layout({ children }) {
   const location = useLocation()
-  const isHomePage = location.pathname.replace(/\/+$/, '') === '/home'
+  const normalizedPath = location.pathname.replace(/\/+$/, '')
+  const isHomePage = normalizedPath === '/home'
+  const isAppointmentPage = normalizedPath === '/visits' || normalizedPath.startsWith('/visits/')
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
@@ -161,7 +165,7 @@ function Layout({ children }) {
           <NotificationDropdown />
         </header>
 
-        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage ? '' : 'px-4 pt-4 pb-4 lg:px-6'}`}>
+        <main className={`flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar ${isHomePage || isAppointmentPage ? '' : 'px-4 pt-4 pb-4 lg:px-6'}`}>
           {children}
         </main>
       </div>
