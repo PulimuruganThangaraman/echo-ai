@@ -1131,16 +1131,21 @@ export default function Visits() {
     return () => window.clearTimeout(timer)
   }, [status])
 
+  const isPatientVisitsPage = Boolean((routePatientId || addVisitMode) && selectedPatient && patient)
+
   return (
     <div className="w-full flex-1 flex flex-col space-y-4">
       {addVisitMode && selectedPatient && patient && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 truncate">
-              {`Visits & Appointments for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()}
-            </h1>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-base font-bold tracking-tight text-slate-900 truncate">
+            {`Visits for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()}
+          </h1>
+        </div>
+      )}
 
+      {/* Main White Appointments & Visits Directory Container */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] w-full flex-1 flex flex-col overflow-hidden">
+        {addVisitMode && selectedPatient && patient && (
           <PatientVisitScheduler
             patient={patient}
             visitData={visitData}
@@ -1154,25 +1159,121 @@ export default function Visits() {
             status={status}
             showPatientRecord={false}
             showAddVisitForm={true}
+            embedded={true}
           />
-        </>
-      )}
+        )}
 
-      {/* Main White Appointments & Visits Directory Container */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] w-full flex-1 flex flex-col">
-        {/* Heading + Book an Appointment + Filter & Search Controls */}
+        {isPatientVisitsPage ? (
+          <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Left: Visit Type Dropdown */}
+            <div className="relative shrink-0" ref={visitTypeRef}>
+              {(() => {
+                const currentTab =
+                  filterTabs.find((t) => t.key.toLowerCase() === activeFilter.toLowerCase()) || filterTabs[0]
+                const ActiveIcon = currentTab.icon
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setVisitTypeOpen((prev) => !prev)}
+                    aria-haspopup="listbox"
+                    aria-expanded={visitTypeOpen}
+                    className="h-9 min-w-[210px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-between gap-2.5 text-xs font-semibold text-slate-800 shadow-2xs transition cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <ActiveIcon className={`h-3.5 w-3.5 shrink-0 ${currentTab.key === 'all' ? 'text-[#1f6b58]' : currentTab.color}`} />
+                      <span className="truncate">
+                        {currentTab.label} ({currentTab.count})
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-500 shrink-0 transition-transform duration-150 ${visitTypeOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                )
+              })()}
+
+              {visitTypeOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Visit Type filter"
+                  className="absolute left-0 top-full mt-1.5 z-30 w-64 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl"
+                >
+                  {filterTabs.map((tab) => {
+                    const Icon = tab.icon
+                    const isSelected = activeFilter.toLowerCase() === tab.key.toLowerCase()
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          handleFilterClick(tab.key)
+                          setVisitTypeOpen(false)
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-xs transition cursor-pointer ${isSelected
+                          ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50 font-medium'
+                          }`}
+                      >
+                        <span className="inline-flex items-center gap-2 truncate">
+                          <Icon className={`h-3.5 w-3.5 shrink-0 ${isSelected ? 'text-[#1f6b58]' : tab.color}`} />
+                          <span className="truncate">{tab.label}</span>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${isSelected
+                            ? 'bg-[#0b7a53] text-white'
+                            : 'bg-slate-100 text-slate-600'
+                            }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Search Input */}
+            <div className="relative w-full md:w-72 lg:w-80">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search patient, ID, doctor, scan..."
+                value={tableSearchQuery}
+                onChange={(e) => {
+                  setTableSearchQuery(e.target.value)
+                  setCurrentPage(1)
+                }}
+                className="w-full h-9 pl-9 pr-8 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100 transition"
+              />
+              {tableSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setTableSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+        /* Heading + Book an Appointment + Filter & Search Controls */
         <div className="px-5 pt-5 pb-4 space-y-4">
           {/* Row 1: Main Heading + Book an Appointment Button */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               {addVisitMode && selectedPatient && patient ? (
                 <h2 className="text-base font-bold tracking-tight text-slate-900 truncate">
-                  Visits &amp; Appointments
+                  Visits
                 </h2>
               ) : (
                 <h1 className="text-xl font-bold tracking-tight text-slate-900 truncate">
                   {selectedPatient && patient
-                    ? `Visits & Appointments for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()
+                    ? `Visits for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()
                     : 'Appointments & Visits Directory'}
                 </h1>
               )}
@@ -1303,20 +1404,27 @@ export default function Visits() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Compact 7-Column Appointments & Visits Table */}
         <div className="flex-1 overflow-x-auto border-t border-slate-100">
           <table className="w-full text-left text-xs text-slate-600 border-collapse">
             <thead className="bg-slate-50/60 text-[11px] font-bold tracking-wide text-slate-700 border-b border-slate-200">
               <tr>
-                <th className="py-3 px-4 text-center whitespace-nowrap">A.No</th>
+                <th className="py-3 px-4 text-center whitespace-nowrap">
+                  {isPatientVisitsPage ? 'V.No' : 'A.No'}
+                </th>
                 <th className="py-3 px-4 whitespace-nowrap">ID</th>
-                <th className="py-3 px-4 whitespace-nowrap">Appointment Registration</th>
+                <th className="py-3 px-4 whitespace-nowrap">
+                  {isPatientVisitsPage ? 'Visit Date & Time' : 'Appointment Registration'}
+                </th>
                 <th className="py-3 px-4 min-w-[170px] whitespace-nowrap">Name</th>
                 <th className="py-3 px-4 whitespace-nowrap">Gender</th>
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
                 <th className="py-3 px-4 whitespace-nowrap">Scan / Appointment Type</th>
-                <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
+                {!isPatientVisitsPage && (
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
+                )}
                 <th className="py-3 px-5 text-center whitespace-nowrap">Actions</th>
               </tr>
             </thead>
@@ -1385,9 +1493,11 @@ export default function Visits() {
                       {visit.patientDisplayId}
                     </td>
 
-                    {/* 2. Date of Registration */}
+                    {/* 3. Date of Registration / Visit Date & Time */}
                     <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                      {visit.registrationDateText}
+                      {isPatientVisitsPage
+                        ? (visit.dateInfo?.full && visit.dateInfo.full !== '—' ? visit.dateInfo.full : visit.registrationDateText)
+                        : visit.registrationDateText}
                     </td>
 
                     {/* 3. Name (Combined First Name + Last Name) */}
@@ -1415,47 +1525,50 @@ export default function Visits() {
                     </td>
 
                     {/* 7. Conversion */}
-                    <td
-                      className="py-3 px-4 text-center whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {isCancelled ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
-                          Cancelled
-                        </span>
-                      ) : !isRegistered ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (currentUser.isFrontDesk) {
-                              navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
-                                state: { visitRecord: visit },
-                              })
-                            } else {
-                              setConvertModalVisit(visit)
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
-                        >
-                          <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                          <span>Convert to Patient</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetPatientId = visit.patient?.id || visit.patient_id
-                            if (targetPatientId) {
-                              navigate(`/visits?patient=${encodeURIComponent(String(targetPatientId))}&addVisit=1`)
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
-                        >
-                          <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
-                          <span>Convert to Visit</span>
-                        </button>
-                      )}
-                    </td>
+                    {!isPatientVisitsPage && (
+                      <td
+                        className="py-3 px-4 text-center whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isCancelled ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
+                            Cancelled
+                          </span>
+                        ) : !isRegistered ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentUser.isFrontDesk) {
+                                navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
+                                  state: { visitRecord: visit },
+                                })
+                              } else {
+                                setConvertModalVisit(visit)
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
+                          >
+                            <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                            <span>Convert to Patient</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetPatientId = visit.patient?.id || visit.patient_id
+                              if (targetPatientId) {
+                                const basePath = currentUser.isFrontDesk ? '/appointments' : '/visits'
+                                navigate(`${basePath}?patient=${encodeURIComponent(String(targetPatientId))}&addVisit=1`)
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                            <span>Convert to Visit</span>
+                          </button>
+                        )}
+                      </td>
+                    )}
 
                     {/* 8. Actions */}
                     <td

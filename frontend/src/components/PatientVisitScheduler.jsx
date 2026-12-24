@@ -21,6 +21,7 @@ export default function PatientVisitScheduler({
   status,
   showPatientRecord = true,
   showAddVisitForm = true,
+  embedded = false,
 }) {
   if (!patient) return null
 
@@ -74,8 +75,8 @@ export default function PatientVisitScheduler({
       )}
 
       {showAddVisitForm && (
-        <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 bg-slate-50/70">
+        <section className={embedded ? 'border-b border-slate-200/80 bg-white' : 'rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden'}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 bg-slate-50/70">
           <div className="flex items-center gap-2">
             <CalendarCheck className="h-4 w-4 text-teal-600" />
               <h3 className="font-semibold text-sm text-slate-800">
@@ -94,11 +95,11 @@ export default function PatientVisitScheduler({
 
         <form
           onSubmit={(e) => addVisit(e, !currentUser?.isFrontDesk && !currentUser?.isClinician)}
-          className="grid gap-3 p-4 xl:grid-cols-[180px_1fr_1fr_1.2fr_1fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end"
+          className="grid gap-3 px-5 py-4 xl:grid-cols-[175px_0.85fr_1.55fr_0.9fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end"
         >
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
-              Appointment date &amp; time *
+              {currentUser?.isFrontDesk ? 'Visit Date and Time *' : 'Appointment date & time *'}
             </label>
             <input
               required
@@ -153,7 +154,7 @@ export default function PatientVisitScheduler({
             </div>
           )}
 
-          <div className="min-w-[190px]">
+          <div className="min-w-[220px]">
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Referral Doctor / Hospital *
             </label>
@@ -200,10 +201,10 @@ export default function PatientVisitScheduler({
             <button
               type="submit"
               disabled={saving || !visitData.visit_date}
-              className="inline-flex items-center justify-center gap-1.5 h-10 px-4 text-xs font-semibold text-white bg-[#0b7a53] hover:bg-[#096444] rounded-lg shadow-sm transition shrink-0 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-3 text-xs font-semibold text-white bg-[#0b7a53] hover:bg-[#096444] rounded-lg shadow-sm transition shrink-0 whitespace-nowrap cursor-pointer"
             >
               <CalendarCheck className="h-3.5 w-3.5" />
-              <span>{saving ? 'Adding Visit…' : 'Add Visit'}</span>
+              <span>{saving ? 'Adding…' : 'Add Visit'}</span>
             </button>
           ) : currentUser?.isClinician ? (
             <div className="flex items-center gap-2">
