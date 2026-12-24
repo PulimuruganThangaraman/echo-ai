@@ -236,6 +236,7 @@ def init_db():
         'policy_start_date': 'TEXT',
         'policy_expiry_date': 'TEXT',
         'policy_validity': 'TEXT',
+        'relationship_contact_number': 'TEXT',
         'registration_status': "TEXT DEFAULT 'registered'",
         'converted_from_pending': 'INTEGER DEFAULT 0',
     }
@@ -1336,6 +1337,7 @@ def update_patient(patient_id: int, data: dict, request: Request = None):
                 policy_start_date = COALESCE(?, policy_start_date),
                 policy_expiry_date = COALESCE(?, policy_expiry_date),
                 policy_validity = COALESCE(?, policy_validity),
+                relationship_contact_number = COALESCE(?, relationship_contact_number),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (
@@ -1350,7 +1352,7 @@ def update_patient(patient_id: int, data: dict, request: Request = None):
             data.get('registration_date'), data.get('referred_by_doctor_id'),
             data.get('address_line_2'), data.get('allergies'), data.get('current_medicines'), data.get('chronic_conditions'),
             data.get('insurance_provider'), data.get('policy_number'), data.get('policy_start_date'), data.get('policy_expiry_date'),
-            data.get('policy_validity'), patient_id
+            data.get('policy_validity'), data.get('relationship_contact_number'), patient_id
         ))
 
         if cursor.rowcount == 0:
@@ -1454,6 +1456,8 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                 phone2 = ?,
                 email = ?,
                 emergency_contact_relation = ?,
+                emergency_contact_phone = ?,
+                relationship_contact_number = ?,
                 street = ?,
                 address = ?,
                 address_line_2 = ?,
@@ -1467,6 +1471,7 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                 allergies = ?,
                 current_medicines = ?,
                 chronic_conditions = ?,
+                notes = ?,
                 family_doctor = ?,
                 referred_by = ?,
                 insurance_provider = ?,
@@ -1495,6 +1500,8 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                 pick('phone2'),
                 pick('email'),
                 pick('emergency_contact_relation'),
+                pick('emergency_contact_phone'),
+                pick('relationship_contact_number'),
                 pick('street', 'address'),
                 pick('address', 'street'),
                 pick('address_line_2', 'area'),
@@ -1508,6 +1515,7 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                 pick('allergies'),
                 pick('current_medicines'),
                 pick('chronic_conditions'),
+                pick('notes'),
                 pick('family_doctor', 'referred_by'),
                 pick('referred_by', 'family_doctor'),
                 pick('insurance_provider'),
@@ -1519,15 +1527,26 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
             ),
         )
 
-        # Update billing fields on the linked visit if provided, without altering S.No or appointment details
+        # Update consultation & billing fields on the linked visit if provided, without altering S.No or appointment details
         visit_id = payload.get('visit_id')
         if visit_id is not None and str(visit_id).strip().isdigit():
             v_updates = []
             v_params = []
-            for b_key in ('total_fee', 'final_fee', 'payment_method', 'invoice_number'):
+            for b_key in ('total_fee', 'final_fee', 'payment_method', 'invoice_number', 'consultant_doctor', 'referral_doctor'):
                 if b_key in payload and payload.get(b_key) is not None and payload.get(b_key) != '':
                     v_updates.append(f'{b_key} = ?')
                     v_params.append(payload.get(b_key))
+            if payload.get('visit_notes') is not None and str(payload.get('visit_notes')).strip() != '':
+                v_updates.append('notes = ?')
+                v_params.append(str(payload.get('visit_notes')).strip())
+            if not str(payload.get('invoice_number') or '').strip() and (
+                payload.get('total_fee') not in (None, '')
+                or payload.get('final_fee') not in (None, '')
+                or payload.get('payment_method')
+            ):
+                auto_inv = f"INV-{datetime.now().strftime('%Y')}-{str(int(visit_id)).zfill(6)}"
+                v_updates.append('invoice_number = ?')
+                v_params.append(auto_inv)
             if v_updates:
                 v_updates.append('updated_at = CURRENT_TIMESTAMP')
                 v_params.extend([int(visit_id), existing_dict['id']])
@@ -1753,6 +1772,11 @@ def get_visits(patient_id: int, registered_only: bool = Query(False), unregister
 def add_visit(patient_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
+
+    existing_patient = conn.execute('SELECT id FROM patients WHERE id = ?', (patient_id,)).fetchone()
+    if not existing_patient:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Patient not found")
     
     visit_date = data.get('visit_date') or datetime.now(IST_TZ).isoformat()
     _validate_not_past_ist_date(visit_date)
@@ -1853,6 +1877,43 @@ def add_visit(patient_id: int, data: dict):
     inserted = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
     conn.close()
     return {"success": True, "data": _map_visit_row(inserted)}
+
+@app.post('/api/visits/{visit_id}/cancel')
+def cancel_visit(visit_id: int):
+    conn = get_db()
+    existing = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    current_status = str(existing['appointment_status'] or '').strip().lower()
+    if current_status == 'cancelled':
+        conn.close()
+        raise HTTPException(status_code=409, detail="Appointment is already cancelled")
+
+    conn.execute(
+        "UPDATE visits SET appointment_status = 'Cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (visit_id,),
+    )
+    patient_id = existing['patient_id']
+    pname = _patient_display_name(conn, patient_id)
+    scan_type = existing['scan_type'] or existing['visit_type'] or 'Appointment'
+    _create_notification(
+        conn,
+        target_role='front_desk',
+        category='Appointment',
+        title='Patient Appointment Cancelled',
+        message=f"{pname}'s {scan_type} appointment was cancelled.",
+        priority='urgent',
+        patient_id=str(patient_id),
+        visit_id=str(visit_id),
+        link=f"/appointments?patient={patient_id}",
+        event_key=f"visit_cancelled:{visit_id}",
+    )
+    conn.commit()
+    updated = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": _map_visit_row(updated)}
 
 @app.put('/api/patients/{patient_id}/visits/{visit_id}')
 def update_visit(patient_id: int, visit_id: int, data: dict):

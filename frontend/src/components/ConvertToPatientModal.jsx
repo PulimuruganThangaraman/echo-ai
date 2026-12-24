@@ -20,7 +20,7 @@ import { COUNTRY_STATES } from '../data/locationData'
 import { getISTTodayDateStr } from '../utils/dateTime'
 import CustomSelect from './CustomSelect'
 import CustomDatePicker from './CustomDatePicker'
-import BillingInsuranceFields, { validateBillingInsurance } from './BillingInsuranceFields'
+import BillingInsuranceFields, { PAYMENT_METHODS, validateBillingInsurance } from './BillingInsuranceFields'
 
 const SALUTATIONS = ['Mr.', 'Mrs.', 'Ms.', 'Dr.']
 const SALUTATION_GENDER_MAP = {
@@ -33,7 +33,14 @@ const GENDERS = ['Male', 'Female', 'Other']
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 const MARITAL_STATUSES = ['Single', 'Married', 'Widowed', 'Divorced']
 const ETHNIC_ORIGINS = ['Indian', 'Asian', 'Other']
-const RELATIONSHIPS = ['Self', 'Father', 'Mother', 'Spouse', 'Son', 'Daughter', 'Guardian', 'Other']
+const RELATIONSHIPS = ['Father', 'Mother', 'Spouse', 'Son', 'Daughter', 'Guardian', 'Other']
+const DEFAULT_CONSULTANT_DOCTORS = [
+  'Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)',
+  'Dr. Rajesh V. Varma (Senior Consultant Cardiologist)',
+  'Dr. Shalini Reddy (Clinical Cardiologist)',
+  'Dr. Anand Patel (Cardiology Specialist)',
+  'Dr. Priya Sharma (Consultant)',
+]
 const INDIAN_STATES = COUNTRY_STATES.India || []
 
 function normalizeLocalIndianPhone(raw) {
@@ -133,6 +140,7 @@ export function ConvertToPatientForm({
   open = true,
   visitRecord = null,
   referralOptions = ['Self'],
+  consultantDoctors = DEFAULT_CONSULTANT_DOCTORS,
   currentUser = null,
   onClose,
   onConverted,
@@ -147,6 +155,8 @@ export function ConvertToPatientForm({
   const submittingRef = useRef(false)
   const contactInputRef = useRef(null)
   const altInputRef = useRef(null)
+  const relationContactInputRef = useRef(null)
+  const emergencyContactInputRef = useRef(null)
 
   useEffect(() => {
     if (!open || !visitRecord) return
@@ -190,8 +200,11 @@ export function ConvertToPatientForm({
       marital_status: p.marital_status || '',
       ethnic_origin: p.ethnic_origin || 'Indian',
       occupation: p.occupation || '',
-      emergency_contact_relation: p.emergency_contact_relation || 'Self',
+      emergency_contact_relation: p.emergency_contact_relation || '',
+      relationship_contact_number: normalizeLocalIndianPhone(p.relationship_contact_number || '').slice(0, 10),
+      emergency_contact_phone: normalizeLocalIndianPhone(p.emergency_contact_phone || '').slice(0, 10),
       referral_doctor: p.family_doctor || p.referred_by || visitRecord.referral_doctor || 'Self',
+      consultant_doctor: visitRecord.consultant_doctor || consultantDoctors[0] || '',
     })
 
     setLoadingId(true)
@@ -273,6 +286,20 @@ export function ConvertToPatientForm({
       if (!/^\d{6}$/.test(String(form.pincode || '').trim())) {
         nextErrors.pincode = 'Enter a valid 6-digit pincode'
       }
+      if (form.relationship_contact_number) {
+        const relDigits = normalizeLocalIndianPhone(form.relationship_contact_number).slice(0, 10)
+        if (!/^\d{10}$/.test(relDigits)) {
+          nextErrors.relationship_contact_number = 'Please enter a valid 10-digit contact number.'
+        }
+      }
+      if (form.emergency_contact_phone) {
+        const emgDigits = normalizeLocalIndianPhone(form.emergency_contact_phone).slice(0, 10)
+        if (!/^\d{10}$/.test(emgDigits)) {
+          nextErrors.emergency_contact_phone = 'Please enter a valid 10-digit emergency number.'
+        }
+      }
+    } else if (stepIdx === 3 && isPage) {
+      Object.assign(nextErrors, validateBillingInsurance(form))
     } else if (stepIdx === 4 && !isPage) {
       Object.assign(nextErrors, validateBillingInsurance(form))
     }
@@ -282,7 +309,7 @@ export function ConvertToPatientForm({
         stepIdx === 0
           ? ['salutation', 'first_name', 'last_name', 'gender', 'dob']
           : stepIdx === 1
-            ? ['mobile', 'phone2', 'email', 'street', 'city', 'state', 'pincode']
+            ? ['mobile', 'phone2', 'email', 'street', 'city', 'state', 'pincode', 'relationship_contact_number', 'emergency_contact_phone']
             : ['total_fee', 'final_fee', 'insurance_provider', 'policy_number', 'policy_start_date', 'policy_expiry_date']
       stepFields.forEach((f) => delete merged[f])
       return { ...merged, ...nextErrors }
@@ -308,6 +335,18 @@ export function ConvertToPatientForm({
         nextErrors.phone2 = 'Please enter a valid 10-digit alternate mobile number.'
       }
     }
+    if (form.relationship_contact_number) {
+      const relDigits = normalizeLocalIndianPhone(form.relationship_contact_number).slice(0, 10)
+      if (!/^\d{10}$/.test(relDigits)) {
+        nextErrors.relationship_contact_number = 'Please enter a valid 10-digit contact number.'
+      }
+    }
+    if (form.emergency_contact_phone) {
+      const emgDigits = normalizeLocalIndianPhone(form.emergency_contact_phone).slice(0, 10)
+      if (!/^\d{10}$/.test(emgDigits)) {
+        nextErrors.emergency_contact_phone = 'Please enter a valid 10-digit emergency number.'
+      }
+    }
     if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       nextErrors.email = 'Enter a valid email address'
     }
@@ -319,15 +358,25 @@ export function ConvertToPatientForm({
       nextErrors.pincode = 'Enter a valid 6-digit pincode'
     }
 
-    if (!isPage) {
-      Object.assign(nextErrors, validateBillingInsurance(form))
-    }
+    Object.assign(nextErrors, validateBillingInsurance(form))
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0 && isPage) {
       if (nextErrors.salutation || nextErrors.first_name || nextErrors.last_name || nextErrors.gender || nextErrors.dob) {
         setActiveStep(0)
-      } else if (nextErrors.mobile || nextErrors.phone2 || nextErrors.email || nextErrors.street || nextErrors.city || nextErrors.state || nextErrors.pincode) {
+      } else if (
+        nextErrors.mobile ||
+        nextErrors.phone2 ||
+        nextErrors.email ||
+        nextErrors.street ||
+        nextErrors.city ||
+        nextErrors.state ||
+        nextErrors.pincode ||
+        nextErrors.relationship_contact_number ||
+        nextErrors.emergency_contact_phone
+      ) {
         setActiveStep(1)
+      } else if (nextErrors.total_fee || nextErrors.final_fee) {
+        setActiveStep(3)
       } else {
         setActiveStep(4)
       }
@@ -375,6 +424,8 @@ export function ConvertToPatientForm({
         ethnic_origin: form.ethnic_origin,
         occupation: String(form.occupation || '').trim(),
         emergency_contact_relation: form.emergency_contact_relation,
+        relationship_contact_number: formatIndianPhoneForStorage(form.relationship_contact_number),
+        emergency_contact_phone: formatIndianPhoneForStorage(form.emergency_contact_phone),
         mobile: formatIndianPhoneForStorage(form.mobile),
         phone1: formatIndianPhoneForStorage(form.mobile),
         phone2: formatIndianPhoneForStorage(form.phone2),
@@ -395,6 +446,8 @@ export function ConvertToPatientForm({
         notes: String(form.notes || '').trim(),
         family_doctor: form.referral_doctor || 'Self',
         referred_by: form.referral_doctor || 'Self',
+        consultant_doctor: form.consultant_doctor || '',
+        visit_notes: String(form.consultation_notes || '').trim(),
         insurance_provider: String(form.insurance_provider || '').trim(),
         policy_number: String(form.policy_number || '').trim(),
         policy_start_date: form.policy_start_date,
@@ -789,6 +842,41 @@ export function ConvertToPatientForm({
                 />
               </FormField>
             </div>
+
+            {isPage && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <FormField label="Relationship">
+                  <CustomSelect
+                    value={form.emergency_contact_relation}
+                    onChange={(e) => updateField('emergency_contact_relation', e.target.value)}
+                    className={inputClass()}
+                  >
+                    <option value="">Select relationship</option>
+                    {RELATIONSHIPS.map((rel) => (
+                      <option key={rel} value={rel}>{rel}</option>
+                    ))}
+                  </CustomSelect>
+                </FormField>
+
+                <FormField label="Relationship Contact Number" error={errors.relationship_contact_number}>
+                  <div className={phoneWrapperClass(errors.relationship_contact_number)}>
+                    <span className="flex h-full items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none">
+                      +91
+                    </span>
+                    <input {...getPhoneInputProps('relationship_contact_number', relationContactInputRef, 'Optional')} />
+                  </div>
+                </FormField>
+
+                <FormField label="Emergency Contact Number" error={errors.emergency_contact_phone}>
+                  <div className={phoneWrapperClass(errors.emergency_contact_phone)}>
+                    <span className="flex h-full items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none">
+                      +91
+                    </span>
+                    <input {...getPhoneInputProps('emergency_contact_phone', emergencyContactInputRef, 'Optional')} />
+                  </div>
+                </FormField>
+              </div>
+            )}
           </div>
         )}
 
@@ -806,7 +894,7 @@ export function ConvertToPatientForm({
                 />
               </FormField>
 
-              <FormField label="Current Medicines">
+              <FormField label="Current Medication">
                 <textarea
                   placeholder="Active medications or dosage"
                   value={form.current_medicines || ''}
@@ -838,41 +926,101 @@ export function ConvertToPatientForm({
 
         {/* Step 4: Consultation Details (Page Stepper) */}
         {isPage && showStep(3) && (
-          <div className="space-y-3.5">
-            <SectionHeader icon={Stethoscope} title="Consultation Details" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <FormField label="Referred By">
-                <CustomSelect
-                  value={form.referral_doctor}
-                  onChange={(e) => updateField('referral_doctor', e.target.value)}
-                  className={inputClass()}
-                >
-                  {referralOptions.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </CustomSelect>
-              </FormField>
+          <div className="space-y-5">
+            <div className="space-y-3.5">
+              <SectionHeader icon={Stethoscope} title="Consultation Details" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <FormField label="Referred By">
+                  <CustomSelect
+                    value={form.referral_doctor}
+                    onChange={(e) => updateField('referral_doctor', e.target.value)}
+                    className={inputClass()}
+                  >
+                    {referralOptions.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </CustomSelect>
+                </FormField>
 
-              <FormField label="Emergency Relation">
-                <CustomSelect
-                  value={form.emergency_contact_relation}
-                  onChange={(e) => updateField('emergency_contact_relation', e.target.value)}
-                  className={inputClass()}
-                >
-                  {RELATIONSHIPS.map((rel) => (
-                    <option key={rel} value={rel}>{rel}</option>
-                  ))}
-                </CustomSelect>
-              </FormField>
+                <FormField label="Consultation Notes" className="sm:col-span-2">
+                  <textarea
+                    placeholder="Consultation notes or appointment remarks"
+                    value={form.consultation_notes || ''}
+                    onChange={(e) => updateField('consultation_notes', e.target.value)}
+                    className={textareaClass}
+                  />
+                </FormField>
+              </div>
+            </div>
 
-              <FormField label="Consultation Notes" className="sm:col-span-2">
-                <textarea
-                  placeholder="Consultation notes or appointment remarks"
-                  value={form.consultation_notes || ''}
-                  onChange={(e) => updateField('consultation_notes', e.target.value)}
-                  className={textareaClass}
-                />
-              </FormField>
+            <div className="space-y-3.5">
+              <SectionHeader icon={FileText} title="Consultation & Payment Details" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <FormField label="Consultant Doctor">
+                  <CustomSelect
+                    value={form.consultant_doctor}
+                    onChange={(e) => updateField('consultant_doctor', e.target.value)}
+                    className={inputClass()}
+                  >
+                    <option value="">Select Consultant Doctor</option>
+                    {consultantDoctors.map((doc) => (
+                      <option key={doc} value={doc}>{doc}</option>
+                    ))}
+                  </CustomSelect>
+                </FormField>
+
+                <FormField label="Total Fee (₹)" error={errors.total_fee}>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="e.g. 5000"
+                    value={form.total_fee ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      updateField('total_fee', val)
+                      if (form.final_fee === '' || form.final_fee === form.total_fee) {
+                        updateField('final_fee', val)
+                      }
+                    }}
+                    className={inputClass(errors.total_fee)}
+                  />
+                </FormField>
+
+                <FormField label="Final Fee (₹)" error={errors.final_fee}>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="e.g. 4500"
+                    value={form.final_fee ?? ''}
+                    onChange={(e) => updateField('final_fee', e.target.value)}
+                    className={inputClass(errors.final_fee)}
+                  />
+                </FormField>
+
+                <FormField label="Payment Method">
+                  <CustomSelect
+                    value={form.payment_method}
+                    onChange={(e) => updateField('payment_method', e.target.value)}
+                    className={inputClass()}
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>{pm}</option>
+                    ))}
+                  </CustomSelect>
+                </FormField>
+
+                <FormField label="Consultant Invoice Number">
+                  <input
+                    type="text"
+                    placeholder="Auto-generated if left blank"
+                    value={form.invoice_number || ''}
+                    onChange={(e) => updateField('invoice_number', e.target.value)}
+                    className={inputClass()}
+                  />
+                </FormField>
+              </div>
             </div>
           </div>
         )}

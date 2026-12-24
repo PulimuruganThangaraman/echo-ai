@@ -494,6 +494,12 @@ export const patientService = {
     }
   },
 
+  cancelVisit: async (visitId) => {
+    const response = await api.post(`/visits/${visitId}/cancel`);
+    invalidatePatients();
+    return response.data;
+  },
+
   deleteVisit: async (patientId, visitId) => {
     try {
       const response = await api.delete(`/patients/${patientId}/visits/${visitId}`);

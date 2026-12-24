@@ -384,6 +384,7 @@ export function BookAppointmentForm({
     Boolean(currentUser?.isFrontDesk) &&
     form.appointment_type !== 'Doctor Consultation' &&
     form.appointment_type !== 'Both'
+  const isExistingPatient = Boolean(selectedExistingId)
   const isNewUnregisteredBooking = !selectedExistingId && !form.patient_id
 
   const enabledScanTypes = getEnabledScanTypes(form.appointment_type)
@@ -473,22 +474,40 @@ export function BookAppointmentForm({
     return null
   }
 
+  const resetToNewPatient = () => {
+    setSelectedExistingId('')
+    setActiveSectionIdx(0)
+    setErrors({})
+    setSubmitError('')
+    const fresh = createInitialFormState(defaultDoctor)
+    if (initialCategory === 'Doctor') {
+      fresh.consultation_type = 'Doctor Consultation'
+      fresh.appointment_type = 'Doctor Consultation'
+      fresh.scan_type = 'Doctor Consultation'
+      fresh.scan_types = ['Doctor Consultation']
+    }
+    fresh.s_no = form.s_no
+    setForm(fresh)
+  }
+
   const validateSection = (idx) => {
     const nextErrors = {}
     const secKey = visibleSections[idx]?.key
     if (secKey === 'patient') {
-      if (!form.salutation) nextErrors.salutation = 'Salutation is required'
-      if (!form.first_name.trim()) nextErrors.first_name = 'First name is required'
-      if (!form.last_name.trim()) nextErrors.last_name = 'Last name is required'
-      if (!form.gender) nextErrors.gender = 'Gender is required'
-      if (!isNewUnregisteredBooking && !form.dob) nextErrors.dob = 'Date of birth is required'
-      if (isNewUnregisteredBooking && form.age !== '' && (!/^\d+$/.test(String(form.age).trim()) || Number(form.age) <= 0)) {
-        nextErrors.age = 'Enter a valid positive age'
-      }
-      if (isNewUnregisteredBooking) {
-        const phoneDigits = normalizeLocalIndianPhone(form.mobile).slice(0, 10)
-        if (!/^\d{10}$/.test(phoneDigits)) {
-          nextErrors.mobile = 'Please enter a valid 10-digit phone number.'
+      if (!isExistingPatient) {
+        if (!form.salutation) nextErrors.salutation = 'Salutation is required'
+        if (!form.first_name.trim()) nextErrors.first_name = 'First name is required'
+        if (!form.last_name.trim()) nextErrors.last_name = 'Last name is required'
+        if (!form.gender) nextErrors.gender = 'Gender is required'
+        if (!isNewUnregisteredBooking && !form.dob) nextErrors.dob = 'Date of birth is required'
+        if (isNewUnregisteredBooking && form.age !== '' && (!/^\d+$/.test(String(form.age).trim()) || Number(form.age) <= 0)) {
+          nextErrors.age = 'Enter a valid positive age'
+        }
+        if (isNewUnregisteredBooking) {
+          const phoneDigits = normalizeLocalIndianPhone(form.mobile).slice(0, 10)
+          if (!/^\d{10}$/.test(phoneDigits)) {
+            nextErrors.mobile = 'Please enter a valid 10-digit phone number.'
+          }
         }
       }
       if (!form.appointment_type) nextErrors.appointment_type = 'Appointment type is required'
@@ -570,7 +589,13 @@ export function BookAppointmentForm({
     if (!isDraft) {
       const sectionsToValidate = visibleSections
         .map((sec, idx) => ({ sec, idx }))
-        .filter(({ sec }) => sec.key !== 'medical' && !isSectionDisabled(sec.key))
+        .filter(({ sec }) => {
+          if (sec.key === 'medical' || isSectionDisabled(sec.key)) return false
+          if (isExistingPatient && (sec.key === 'contact' || sec.key === 'address' || sec.key === 'consultation')) {
+            return false
+          }
+          return true
+        })
         .map(({ idx }) => idx)
       for (const idx of sectionsToValidate) {
         if (!validateSection(idx)) {
@@ -578,7 +603,7 @@ export function BookAppointmentForm({
           return
         }
       }
-    } else if (!form.first_name.trim() || !form.mobile.trim()) {
+    } else if (!isExistingPatient && (!form.first_name.trim() || !form.mobile.trim())) {
       setActiveSectionIdx(0)
       setSubmitError('Please enter at least First Name and Contact Number to save a draft.')
       return
@@ -642,12 +667,8 @@ export function BookAppointmentForm({
 
       let savedPatient
       if (selectedExistingId && existingPatientRecord) {
-        // Respect Front Desk RBAC: do not send altered first_name if user lacks clinical access
-        if (currentUser?.isFrontDesk) {
-          patientPayload.first_name = existingPatientRecord.first_name
-        }
-        const res = await patientService.updatePatient(existingPatientRecord.id, patientPayload)
-        savedPatient = res?.data || existingPatientRecord
+        // Existing patient: never overwrite saved patient record; only create a linked appointment.
+        savedPatient = existingPatientRecord
       } else {
         const res = await patientService.createPatient(patientPayload)
         savedPatient = res?.data
@@ -866,7 +887,15 @@ export function BookAppointmentForm({
                       <SearchableSelect
                         options={patientOptions}
                         value={selectedExistingId}
-                        onChange={(val) => setSelectedExistingId(val ? String(val) : '')}
+                        onChange={(val) => {
+                          if (!val) {
+                            resetToNewPatient()
+                          } else {
+                            setErrors({})
+                            setSubmitError('')
+                            setSelectedExistingId(String(val))
+                          }
+                        }}
                         placeholder="Search by ID, name, or phone..."
                         searchPlaceholder="Type patient name, ID, or phone..."
                       />
@@ -874,13 +903,7 @@ export function BookAppointmentForm({
                     {selectedExistingId ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedExistingId('')
-                          setActiveSectionIdx(0)
-                          const fresh = createInitialFormState(defaultDoctor)
-                          fresh.s_no = form.s_no
-                          setForm(fresh)
-                        }}
+                        onClick={resetToNewPatient}
                         className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shrink-0 cursor-pointer"
                       >
                         New Patient Instead
@@ -963,6 +986,7 @@ export function BookAppointmentForm({
                   <FormField label="Salutation" required error={errors.salutation}>
                     <CustomSelect
                       value={form.salutation}
+                      disabled={isExistingPatient}
                       error={errors.salutation}
                       onChange={(e) => {
                         const nextSalutation = e.target.value
@@ -972,7 +996,7 @@ export function BookAppointmentForm({
                           updateField('gender', mappedGender)
                         }
                       }}
-                      className={inputClass(errors.salutation)}
+                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.salutation)}
                     >
                       <option value="">Select Salutation</option>
                       {SALUTATIONS.map((t) => (
@@ -986,7 +1010,9 @@ export function BookAppointmentForm({
                       type="text"
                       placeholder="Enter first name"
                       value={form.first_name}
-                      readOnly={Boolean(selectedExistingId && currentUser?.isFrontDesk)}
+                      readOnly={isExistingPatient}
+                      disabled={isExistingPatient}
+                      tabIndex={isExistingPatient ? -1 : undefined}
                       onChange={(e) => {
                         const inputEl = e.currentTarget
                         const selStart = inputEl.selectionStart
@@ -999,7 +1025,7 @@ export function BookAppointmentForm({
                         }
                       }}
                       className={
-                        selectedExistingId && currentUser?.isFrontDesk
+                        isExistingPatient
                           ? readOnlyInputClass
                           : inputClass(errors.first_name)
                       }
@@ -1011,6 +1037,9 @@ export function BookAppointmentForm({
                       type="text"
                       placeholder="Enter last name"
                       value={form.last_name}
+                      readOnly={isExistingPatient}
+                      disabled={isExistingPatient}
+                      tabIndex={isExistingPatient ? -1 : undefined}
                       onChange={(e) => {
                         const inputEl = e.currentTarget
                         const selStart = inputEl.selectionStart
@@ -1022,7 +1051,7 @@ export function BookAppointmentForm({
                           })
                         }
                       }}
-                      className={inputClass(errors.last_name)}
+                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.last_name)}
                     />
                   </FormField>
                 </div>
@@ -1034,9 +1063,10 @@ export function BookAppointmentForm({
                   <FormField label="Gender" required error={errors.gender}>
                     <CustomSelect
                       value={form.gender}
+                      disabled={isExistingPatient}
                       error={errors.gender}
                       onChange={(e) => updateField('gender', e.target.value)}
-                      className={inputClass(errors.gender)}
+                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.gender)}
                     >
                       <option value="">Select gender</option>
                       {GENDERS.map((g) => (
@@ -1050,9 +1080,10 @@ export function BookAppointmentForm({
                       <CustomDatePicker
                         max={getTodayDateStr()}
                         value={form.dob}
+                        disabled={isExistingPatient}
                         error={errors.dob}
                         onChange={(e) => updateField('dob', e.target.value)}
-                        className={inputClass(errors.dob)}
+                        className={isExistingPatient ? readOnlyInputClass : inputClass(errors.dob)}
                       />
                     </FormField>
                   )}
@@ -1074,6 +1105,8 @@ export function BookAppointmentForm({
                       <input
                         type="text"
                         readOnly
+                        disabled={isExistingPatient}
+                        tabIndex={isExistingPatient ? -1 : undefined}
                         placeholder="Auto"
                         value={ageInfo.label || (existingPatientRecord ? formatPatientAge(existingPatientRecord) : '')}
                         className={readOnlyInputClass}
@@ -1094,8 +1127,9 @@ export function BookAppointmentForm({
                     <FormField label="Blood Group">
                       <CustomSelect
                         value={form.blood_group}
+                        disabled={isExistingPatient}
                         onChange={(e) => updateField('blood_group', e.target.value)}
-                        className={inputClass()}
+                        className={isExistingPatient ? readOnlyInputClass : inputClass()}
                       >
                         <option value="">Select blood group</option>
                         {BLOOD_GROUPS.map((bg) => (

@@ -30,6 +30,14 @@ const DEFAULT_REFERRAL_OPTIONS = [
   'Care Hospitals',
 ]
 
+const CONSULTANT_DOCTORS = [
+  'Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)',
+  'Dr. Rajesh V. Varma (Senior Consultant Cardiologist)',
+  'Dr. Shalini Reddy (Clinical Cardiologist)',
+  'Dr. Anand Patel (Cardiology Specialist)',
+  'Dr. Priya Sharma (Consultant)',
+]
+
 export default function ConvertToPatient() {
   const { appointmentId } = useParams()
   const location = useLocation()
@@ -157,6 +165,7 @@ export default function ConvertToPatient() {
         open
         visitRecord={visitRecord}
         referralOptions={referralOptions}
+        consultantDoctors={CONSULTANT_DOCTORS}
         currentUser={currentUser}
         onClose={() => navigate('/appointments')}
         onConverted={(convertedPatient) => {

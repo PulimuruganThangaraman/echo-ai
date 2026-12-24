@@ -29,6 +29,7 @@ import {
   Receipt,
   CalendarPlus,
   Undo2,
+  XCircle,
 } from 'lucide-react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { patientService } from '../api/patientService'
@@ -105,6 +106,9 @@ export default function Visits() {
   const [revertConfirmVisit, setRevertConfirmVisit] = useState(null)
   const [revertingPatient, setRevertingPatient] = useState(false)
   const [revertError, setRevertError] = useState('')
+  const [cancelConfirmVisit, setCancelConfirmVisit] = useState(null)
+  const [cancellingVisit, setCancellingVisit] = useState(false)
+  const [cancelError, setCancelError] = useState('')
   const [appointmentCategory, setAppointmentCategory] = useState('Scan') // 'Scan' | 'Doctor'
   const [consultantDoctor, setConsultantDoctor] = useState('Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)')
 
@@ -816,9 +820,11 @@ export default function Visits() {
     let pediatric = 0
     let consult = 0
     let scansCount = 0
+    let cancelled = 0
 
     enrichedVisits.forEach((v) => {
       if (v.isPatientOnly) return
+      if (String(v.appointment_status || '').trim().toLowerCase() === 'cancelled') cancelled++
       if (v.dateInfo.isToday) today++
       if (v.dateInfo.isUpcoming) upcoming++
       if (v.scanType === 'Adult Echo') adult++
@@ -837,6 +843,7 @@ export default function Visits() {
       pediatric,
       consult,
       scans: scansCount,
+      cancelled,
     }
   }, [enrichedVisits])
 
@@ -848,6 +855,7 @@ export default function Visits() {
     { key: 'Fetal Echo', label: 'Fetal Echo', count: filterCounts.fetal, icon: Baby, color: 'text-purple-600' },
     { key: 'Pediatric Echo', label: 'Pediatric Echo', count: filterCounts.pediatric, icon: Smile, color: 'text-amber-600' },
     { key: 'consultation', label: 'Doctor Consultations', count: filterCounts.consult, icon: Stethoscope, color: 'text-teal-600' },
+    { key: 'cancelled', label: 'Cancelled', count: filterCounts.cancelled, icon: XCircle, color: 'text-slate-500' },
   ]
 
   const activeTabMeta =
@@ -874,6 +882,8 @@ export default function Visits() {
         if (!v.isConsultation) return false
       } else if (af === 'scans') {
         if (v.isConsultation) return false
+      } else if (af === 'cancelled') {
+        if (String(v.appointment_status || '').trim().toLowerCase() !== 'cancelled') return false
       }
 
       // 2. Table search query
@@ -1323,8 +1333,10 @@ export default function Visits() {
                 const isRegistered = Boolean(
                   visit.isRegisteredPatient ?? getPatientRegistrationState(visit.patient, visit).isRegistered
                 )
+                const isCancelled =
+                  String(visit.appointment_status || '').trim().toLowerCase() === 'cancelled'
                 const handleRowAction = () => {
-                  if (isRegistered) {
+                  if (isRegistered && !isCancelled) {
                     setSchedulePatientId(String(visit.patient?.id || visit.patient_id || ''))
                     setAppointmentCategory('Scan')
                     setBookingModalOpen(true)
@@ -1407,7 +1419,11 @@ export default function Visits() {
                       className="py-3 px-4 text-center whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {!isRegistered ? (
+                      {isCancelled ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
+                          Cancelled
+                        </span>
+                      ) : !isRegistered ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -1671,6 +1687,8 @@ export default function Visits() {
       {/* Row Actions Context Menu */}
       {contextMenuState && contextMenuState.visit && (() => {
         const menuVisit = contextMenuState.visit
+        const isCancelled =
+          String(menuVisit.appointment_status || '').trim().toLowerCase() === 'cancelled'
         const isPendingRegistration = getPatientRegistrationState(menuVisit.patient, menuVisit).isPending
         const canRevertConversion = !isPendingRegistration
         return (
@@ -1705,20 +1723,22 @@ export default function Visits() {
               <span>Edit Patient</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                const v = contextMenuState.visit
-                setContextMenuState(null)
-                selectPatient(v.patient_id, true)
-                setAppointmentCategory('Doctor')
-                setBookingModalOpen(true)
-              }}
-              className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
-            >
-              <CalendarPlus className="h-3.5 w-3.5 text-slate-500" />
-              <span>Add Consultation</span>
-            </button>
+            {!isCancelled && (
+              <button
+                type="button"
+                onClick={() => {
+                  const v = contextMenuState.visit
+                  setContextMenuState(null)
+                  selectPatient(v.patient_id, true)
+                  setAppointmentCategory('Doctor')
+                  setBookingModalOpen(true)
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 hover:bg-[#e9f3f0] hover:text-[#1f6b58] font-medium transition cursor-pointer"
+              >
+                <CalendarPlus className="h-3.5 w-3.5 text-slate-500" />
+                <span>Add Consultation</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1766,7 +1786,7 @@ export default function Visits() {
               <span>Print</span>
             </button>
 
-            {isPendingRegistration && (
+            {isPendingRegistration && !isCancelled && (
               <button
                 type="button"
                 onClick={() => {
@@ -1788,7 +1808,7 @@ export default function Visits() {
               </button>
             )}
 
-            {canRevertConversion && (
+            {canRevertConversion && !isCancelled && (
               <button
                 type="button"
                 onClick={() => {
@@ -1804,7 +1824,7 @@ export default function Visits() {
               </button>
             )}
 
-            {!menuVisit.isPatientOnly && (
+            {!menuVisit.isPatientOnly && !isCancelled && (
               <>
                 <div className="my-1 border-t border-slate-100" />
 
@@ -1813,18 +1833,116 @@ export default function Visits() {
                   onClick={() => {
                     const v = contextMenuState.visit
                     setContextMenuState(null)
-                    deleteVisit(v.id, v.patient_id)
+                    setCancelError('')
+                    setCancelConfirmVisit(v)
                   }}
                   className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete</span>
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>Cancel Appointment</span>
                 </button>
               </>
             )}
           </div>
         )
       })()}
+
+      {/* Cancel Appointment Confirmation Modal */}
+      {cancelConfirmVisit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-appointment-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !cancellingVisit) {
+              setCancelConfirmVisit(null)
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-red-600 border border-red-200">
+                  <XCircle className="h-4 w-4" />
+                </div>
+                <h2 id="cancel-appointment-modal-title" className="text-sm font-bold text-slate-900">
+                  Cancel Appointment?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={cancellingVisit}
+                onClick={() => setCancelConfirmVisit(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-600">
+              <p className="leading-relaxed">
+                Are you sure you want to cancel this appointment? The appointment record will remain available in the directory.
+              </p>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Patient Name</span>
+                  <span className="font-bold text-slate-900">{cancelConfirmVisit.patientName}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">A.No</span>
+                  <span className="font-semibold text-slate-800">{cancelConfirmVisit.s_no ?? cancelConfirmVisit.id}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Scan / Type</span>
+                  <span className="font-semibold text-slate-800">{cancelConfirmVisit.scanType}</span>
+                </div>
+              </div>
+
+              {cancelError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700 font-medium">
+                  {cancelError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-white">
+              <button
+                type="button"
+                disabled={cancellingVisit}
+                onClick={() => setCancelConfirmVisit(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Keep Appointment
+              </button>
+              <button
+                type="button"
+                disabled={cancellingVisit}
+                onClick={async () => {
+                  if (cancellingVisit) return
+                  setCancelError('')
+                  setCancellingVisit(true)
+                  try {
+                    await patientService.cancelVisit(cancelConfirmVisit.id)
+                    setCancelConfirmVisit(null)
+                    await refreshDirectoryData()
+                    setStatus('Appointment cancelled. The record remains available in the directory.')
+                  } catch (err) {
+                    setCancelError(err?.response?.data?.detail || err?.message || 'Failed to cancel appointment')
+                  } finally {
+                    setCancellingVisit(false)
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                <span>{cancellingVisit ? 'Cancelling…' : 'Confirm Cancellation'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Convert to Patient/Visit Confirmation Modal */}
       {convertConfirmVisit && (
