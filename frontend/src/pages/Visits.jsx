@@ -1170,6 +1170,8 @@ export default function Visits() {
     )
   }
 
+  const isPatientVisitsPage = Boolean(addVisitMode && selectedPatient && patient)
+
   return (
     <div className="w-full flex-1 flex flex-col space-y-4">
       {/* Main White Unified Patient Visits / Appointments Directory Container */}
