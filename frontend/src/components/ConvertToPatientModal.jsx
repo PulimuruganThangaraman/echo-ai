@@ -298,8 +298,6 @@ export function ConvertToPatientForm({
           nextErrors.emergency_contact_phone = 'Please enter a valid 10-digit emergency number.'
         }
       }
-    } else if (stepIdx === 3 && isPage) {
-      Object.assign(nextErrors, validateBillingInsurance(form))
     } else if (stepIdx === 4 && !isPage) {
       Object.assign(nextErrors, validateBillingInsurance(form))
     }
@@ -358,7 +356,9 @@ export function ConvertToPatientForm({
       nextErrors.pincode = 'Enter a valid 6-digit pincode'
     }
 
-    Object.assign(nextErrors, validateBillingInsurance(form))
+    if (!isPage) {
+      Object.assign(nextErrors, validateBillingInsurance(form))
+    }
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0 && isPage) {
       if (nextErrors.salutation || nextErrors.first_name || nextErrors.last_name || nextErrors.gender || nextErrors.dob) {
@@ -375,8 +375,6 @@ export function ConvertToPatientForm({
         nextErrors.emergency_contact_phone
       ) {
         setActiveStep(1)
-      } else if (nextErrors.total_fee || nextErrors.final_fee) {
-        setActiveStep(3)
       } else {
         setActiveStep(4)
       }
@@ -926,101 +924,30 @@ export function ConvertToPatientForm({
 
         {/* Step 4: Consultation Details (Page Stepper) */}
         {isPage && showStep(3) && (
-          <div className="space-y-5">
-            <div className="space-y-3.5">
-              <SectionHeader icon={Stethoscope} title="Consultation Details" />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label="Referred By">
-                  <CustomSelect
-                    value={form.referral_doctor}
-                    onChange={(e) => updateField('referral_doctor', e.target.value)}
-                    className={inputClass()}
-                  >
-                    {referralOptions.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
+          <div className="space-y-3.5">
+            <SectionHeader icon={Stethoscope} title="Consultation Details" />
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3.5 items-start">
+              <FormField label="Referred By" className="sm:col-span-2">
+                <CustomSelect
+                  value={form.referral_doctor}
+                  onChange={(e) => updateField('referral_doctor', e.target.value)}
+                  className={inputClass()}
+                >
+                  {referralOptions.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </CustomSelect>
+              </FormField>
 
-                <FormField label="Consultation Notes" className="sm:col-span-2">
-                  <textarea
-                    placeholder="Consultation notes or appointment remarks"
-                    value={form.consultation_notes || ''}
-                    onChange={(e) => updateField('consultation_notes', e.target.value)}
-                    className={textareaClass}
-                  />
-                </FormField>
-              </div>
-            </div>
-
-            <div className="space-y-3.5">
-              <SectionHeader icon={FileText} title="Consultation & Payment Details" />
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                <FormField label="Consultant Doctor">
-                  <CustomSelect
-                    value={form.consultant_doctor}
-                    onChange={(e) => updateField('consultant_doctor', e.target.value)}
-                    className={inputClass()}
-                  >
-                    <option value="">Select Consultant Doctor</option>
-                    {consultantDoctors.map((doc) => (
-                      <option key={doc} value={doc}>{doc}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="Total Fee (₹)" error={errors.total_fee}>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    placeholder="e.g. 5000"
-                    value={form.total_fee ?? ''}
-                    onChange={(e) => {
-                      const val = e.target.value
-                      updateField('total_fee', val)
-                      if (form.final_fee === '' || form.final_fee === form.total_fee) {
-                        updateField('final_fee', val)
-                      }
-                    }}
-                    className={inputClass(errors.total_fee)}
-                  />
-                </FormField>
-
-                <FormField label="Final Fee (₹)" error={errors.final_fee}>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    placeholder="e.g. 4500"
-                    value={form.final_fee ?? ''}
-                    onChange={(e) => updateField('final_fee', e.target.value)}
-                    className={inputClass(errors.final_fee)}
-                  />
-                </FormField>
-
-                <FormField label="Payment Method">
-                  <CustomSelect
-                    value={form.payment_method}
-                    onChange={(e) => updateField('payment_method', e.target.value)}
-                    className={inputClass()}
-                  >
-                    {PAYMENT_METHODS.map((pm) => (
-                      <option key={pm} value={pm}>{pm}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="Consultant Invoice Number">
-                  <input
-                    type="text"
-                    placeholder="Auto-generated if left blank"
-                    value={form.invoice_number || ''}
-                    onChange={(e) => updateField('invoice_number', e.target.value)}
-                    className={inputClass()}
-                  />
-                </FormField>
-              </div>
+              <FormField label="Consultation Notes" className="sm:col-span-3">
+                <textarea
+                  rows={1}
+                  placeholder="Consultation notes or appointment remarks"
+                  value={form.consultation_notes || ''}
+                  onChange={(e) => updateField('consultation_notes', e.target.value)}
+                  className="w-full h-9 min-h-[36px] px-3 py-2 text-xs leading-[18px] bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100 transition resize-none overflow-y-auto"
+                />
+              </FormField>
             </div>
           </div>
         )}
