@@ -392,20 +392,43 @@ export default function Patients() {
               <span>Previous</span>
             </button>
 
-            {Array.from({ length: pageCount }, (_, i) => i + 1).map((pNum) => (
-              <button
-                key={pNum}
-                type="button"
-                onClick={() => setPage(pNum)}
-                className={`flex h-8 min-w-8 items-center justify-center rounded-xl text-xs font-bold transition ${
-                  pNum === currentPage
-                    ? 'bg-[#0f5449] text-white shadow-2xs'
-                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {pNum}
-              </button>
-            ))}
+            {(() => {
+              const items = []
+              if (pageCount <= 6) {
+                for (let i = 1; i <= pageCount; i++) items.push(i)
+              } else if (currentPage <= 3) {
+                items.push(1, 2, 3, 4, 'ellipsis-end', pageCount)
+              } else if (currentPage >= pageCount - 2) {
+                items.push(1, 'ellipsis-start', pageCount - 3, pageCount - 2, pageCount - 1, pageCount)
+              } else {
+                items.push(1, 'ellipsis-start', currentPage - 1, currentPage, currentPage + 1, 'ellipsis-end', pageCount)
+              }
+
+              return items.map((item) =>
+                typeof item === 'string' ? (
+                  <span
+                    key={item}
+                    className="flex h-8 min-w-6 items-center justify-center px-1 text-xs font-semibold text-slate-400 select-none"
+                    aria-hidden="true"
+                  >
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => setPage(item)}
+                    className={`flex h-8 min-w-8 items-center justify-center rounded-xl px-2 text-xs font-bold transition cursor-pointer ${
+                      item === currentPage
+                        ? 'bg-[#0f5449] text-white shadow-2xs'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )
+            })()}
 
             <button
               type="button"

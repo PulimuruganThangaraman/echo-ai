@@ -60,7 +60,7 @@ function buildBreadcrumbs(pathname, search) {
     } else if (segments[2] === 'edit') {
       crumbs.push({ label: 'Patient Details' })
     } else if (segments[1]) {
-      crumbs.push({ label: 'Visit' })
+      crumbs.push({ label: 'Visits' })
     }
     return crumbs
   }

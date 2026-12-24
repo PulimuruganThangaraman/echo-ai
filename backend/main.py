@@ -295,6 +295,7 @@ def init_db():
         'invoice_number': 'TEXT',
         'is_draft': 'INTEGER DEFAULT 0',
         's_no': 'INTEGER',
+        'visit_number': 'INTEGER',
     }
     existing_visit_columns = {
         row[1] for row in c.execute('PRAGMA table_info(visits)').fetchall()
@@ -312,6 +313,23 @@ def init_db():
             c.execute('UPDATE visits SET s_no = ? WHERE id = ?', (next_sno, r[0]))
             next_sno += 1
     c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_s_no ON visits(s_no)')
+
+    # Backfill patient-specific sequential visit numbers (V.No) for any legacy visits
+    null_vno_rows = c.execute(
+        'SELECT id, patient_id FROM visits WHERE visit_number IS NULL ORDER BY patient_id ASC, COALESCE(created_at, visit_date, "") ASC, id ASC'
+    ).fetchall()
+    if null_vno_rows:
+        per_patient_max = {}
+        for row in c.execute('SELECT patient_id, COALESCE(MAX(visit_number), 0) FROM visits GROUP BY patient_id').fetchall():
+            per_patient_max[row[0]] = int(row[1] or 0)
+        for r in null_vno_rows:
+            pid = r[1]
+            next_vno = per_patient_max.get(pid, 0) + 1
+            per_patient_max[pid] = next_vno
+            c.execute('UPDATE visits SET visit_number = ? WHERE id = ?', (next_vno, r[0]))
+    c.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_patient_visit_number ON visits(patient_id, visit_number) WHERE visit_number IS NOT NULL'
+    )
     
     # 3. Scans table
     c.execute('''
@@ -1835,19 +1853,25 @@ def add_visit(patient_id: int, data: dict):
             else:
                 s_no = next_s_no
 
+            max_vno_row = conn.execute(
+                'SELECT COALESCE(MAX(visit_number), 0) AS max_vno FROM visits WHERE patient_id = ?',
+                (patient_id,),
+            ).fetchone()
+            next_visit_number = int((max_vno_row['max_vno'] if max_vno_row else 0) or 0) + 1
+
             cursor.execute('''
                 INSERT INTO visits (
                     patient_id, visit_date, visit_type, doctor_id, diagnosis, notes, referral_doctor,
                     scan_type, report_template, image_count, avi, pregnancy, ob,
                     consultation_type, consultant_doctor, appointment_type, appointment_status,
-                    total_fee, final_fee, payment_method, invoice_number, is_draft, s_no
+                    total_fee, final_fee, payment_method, invoice_number, is_draft, s_no, visit_number
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 patient_id, visit_date, visit_type, doctor_id, diagnosis, notes, referral_doctor,
                 scan_type, report_template, image_count, avi, pregnancy, ob,
                 consultation_type, consultant_doctor, appointment_type, appointment_status,
-                total_fee, final_fee, payment_method, invoice_number, is_draft, s_no
+                total_fee, final_fee, payment_method, invoice_number, is_draft, s_no, next_visit_number
             ))
             visit_id = cursor.lastrowid
             break
