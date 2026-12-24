@@ -7,6 +7,7 @@ import NewPatient from './pages/NewPatient'
 import Patients from './pages/Patients'
 import EditPatient from './pages/EditPatient'
 import Visits from './pages/Visits'
+import ConvertToPatient from './pages/ConvertToPatient'
 import ReferralDoctors from './pages/ReferralDoctors'
 import NewReferralDoctor from './pages/NewReferralDoctor'
 import EditReferralDoctor from './pages/EditReferralDoctor'
@@ -105,6 +106,12 @@ function App() {
         } />
         <Route path="/patients/:id/edit" element={
           <ProtectedPage><EditPatient /></ProtectedPage>
+        } />
+        <Route path="/appointments" element={
+          <ProtectedPage><Visits /></ProtectedPage>
+        } />
+        <Route path="/appointments/:appointmentId/convert-to-patient" element={
+          <ProtectedPage><ConvertToPatient /></ProtectedPage>
         } />
         <Route path="/visits" element={
           <ProtectedPage><Visits /></ProtectedPage>

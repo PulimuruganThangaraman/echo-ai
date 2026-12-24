@@ -49,12 +49,15 @@ export default function BillingInsuranceFields({
   errors = {},
   updateField,
   inputClass = defaultInputClass,
+  showBilling = true,
 }) {
   return (
     <div className="space-y-4">
-      <SectionHeader icon={FileText} title="Billing Details" />
+      {showBilling && (
+        <>
+          <SectionHeader icon={FileText} title="Billing Details" />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <FormField label="Total Fee (₹)" error={errors.total_fee}>
           <input
             type="number"
@@ -99,16 +102,18 @@ export default function BillingInsuranceFields({
           </CustomSelect>
         </FormField>
 
-        <FormField label="Consultant Invoice Number">
-          <input
-            type="text"
-            placeholder="Auto-generated if left blank"
-            value={form.invoice_number}
-            onChange={(e) => updateField('invoice_number', e.target.value)}
-            className={inputClass()}
-          />
-        </FormField>
-      </div>
+            <FormField label="Consultant Invoice Number">
+              <input
+                type="text"
+                placeholder="Auto-generated if left blank"
+                value={form.invoice_number}
+                onChange={(e) => updateField('invoice_number', e.target.value)}
+                className={inputClass()}
+              />
+            </FormField>
+          </div>
+        </>
+      )}
 
       <SectionHeader icon={HeartPulse} title="Insurance Details" />
 

@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
   ClipboardList,
+  FileText,
   HeartPulse,
-  MapPin,
   Phone,
+  Stethoscope,
   User,
   UserPlus,
   X,
@@ -116,14 +120,25 @@ function FormField({ label, required = false, error = '', className = '', childr
   )
 }
 
-export default function ConvertToPatientModal({
-  open,
+const CONVERSION_STEPS = [
+  { key: 'patient', label: 'Patient Information', icon: User },
+  { key: 'contact', label: 'Contact & Address', icon: Phone },
+  { key: 'medical', label: 'Medical Information', icon: HeartPulse },
+  { key: 'consultation', label: 'Consultation Details', icon: Stethoscope },
+  { key: 'insurance', label: 'Insurance', icon: FileText },
+]
+
+export function ConvertToPatientForm({
+  isPage = false,
+  open = true,
   visitRecord = null,
   referralOptions = ['Self'],
   currentUser = null,
   onClose,
   onConverted,
 }) {
+  const [activeStep, setActiveStep] = useState(0)
+  const [maxCompletedStep, setMaxCompletedStep] = useState(-1)
   const [form, setForm] = useState({})
   const [errors, setErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
@@ -135,6 +150,8 @@ export default function ConvertToPatientModal({
 
   useEffect(() => {
     if (!open || !visitRecord) return
+    setActiveStep(0)
+    setMaxCompletedStep(-1)
     setErrors({})
     setSubmitError('')
     const p = visitRecord.patient || {}
@@ -161,6 +178,7 @@ export default function ConvertToPatientModal({
       current_medicines: p.current_medicines || '',
       chronic_conditions: p.chronic_conditions || '',
       notes: p.notes || '',
+      consultation_notes: visitRecord.notes || '',
       total_fee: visitRecord.total_fee !== null && visitRecord.total_fee !== undefined ? String(visitRecord.total_fee) : '',
       final_fee: visitRecord.final_fee !== null && visitRecord.final_fee !== undefined ? String(visitRecord.final_fee) : '',
       payment_method: visitRecord.payment_method || 'Cash',
@@ -190,13 +208,13 @@ export default function ConvertToPatientModal({
   }, [open, visitRecord])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || isPage) return
     const handleKey = (e) => {
       if (e.key === 'Escape' && !saving) onClose?.()
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [open, saving, onClose])
+  }, [open, isPage, saving, onClose])
 
   const dobAgeInfo = useMemo(() => computeAgeFromDob(form.dob), [form.dob])
 
@@ -227,6 +245,51 @@ export default function ConvertToPatientModal({
     className: 'h-full w-full bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none',
   })
 
+  const validateStep = (stepIdx) => {
+    const nextErrors = {}
+    if (stepIdx === 0) {
+      if (!form.salutation) nextErrors.salutation = 'Salutation is required'
+      if (!String(form.first_name || '').trim()) nextErrors.first_name = 'First name is required'
+      if (!String(form.last_name || '').trim()) nextErrors.last_name = 'Last name is required'
+      if (!form.gender) nextErrors.gender = 'Gender is required'
+      if (!form.dob) nextErrors.dob = 'Date of birth is required'
+    } else if (stepIdx === 1) {
+      const phoneDigits = normalizeLocalIndianPhone(form.mobile).slice(0, 10)
+      if (!/^\d{10}$/.test(phoneDigits)) {
+        nextErrors.mobile = 'Please enter a valid 10-digit mobile number.'
+      }
+      if (form.phone2) {
+        const altDigits = normalizeLocalIndianPhone(form.phone2).slice(0, 10)
+        if (!/^\d{10}$/.test(altDigits)) {
+          nextErrors.phone2 = 'Please enter a valid 10-digit alternate mobile number.'
+        }
+      }
+      if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+        nextErrors.email = 'Enter a valid email address'
+      }
+      if (!String(form.street || '').trim()) nextErrors.street = 'Address Line 1 is required'
+      if (!String(form.city || '').trim()) nextErrors.city = 'City is required'
+      if (!form.state) nextErrors.state = 'State is required'
+      if (!/^\d{6}$/.test(String(form.pincode || '').trim())) {
+        nextErrors.pincode = 'Enter a valid 6-digit pincode'
+      }
+    } else if (stepIdx === 4 && !isPage) {
+      Object.assign(nextErrors, validateBillingInsurance(form))
+    }
+    setErrors((prev) => {
+      const merged = { ...prev }
+      const stepFields =
+        stepIdx === 0
+          ? ['salutation', 'first_name', 'last_name', 'gender', 'dob']
+          : stepIdx === 1
+            ? ['mobile', 'phone2', 'email', 'street', 'city', 'state', 'pincode']
+            : ['total_fee', 'final_fee', 'insurance_provider', 'policy_number', 'policy_start_date', 'policy_expiry_date']
+      stepFields.forEach((f) => delete merged[f])
+      return { ...merged, ...nextErrors }
+    })
+    return Object.keys(nextErrors).length === 0
+  }
+
   const validateAll = () => {
     const nextErrors = {}
     if (!form.salutation) nextErrors.salutation = 'Salutation is required'
@@ -256,9 +319,30 @@ export default function ConvertToPatientModal({
       nextErrors.pincode = 'Enter a valid 6-digit pincode'
     }
 
-    Object.assign(nextErrors, validateBillingInsurance(form))
+    if (!isPage) {
+      Object.assign(nextErrors, validateBillingInsurance(form))
+    }
     setErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0 && isPage) {
+      if (nextErrors.salutation || nextErrors.first_name || nextErrors.last_name || nextErrors.gender || nextErrors.dob) {
+        setActiveStep(0)
+      } else if (nextErrors.mobile || nextErrors.phone2 || nextErrors.email || nextErrors.street || nextErrors.city || nextErrors.state || nextErrors.pincode) {
+        setActiveStep(1)
+      } else {
+        setActiveStep(4)
+      }
+    }
     return Object.keys(nextErrors).length === 0
+  }
+
+  const handleNextStep = () => {
+    if (!validateStep(activeStep)) return
+    setMaxCompletedStep((prev) => Math.max(prev, activeStep))
+    setActiveStep((prev) => Math.min(prev + 1, CONVERSION_STEPS.length - 1))
+  }
+
+  const handlePrevStep = () => {
+    setActiveStep((prev) => Math.max(prev - 1, 0))
   }
 
   const handleSave = async () => {
@@ -336,34 +420,51 @@ export default function ConvertToPatientModal({
     }
   }
 
-  return (
+  const showStep = (stepIdx) => !isPage || activeStep === stepIdx
+  const isFinalStep = !isPage || activeStep === CONVERSION_STEPS.length - 1
+
+  const cardContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-5 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="convert-to-patient-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose?.()
-      }}
+      className={
+        isPage
+          ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]'
+          : 'flex h-[90vh] max-h-[820px] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl'
+      }
     >
-      <div className="flex h-[90vh] max-h-[820px] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        {/* Fixed Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e9f3f0] text-[#1f6b58] border border-[#d4e5df]">
-              <UserPlus className="h-5 w-5" />
-            </div>
-            <div>
+      {/* Fixed Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e9f3f0] text-[#1f6b58] border border-[#d4e5df]">
+            <UserPlus className="h-5 w-5" />
+          </div>
+          <div>
+            {isPage ? (
+              <h1 id="convert-to-patient-modal-title" className="text-base font-bold text-slate-900">
+                Convert to Patient
+              </h1>
+            ) : (
               <h2 id="convert-to-patient-modal-title" className="text-base font-bold text-slate-900">
                 Convert to Patient
               </h2>
-              <p className="text-xs text-slate-500">
-                Complete patient registration details while preserving appointment A.No{' '}
-                <strong>{visitRecord.s_no ?? visitRecord.id}</strong>.
-              </p>
-            </div>
+            )}
+            <p className="text-xs text-slate-500">
+              Complete patient registration details while preserving appointment A.No{' '}
+              <strong>{visitRecord.s_no ?? visitRecord.id}</strong>.
+            </p>
           </div>
+        </div>
 
+        {isPage ? (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Appointments</span>
+          </button>
+        ) : (
           <button
             type="button"
             disabled={saving}
@@ -373,18 +474,82 @@ export default function ConvertToPatientModal({
           >
             <X className="h-5 w-5" />
           </button>
-        </div>
+        )}
+      </div>
 
-        {/* Scrollable Form Content */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 bg-white">
-          {submitError && (
-            <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{submitError}</span>
-            </div>
-          )}
+      {/* Horizontal 5-Step Stepper (Full-Page Mode) */}
+      {isPage && (
+        <nav
+          aria-label="Registration steps"
+          className="shrink-0 border-b border-slate-200 bg-slate-50/50 px-4 py-2.5 sm:px-5 overflow-x-auto no-scrollbar"
+        >
+          <ol className="flex items-center justify-between gap-2 min-w-[680px]">
+            {CONVERSION_STEPS.map((step, idx) => {
+              const Icon = step.icon
+              const isCurrent = idx === activeStep
+              const isCompleted = idx <= maxCompletedStep && !isCurrent
+              const canJump = idx <= maxCompletedStep || idx < activeStep
+              return (
+                <li key={step.key} className="flex flex-1 items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    disabled={!canJump && !isCurrent}
+                    onClick={() => {
+                      if (canJump) setActiveStep(idx)
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition ${
+                      isCurrent
+                        ? 'bg-[#e9f3f0] border border-[#0b7a53]/40 text-[#0b7a53] shadow-2xs cursor-default'
+                        : isCompleted
+                          ? 'bg-white border border-emerald-200 text-slate-800 hover:bg-emerald-50/60 cursor-pointer'
+                          : canJump
+                            ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                            : 'bg-white/60 border border-slate-200/70 text-slate-400 cursor-not-allowed'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                        isCurrent
+                          ? 'bg-[#0b7a53] text-white'
+                          : isCompleted
+                            ? 'bg-emerald-100 text-[#0b7a53]'
+                            : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {isCompleted ? <Check className="h-3.5 w-3.5" /> : idx + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <Icon className={`h-3.5 w-3.5 shrink-0 ${isCurrent || isCompleted ? 'text-[#1f6b58]' : 'text-slate-400'}`} />
+                        <span className="truncate text-xs font-semibold">{step.label}</span>
+                      </div>
+                    </div>
+                  </button>
+                  {idx < CONVERSION_STEPS.length - 1 && (
+                    <div
+                      className={`h-0.5 w-3 shrink-0 rounded-full ${
+                        idx < activeStep || idx <= maxCompletedStep ? 'bg-[#0b7a53]/40' : 'bg-slate-200'
+                      }`}
+                    />
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        </nav>
+      )}
 
-          {/* A. Patient Information */}
+      {/* Scrollable Form Content */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 bg-white">
+        {submitError && (
+          <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{submitError}</span>
+          </div>
+        )}
+
+        {/* Step 1: Patient Information */}
+        {showStep(0) && (
           <div className="space-y-3.5">
             <SectionHeader icon={User} title="Patient Information" />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -488,10 +653,51 @@ export default function ConvertToPatientModal({
                   ))}
                 </CustomSelect>
               </FormField>
+
+              {isPage && (
+                <>
+                  <FormField label="Marital Status">
+                    <CustomSelect
+                      value={form.marital_status}
+                      onChange={(e) => updateField('marital_status', e.target.value)}
+                      className={inputClass()}
+                    >
+                      <option value="">Select</option>
+                      {MARITAL_STATUSES.map((ms) => (
+                        <option key={ms} value={ms}>{ms}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Ethnic Origin">
+                    <CustomSelect
+                      value={form.ethnic_origin}
+                      onChange={(e) => updateField('ethnic_origin', e.target.value)}
+                      className={inputClass()}
+                    >
+                      {ETHNIC_ORIGINS.map((eo) => (
+                        <option key={eo} value={eo}>{eo}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Occupation">
+                    <input
+                      type="text"
+                      placeholder="Enter occupation"
+                      value={form.occupation || ''}
+                      onChange={(e) => updateField('occupation', e.target.value)}
+                      className={inputClass()}
+                    />
+                  </FormField>
+                </>
+              )}
             </div>
           </div>
+        )}
 
-          {/* B. Contact & Address */}
+        {/* Step 2: Contact & Address */}
+        {showStep(1) && (
           <div className="space-y-3.5">
             <SectionHeader icon={Phone} title="Contact & Address" />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -584,8 +790,10 @@ export default function ConvertToPatientModal({
               </FormField>
             </div>
           </div>
+        )}
 
-          {/* C. Medical Information */}
+        {/* Step 3: Medical Information */}
+        {showStep(2) && (
           <div className="space-y-3.5">
             <SectionHeader icon={HeartPulse} title="Medical Information" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -626,52 +834,23 @@ export default function ConvertToPatientModal({
               </FormField>
             </div>
           </div>
+        )}
 
-          {/* D. Insurance & Billing */}
-          <BillingInsuranceFields
-            form={form}
-            errors={errors}
-            updateField={updateField}
-            inputClass={inputClass}
-          />
-
-          {/* E. Additional Details */}
+        {/* Step 4: Consultation Details (Page Stepper) */}
+        {isPage && showStep(3) && (
           <div className="space-y-3.5">
-            <SectionHeader icon={ClipboardList} title="Additional Details" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <FormField label="Marital Status">
+            <SectionHeader icon={Stethoscope} title="Consultation Details" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField label="Referred By">
                 <CustomSelect
-                  value={form.marital_status}
-                  onChange={(e) => updateField('marital_status', e.target.value)}
+                  value={form.referral_doctor}
+                  onChange={(e) => updateField('referral_doctor', e.target.value)}
                   className={inputClass()}
                 >
-                  <option value="">Select</option>
-                  {MARITAL_STATUSES.map((ms) => (
-                    <option key={ms} value={ms}>{ms}</option>
+                  {referralOptions.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
                   ))}
                 </CustomSelect>
-              </FormField>
-
-              <FormField label="Ethnic Origin">
-                <CustomSelect
-                  value={form.ethnic_origin}
-                  onChange={(e) => updateField('ethnic_origin', e.target.value)}
-                  className={inputClass()}
-                >
-                  {ETHNIC_ORIGINS.map((eo) => (
-                    <option key={eo} value={eo}>{eo}</option>
-                  ))}
-                </CustomSelect>
-              </FormField>
-
-              <FormField label="Occupation">
-                <input
-                  type="text"
-                  placeholder="Enter occupation"
-                  value={form.occupation || ''}
-                  onChange={(e) => updateField('occupation', e.target.value)}
-                  className={inputClass()}
-                />
               </FormField>
 
               <FormField label="Emergency Relation">
@@ -686,23 +865,112 @@ export default function ConvertToPatientModal({
                 </CustomSelect>
               </FormField>
 
-              <FormField label="Referred By" className="sm:col-span-2">
-                <CustomSelect
-                  value={form.referral_doctor}
-                  onChange={(e) => updateField('referral_doctor', e.target.value)}
-                  className={inputClass()}
-                >
-                  {referralOptions.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </CustomSelect>
+              <FormField label="Consultation Notes" className="sm:col-span-2">
+                <textarea
+                  placeholder="Consultation notes or appointment remarks"
+                  value={form.consultation_notes || ''}
+                  onChange={(e) => updateField('consultation_notes', e.target.value)}
+                  className={textareaClass}
+                />
               </FormField>
             </div>
           </div>
-        </div>
+        )}
 
-        {/* Fixed Footer */}
-        <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-slate-200 bg-white px-5 py-3.5">
+        {/* Step 5: Insurance (Page) / Billing & Insurance + Additional Details (Modal) */}
+        {showStep(4) && (
+          <div className="space-y-5">
+            <BillingInsuranceFields
+              form={form}
+              errors={errors}
+              updateField={updateField}
+              inputClass={inputClass}
+              showBilling={!isPage}
+            />
+
+            {!isPage && (
+              <div className="space-y-3.5">
+                <SectionHeader icon={ClipboardList} title="Additional Details" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <FormField label="Marital Status">
+                    <CustomSelect
+                      value={form.marital_status}
+                      onChange={(e) => updateField('marital_status', e.target.value)}
+                      className={inputClass()}
+                    >
+                      <option value="">Select</option>
+                      {MARITAL_STATUSES.map((ms) => (
+                        <option key={ms} value={ms}>{ms}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Ethnic Origin">
+                    <CustomSelect
+                      value={form.ethnic_origin}
+                      onChange={(e) => updateField('ethnic_origin', e.target.value)}
+                      className={inputClass()}
+                    >
+                      {ETHNIC_ORIGINS.map((eo) => (
+                        <option key={eo} value={eo}>{eo}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Occupation">
+                    <input
+                      type="text"
+                      placeholder="Enter occupation"
+                      value={form.occupation || ''}
+                      onChange={(e) => updateField('occupation', e.target.value)}
+                      className={inputClass()}
+                    />
+                  </FormField>
+
+                  <FormField label="Emergency Relation">
+                    <CustomSelect
+                      value={form.emergency_contact_relation}
+                      onChange={(e) => updateField('emergency_contact_relation', e.target.value)}
+                      className={inputClass()}
+                    >
+                      {RELATIONSHIPS.map((rel) => (
+                        <option key={rel} value={rel}>{rel}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Referred By" className="sm:col-span-2">
+                    <CustomSelect
+                      value={form.referral_doctor}
+                      onChange={(e) => updateField('referral_doctor', e.target.value)}
+                      className={inputClass()}
+                    >
+                      {referralOptions.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Fixed Footer */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-white px-5 py-3">
+        <div className="flex items-center gap-2">
+          {isPage && activeStep > 0 && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handlePrevStep}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Previous</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={saving}
@@ -711,17 +979,54 @@ export default function ConvertToPatientModal({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            disabled={saving || loadingId}
-            onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span>{saving ? 'Saving…' : 'Save & Create Patient'}</span>
-          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {!isFinalStep ? (
+            <button
+              type="button"
+              onClick={handleNextStep}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+            >
+              <span>Next</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={saving || loadingId}
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{saving ? 'Saving…' : 'Save & Create Patient'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
   )
+
+  if (isPage) {
+    return cardContent
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-5 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="convert-to-patient-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose?.()
+      }}
+    >
+      {cardContent}
+    </div>
+  )
+}
+
+export default function ConvertToPatientModal(props) {
+  if (!props.open) return null
+  return <ConvertToPatientForm {...props} isPage={false} />
 }

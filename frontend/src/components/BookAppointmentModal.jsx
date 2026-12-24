@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertCircle,
   ArrowLeft,
@@ -169,8 +170,9 @@ const createInitialFormState = (defaultDoctor) => ({
   policy_expiry_date: '',
 })
 
-export default function BookAppointmentModal({
-  open,
+export function BookAppointmentForm({
+  isPage = false,
+  open = true,
   onClose,
   patients = [],
   patientOptions = [],
@@ -223,7 +225,7 @@ export default function BookAppointmentModal({
           setForm((prev) => ({ ...prev, s_no: String(nextSNo) }))
         }
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [open, initialPatientId, initialCategory, defaultDoctor])
 
   // Populate form when an existing patient is selected
@@ -275,7 +277,7 @@ export default function BookAppointmentModal({
       .then((res) => {
         if (res?.data) applyPatient(res.data)
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [open, selectedExistingId, patients, initialCategory])
 
   useEffect(() => {
@@ -286,12 +288,14 @@ export default function BookAppointmentModal({
           setScanTypeOpen(false)
           return
         }
-        onClose?.()
+        if (!isPage) {
+          onClose?.()
+        }
       }
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [open, onClose, scanTypeOpen])
+  }, [open, onClose, scanTypeOpen, isPage])
 
   useEffect(() => {
     if (!scanTypeOpen) return
@@ -711,7 +715,7 @@ export default function BookAppointmentModal({
                 status: 'In Progress',
                 normal: 1,
               })
-              .catch(() => {})
+              .catch(() => { })
           )
         )
       }
@@ -737,41 +741,55 @@ export default function BookAppointmentModal({
   const nextIdx = getNextSectionIdx(activeSectionIdx)
   const nextSection = nextIdx !== null ? visibleSections[nextIdx] : null
 
-  return (
+  const cardContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-5 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="book-appointment-wizard-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose?.()
-      }}
+      className={
+        isPage
+          ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]'
+          : 'flex h-[90vh] max-h-[820px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl'
+      }
     >
-      <div className="flex h-[90vh] max-h-[820px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        {/* Fixed Modal Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
+        {/* Fixed Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e9f3f0] text-[#1f6b58] border border-[#d4e5df]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e9f3f0] text-[#1f6b58] border border-[#d4e5df]">
               <CalendarCheck className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
-                Book an Appointment
-              </h2>
+              {isPage ? (
+                <h1 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
+                  Book an Appointment
+                </h1>
+              ) : (
+                <h2 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
+                  Book an Appointment
+                </h2>
+              )}
               <p className="text-xs text-slate-500">
                 Add new patient details, consultation and appointment information.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
-            aria-label="Close modal"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {isPage ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Appointments</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+              aria-label="Close modal"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
         </div>
 
         {/* Body: Left Vertical Navigation + Right Scrollable Form */}
@@ -796,18 +814,16 @@ export default function BookAppointmentModal({
                   onClick={() => {
                     if (!isDisabled) setActiveSectionIdx(idx)
                   }}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs whitespace-nowrap transition text-left ${
-                    isDisabled
-                      ? 'text-slate-300 bg-transparent cursor-not-allowed opacity-60 font-medium'
-                      : isActive
-                        ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold border border-[#cde3db] cursor-pointer'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium cursor-pointer'
-                  }`}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs whitespace-nowrap transition text-left ${isDisabled
+                    ? 'text-slate-300 bg-transparent cursor-not-allowed opacity-60 font-medium'
+                    : isActive
+                      ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold border border-[#cde3db] cursor-pointer'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium cursor-pointer'
+                    }`}
                 >
                   <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      isDisabled ? 'text-slate-300' : isActive ? 'text-[#1f6b58]' : 'text-slate-500'
-                    }`}
+                    className={`h-4 w-4 shrink-0 ${isDisabled ? 'text-slate-300' : isActive ? 'text-[#1f6b58]' : 'text-slate-500'
+                      }`}
                   />
                   <span>{sec.label}</span>
                 </button>
@@ -1012,9 +1028,8 @@ export default function BookAppointmentModal({
                 </div>
 
                 <div
-                  className={`grid grid-cols-1 gap-3.5 ${
-                    isNewUnregisteredBooking ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-4'
-                  }`}
+                  className={`grid grid-cols-1 gap-3.5 ${isNewUnregisteredBooking ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-4'
+                    }`}
                 >
                   <FormField label="Gender" required error={errors.gender}>
                     <CustomSelect
@@ -1125,25 +1140,22 @@ export default function BookAppointmentModal({
                             onClick={() => setScanTypeOpen((prev) => !prev)}
                             aria-haspopup="listbox"
                             aria-expanded={scanTypeOpen}
-                            className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 text-left text-xs outline-none transition cursor-pointer ${
-                              errors.scan_type
-                                ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                                : scanTypeOpen
-                                  ? 'border-[#0b7a53] ring-2 ring-emerald-100'
-                                  : 'border-slate-200 hover:border-slate-300 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
-                            }`}
+                            className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 text-left text-xs outline-none transition cursor-pointer ${errors.scan_type
+                              ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
+                              : scanTypeOpen
+                                ? 'border-[#0b7a53] ring-2 ring-emerald-100'
+                                : 'border-slate-200 hover:border-slate-300 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
+                              }`}
                           >
                             <span
-                              className={`truncate ${
-                                selectedForDisplay.length > 0 ? 'text-slate-900 font-medium' : 'text-slate-400'
-                              }`}
+                              className={`truncate ${selectedForDisplay.length > 0 ? 'text-slate-900 font-medium' : 'text-slate-400'
+                                }`}
                             >
                               {displayText}
                             </span>
                             <ChevronDown
-                              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
-                                scanTypeOpen ? 'rotate-180 text-[#0b7a53]' : ''
-                              }`}
+                              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${scanTypeOpen ? 'rotate-180 text-[#0b7a53]' : ''
+                                }`}
                             />
                           </button>
                         )
@@ -1162,13 +1174,12 @@ export default function BookAppointmentModal({
                             return (
                               <label
                                 key={st}
-                                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition select-none ${
-                                  !isOptionEnabled
-                                    ? 'text-slate-400 bg-slate-50/70 cursor-not-allowed opacity-65'
-                                    : isChecked
-                                      ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold cursor-pointer'
-                                      : 'text-slate-700 hover:bg-slate-50 font-medium cursor-pointer'
-                                }`}
+                                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition select-none ${!isOptionEnabled
+                                  ? 'text-slate-400 bg-slate-50/70 cursor-not-allowed opacity-65'
+                                  : isChecked
+                                    ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold cursor-pointer'
+                                    : 'text-slate-700 hover:bg-slate-50 font-medium cursor-pointer'
+                                  }`}
                               >
                                 <input
                                   type="checkbox"
@@ -1214,7 +1225,7 @@ export default function BookAppointmentModal({
                     )}
                   </FormField>
 
-                  <FormField label="Assigned Doctor" required error={errors.assigned_doctor}>
+                  <FormField label="Consultant Doctor" required error={errors.assigned_doctor}>
                     <CustomSelect
                       value={form.assigned_doctor}
                       error={errors.assigned_doctor}
@@ -1551,9 +1562,32 @@ export default function BookAppointmentModal({
             )}
           </div>
         </div>
-      </div>
     </div>
   )
+
+  if (isPage) {
+    return cardContent
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-950/50 p-3 sm:p-5 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="book-appointment-wizard-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.()
+      }}
+    >
+      {cardContent}
+    </div>,
+    document.body
+  )
+}
+
+export default function BookAppointmentModal(props) {
+  if (!props.open) return null
+  return <BookAppointmentForm {...props} isPage={false} />
 }
 
 function SectionHeader({ icon: Icon, title }) {
@@ -1579,17 +1613,15 @@ function FormField({ label, required = false, error = '', className = '', childr
 }
 
 const inputClass = (error) =>
-  `w-full h-9 px-3 text-xs bg-white border rounded-lg outline-none transition ${
-    error
-      ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-      : 'border-slate-200 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
+  `w-full h-9 px-3 text-xs bg-white border rounded-lg outline-none transition ${error
+    ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
+    : 'border-slate-200 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
   }`
 
 const phoneWrapperClass = (error) =>
-  `flex items-center w-full h-9 bg-white border rounded-lg overflow-hidden transition ${
-    error
-      ? 'border-red-400 focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
-      : 'border-slate-200 focus-within:border-[#0b7a53] focus-within:ring-2 focus-within:ring-emerald-100'
+  `flex items-center w-full h-9 bg-white border rounded-lg overflow-hidden transition ${error
+    ? 'border-red-400 focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
+    : 'border-slate-200 focus-within:border-[#0b7a53] focus-within:ring-2 focus-within:ring-emerald-100'
   }`
 
 const readOnlyInputClass =

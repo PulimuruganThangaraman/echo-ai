@@ -30,7 +30,7 @@ import {
   CalendarPlus,
   Undo2,
 } from 'lucide-react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { patientService } from '../api/patientService'
 import { formatPatientAge } from '../data/locationData'
 import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
@@ -60,6 +60,7 @@ const parseVisitDate = (raw) => getISTDateParts(raw)
 
 export default function Visits() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { id: routePatientId } = useParams()
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
   const [searchParams, setSearchParams] = useSearchParams()
@@ -77,6 +78,14 @@ export default function Visits() {
   const [saving, setSaving] = useState(false)
   const addingVisitRef = useRef(false)
   const [status, setStatus] = useState('')
+
+  useEffect(() => {
+    const incomingMsg = location.state?.statusMessage
+    if (incomingMsg) {
+      setStatus(incomingMsg)
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: {} })
+    }
+  }, [location.state, location.pathname, location.search, navigate])
   const [templates, setTemplates] = useState([])
   const [referralOpen, setReferralOpen] = useState(false)
   const [bookingModalOpen, setBookingModalOpen] = useState(
@@ -1068,23 +1077,23 @@ export default function Visits() {
         />
 
         <ConvertToPatientModal
-        open={Boolean(convertModalVisit)}
-        visitRecord={convertModalVisit}
-        referralOptions={referralOptions}
-        currentUser={currentUser}
-        onClose={() => setConvertModalVisit(null)}
-        onConverted={async (convertedPatient) => {
-          const assignedId = convertedPatient?.patient_id || ''
-          await refreshDirectoryData()
-          setStatus(
-            assignedId
-              ? `Converted to registered patient (${assignedId}) successfully.`
-              : 'Converted to registered patient successfully.'
-          )
-        }}
-      />
+          open={Boolean(convertModalVisit)}
+          visitRecord={convertModalVisit}
+          referralOptions={referralOptions}
+          currentUser={currentUser}
+          onClose={() => setConvertModalVisit(null)}
+          onConverted={async (convertedPatient) => {
+            const assignedId = convertedPatient?.patient_id || ''
+            await refreshDirectoryData()
+            setStatus(
+              assignedId
+                ? `Converted to registered patient (${assignedId}) successfully.`
+                : 'Converted to registered patient successfully.'
+            )
+          }}
+        />
 
-      <ReferralDoctorModal
+        <ReferralDoctorModal
           open={referralOpen}
           onClose={() => setReferralOpen(false)}
           onSaved={loadReferralDoctors}
@@ -1401,7 +1410,15 @@ export default function Visits() {
                       {!isRegistered ? (
                         <button
                           type="button"
-                          onClick={() => setConvertModalVisit(visit)}
+                          onClick={() => {
+                            if (currentUser.isFrontDesk) {
+                              navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
+                                state: { visitRecord: visit },
+                              })
+                            } else {
+                              setConvertModalVisit(visit)
+                            }
+                          }}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
                         >
                           <UserPlus className="h-3.5 w-3.5 shrink-0" />
@@ -1755,6 +1772,12 @@ export default function Visits() {
                 onClick={() => {
                   const v = contextMenuState.visit
                   setContextMenuState(null)
+                  if (currentUser.isFrontDesk) {
+                    navigate(`/appointments/${encodeURIComponent(String(v.id))}/convert-to-patient`, {
+                      state: { visitRecord: v },
+                    })
+                    return
+                  }
                   setConvertError('')
                   setConvertConfirmVisit(v)
                 }}
