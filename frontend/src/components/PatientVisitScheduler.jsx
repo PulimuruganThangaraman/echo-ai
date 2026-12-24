@@ -22,6 +22,7 @@ export default function PatientVisitScheduler({
   showPatientRecord = true,
   showAddVisitForm = true,
   embedded = false,
+  hideHeader = false,
 }) {
   if (!patient) return null
 
@@ -76,22 +77,24 @@ export default function PatientVisitScheduler({
 
       {showAddVisitForm && (
         <section className={embedded ? 'border-b border-slate-200/80 bg-white' : 'rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden'}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 bg-slate-50/70">
-          <div className="flex items-center gap-2">
-            <CalendarCheck className="h-4 w-4 text-teal-600" />
-              <h3 className="font-semibold text-sm text-slate-800">
-                {currentUser?.isFrontDesk
-                  ? `Add New Visit for ${patient.first_name} ${patient.last_name}`
-                  : `Schedule New Appointment for ${patient.first_name} ${patient.last_name}`}
-              </h3>
-          </div>
-          {status && (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-              <span>{status}</span>
+        {!hideHeader && (
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 bg-slate-50/70">
+            <div className="flex items-center gap-2">
+              <CalendarCheck className="h-4 w-4 text-teal-600" />
+                <h3 className="font-semibold text-sm text-slate-800">
+                  {currentUser?.isFrontDesk
+                    ? `Add New Visit for ${patient.first_name} ${patient.last_name}`
+                    : `Schedule New Appointment for ${patient.first_name} ${patient.last_name}`}
+                </h3>
             </div>
-          )}
-        </div>
+            {status && (
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{status}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         <form
           onSubmit={(e) => addVisit(e, !currentUser?.isFrontDesk && !currentUser?.isClinician)}

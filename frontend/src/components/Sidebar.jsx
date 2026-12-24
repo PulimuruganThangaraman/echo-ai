@@ -63,13 +63,13 @@ function Sidebar() {
   // Preserve role-based menu visibility & routes
   const navItems = currentUser.isFrontDesk
     ? [
-        { path: '/home', icon: Home, label: 'Home' },
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-        { path: '/appointments', icon: Calendar, label: 'Appointment' },
-        { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
-        { path: '/patients', icon: Users, label: 'Patients' },
-        { path: '/billing-insurance', icon: Receipt, label: 'Billing' },
-      ]
+      { path: '/home', icon: Home, label: 'Home' },
+      { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+      { path: '/appointments', icon: Calendar, label: 'Appointment' },
+      { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
+      { path: '/patients', icon: Users, label: 'Patients' },
+      { path: '/billing-insurance', icon: Receipt, label: 'Billing' },
+    ]
     : [
       { path: '/home', icon: Home, label: 'Home' },
       { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -241,7 +241,7 @@ function Sidebar() {
           onClick={() => setProfileMenuOpen((prev) => !prev)}
           aria-expanded={profileMenuOpen}
           aria-haspopup="menu"
-          className="flex w-full items-center justify-between gap-2 rounded-full border border-slate-200/90 bg-white px-2 py-1.5 shadow-xs hover:border-[#1f6b58]/50 transition cursor-pointer"
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-transparent bg-[#dcebe6] px-2.5 py-2 hover:border-[#1f6b58]/35 transition cursor-pointer"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1f6b58] text-xs font-bold text-white">
