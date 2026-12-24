@@ -1948,27 +1948,31 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
         _validate_not_past_ist_date(data.get('visit_date'))
 
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
-    scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
-    report_template = data.get('report_template', 'Standard Echo Report')
+    scan_type = data.get('scan_type') or data.get('visit_type') or (existing_visit['scan_type'] if existing_visit else 'Adult Echo')
+    report_template = data.get('report_template') if 'report_template' in data else (existing_visit['report_template'] if existing_visit else 'Standard Echo Report')
     raw_total_fee = data.get('total_fee') if 'total_fee' in data else (existing_visit['total_fee'] if existing_visit else None)
     total_fee = float(raw_total_fee) if raw_total_fee not in (None, '') else None
     raw_final_fee = data.get('final_fee') if 'final_fee' in data else (existing_visit['final_fee'] if existing_visit else None)
     final_fee = float(raw_final_fee) if raw_final_fee not in (None, '') else None
     payment_method = data.get('payment_method') if 'payment_method' in data else (existing_visit['payment_method'] if existing_visit else '')
     invoice_number = str(data.get('invoice_number') if 'invoice_number' in data else (existing_visit['invoice_number'] if existing_visit else '') or '').strip()
+    appointment_status = data.get('appointment_status') if 'appointment_status' in data else (existing_visit['appointment_status'] if existing_visit else None)
 
     cursor.execute('''
         UPDATE visits SET
-            visit_date = ?, visit_type = ?, doctor_id = ?, diagnosis = ?, notes = ?,
-            referral_doctor = ?, scan_type = ?, report_template = ?, image_count = ?, avi = ?, pregnancy = ?, ob = ?,
+            visit_date = COALESCE(?, visit_date),
+            visit_type = ?, doctor_id = COALESCE(?, doctor_id), diagnosis = COALESCE(?, diagnosis), notes = COALESCE(?, notes),
+            referral_doctor = COALESCE(?, referral_doctor), scan_type = ?, report_template = ?,
+            image_count = COALESCE(?, image_count), avi = COALESCE(?, avi), pregnancy = COALESCE(?, pregnancy), ob = COALESCE(?, ob),
+            appointment_status = COALESCE(?, appointment_status),
             total_fee = ?, final_fee = ?, payment_method = ?, invoice_number = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND patient_id = ?
     ''', (
         data.get('visit_date'), scan_type, data.get('doctor_id'),
         data.get('diagnosis'), data.get('notes'), data.get('referral_doctor'),
         scan_type, report_template,
-        data.get('image_count', 0), data.get('avi', 0), data.get('pregnancy', 0),
-        data.get('ob', ''), total_fee, final_fee, payment_method, invoice_number, visit_id, patient_id
+        data.get('image_count'), data.get('avi'), data.get('pregnancy'),
+        data.get('ob'), appointment_status, total_fee, final_fee, payment_method, invoice_number, visit_id, patient_id
     ))
 
     pname = _patient_display_name(conn, patient_id)
@@ -2182,7 +2186,7 @@ def _sync_visit_status_for_scan(conn, visit_id, scan_status):
     if not visit_id or not scan_status:
         return
     norm = str(scan_status).strip().lower()
-    if norm == 'completed':
+    if norm in ('completed', 'scan completed', 'report in progress', 'report completed', 'report finalized', 'report dispatch'):
         conn.execute(
             '''
             UPDATE visits
@@ -2192,7 +2196,7 @@ def _sync_visit_status_for_scan(conn, visit_id, scan_status):
             ''',
             (visit_id,),
         )
-    elif norm in ('in progress', 'pending', 'draft'):
+    elif norm in ('in progress', 'scan in progress', 'scan not started', 'scan pending', 'pending', 'draft'):
         conn.execute(
             '''
             UPDATE visits
@@ -2284,12 +2288,25 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
         or ''
     )
     raw_status = str(data.get('status') or '').strip().lower()
-    if raw_status in ('in progress', 'in_progress', 'inprogress', 'pending', 'draft'):
-        normalized_status = 'In Progress'
-    elif raw_status == 'completed':
-        normalized_status = 'Completed'
-    else:
-        raise HTTPException(status_code=400, detail="Status must be 'In Progress' or 'Completed'.")
+    status_map = {
+        'scan not started': 'Scan not started',
+        'scan in progress': 'Scan In Progress',
+        'in progress': 'Scan In Progress',
+        'in_progress': 'Scan In Progress',
+        'inprogress': 'Scan In Progress',
+        'scan pending': 'Scan pending',
+        'pending': 'Scan pending',
+        'draft': 'Scan pending',
+        'scan completed': 'Scan completed',
+        'completed': 'Scan completed',
+        'report in progress': 'Report in progress',
+        'report completed': 'Report completed',
+        'report finalized': 'Report finalized',
+        'report dispatch': 'Report dispatch',
+    }
+    normalized_status = status_map.get(raw_status)
+    if not normalized_status:
+        raise HTTPException(status_code=400, detail="Invalid scan status.")
 
     if not (has_clinical_access(caller_role) or is_frontdesk_role(caller_role)):
         raise HTTPException(status_code=403, detail="Only doctors and front desk can update scan status.")
@@ -2300,7 +2317,7 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
         conn.close()
         raise HTTPException(status_code=404, detail="Scan not found")
 
-    if normalized_status == 'In Progress':
+    if normalized_status in ('Scan not started', 'Scan In Progress', 'Scan pending'):
         linked_report = conn.execute(
             'SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1',
             (scan_id,),
@@ -2312,8 +2329,9 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
                 detail="This report has been finalized and cannot be reopened.",
             )
 
-    current_norm = 'Completed' if str(dict(scan).get('status') or '').strip().lower() == 'completed' else 'In Progress'
-    if current_norm != normalized_status:
+    current_raw = str(dict(scan).get('status') or '').strip().lower()
+    current_norm = status_map.get(current_raw, 'Scan In Progress')
+    if current_norm != normalized_status or dict(scan).get('status') != normalized_status:
         conn.execute(
             'UPDATE scans SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
             (normalized_status, scan_id),

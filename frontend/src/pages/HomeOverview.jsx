@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Calendar, CheckCircle2, ChevronDown, Clock, FileCheck2, FileText, Play, Search } from 'lucide-react'
+import {
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+  Clock,
+  FileCheck,
+  FileCheck2,
+  FileEdit,
+  FileText,
+  Play,
+  Search,
+  Send,
+} from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
@@ -50,18 +63,55 @@ function getScanPriority(scan) {
   return { value: scan?.abnormal ? 'urgent' : 'normal', byAi: Boolean(scan?.abnormal) }
 }
 
+const SCAN_STATUS_OPTIONS = [
+  { value: 'Scan not started', label: 'Scan not started', icon: Circle },
+  { value: 'Scan In Progress', label: 'Scan In Progress', icon: Play },
+  { value: 'Scan pending', label: 'Scan pending', icon: Clock },
+  { value: 'Scan completed', label: 'Scan completed', icon: CheckCircle2 },
+  { value: 'Report in progress', label: 'Report in progress', icon: FileEdit },
+  { value: 'Report completed', label: 'Report completed', icon: FileCheck },
+  { value: 'Report finalized', label: 'Report finalized', icon: FileCheck2 },
+  { value: 'Report dispatch', label: 'Report dispatch', icon: Send },
+]
+
+const COMPLETED_STAGE_STATUSES = new Set([
+  'Scan completed',
+  'Report in progress',
+  'Report completed',
+  'Report finalized',
+  'Report dispatch',
+])
+
+const LEGACY_STATUS_MAP = {
+  'scan not started': 'Scan not started',
+  'scan in progress': 'Scan In Progress',
+  'in progress': 'Scan In Progress',
+  'in_progress': 'Scan In Progress',
+  'inprogress': 'Scan In Progress',
+  'scheduled': 'Scan In Progress',
+  'scan pending': 'Scan pending',
+  'pending': 'Scan pending',
+  'draft': 'Scan pending',
+  'scan completed': 'Scan completed',
+  'completed': 'Scan completed',
+  'report in progress': 'Report in progress',
+  'report completed': 'Report completed',
+  'report finalized': 'Report finalized',
+  'report dispatch': 'Report dispatch',
+}
+
 function getNormalizedScanStatus(scan, visitMap) {
-  if (scan?.isConsultation) {
-    const visit = scan.visit_id !== undefined && scan.visit_id !== null
-      ? visitMap.get(String(scan.visit_id))
-      : null
-    return String(visit?.appointment_status || '').trim().toLowerCase() === 'completed'
-      ? 'Completed'
-      : 'In Progress'
-  }
-  return String(scan?.status || '').trim().toLowerCase() === 'completed'
-    ? 'Completed'
-    : 'In Progress'
+  const raw = scan?.isConsultation
+    ? (scan.visit_id !== undefined && scan.visit_id !== null
+        ? visitMap.get(String(scan.visit_id))?.appointment_status
+        : '')
+    : scan?.status
+  const key = String(raw || '').trim().toLowerCase()
+  return LEGACY_STATUS_MAP[key] || 'Scan In Progress'
+}
+
+function getScanStatusMeta(status) {
+  return SCAN_STATUS_OPTIONS.find((opt) => opt.value === status) || SCAN_STATUS_OPTIONS[1]
 }
 
 function formatTimeOnly(value) {
@@ -292,8 +342,8 @@ export default function HomeOverview() {
     const nowDate = new Date(now)
     const todayScans = uniqueScans.filter((s) => isSameCalendarDay(getScanDate(s), nowDate))
     const activeSet = todayScans.length > 0 ? todayScans : uniqueScans
-    const doneCount = activeSet.filter((s) => String(s.status || '').toLowerCase() === 'completed').length
-    const pendingScans = activeSet.filter((s) => String(s.status || '').toLowerCase() !== 'completed')
+    const doneCount = activeSet.filter((s) => COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap))).length
+    const pendingScans = activeSet.filter((s) => !COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap)))
 
     const urgentCount = pendingScans.filter((s) => Boolean(s.abnormal)).length
     // Reports are keyed by patient + scan type (same match ClinicalWorkspace uses).
@@ -365,16 +415,11 @@ export default function HomeOverview() {
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
     return list
-      .sort((a, b) => {
-        const aUrgent = getScanPriority(a).value === 'urgent' ? 0 : 1
-        const bUrgent = getScanPriority(b).value === 'urgent' ? 0 : 1
-        if (aUrgent !== bUrgent) return aUrgent - bUrgent
-        return (
-          (getAppointmentDate(a, visitMap)?.getTime() || 0) -
-          (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
-          (Number(a.id) || 0) - (Number(b.id) || 0)
-        )
-      })
+      .sort((a, b) => (
+        (getAppointmentDate(a, visitMap)?.getTime() || 0) -
+        (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
+        (Number(a.id) || 0) - (Number(b.id) || 0)
+      ))
       .slice(0, HOME_SCAN_LIMIT)
   }, [uniqueScans, consultationRows, patientMap, visitMap, searchQuery, now])
 
@@ -443,7 +488,11 @@ export default function HomeOverview() {
 
     const prevScans = scans
     const prevVisits = visits
-    const nextApptStatus = targetStatus === 'Completed' ? 'Completed' : 'Scheduled'
+    const nextApptStatus = scan.isConsultation
+      ? targetStatus
+      : COMPLETED_STAGE_STATUSES.has(targetStatus)
+        ? 'Completed'
+        : 'Scheduled'
 
     if (scan.isConsultation && scan.visit_id) {
       setVisits((list) =>
@@ -459,9 +508,9 @@ export default function HomeOverview() {
         setVisits((list) =>
           list.map((v) =>
             String(v.id) === String(scan.visit_id) &&
-            !['cancelled', 'canceled', 'no show', 'no-show', 'draft'].includes(
-              String(v.appointment_status || '').toLowerCase()
-            )
+              !['cancelled', 'canceled', 'no show', 'no-show', 'draft'].includes(
+                String(v.appointment_status || '').toLowerCase()
+              )
               ? { ...v, appointment_status: nextApptStatus }
               : v
           )
@@ -582,7 +631,32 @@ export default function HomeOverview() {
             </div>
           </div>
 
-          {/* 3. Report to be Completed */}
+          {/* 3. Report Waiting for Signature */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
+              }
+            }}
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
+          >
+            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
+              <span>Report Waiting for Signature</span>
+              <FileCheck2 className="h-4 w-4 shrink-0 text-slate-500" />
+            </div>
+            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
+              {loading ? '—' : stats.waitingSignOffCount}
+            </div>
+            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
+              Start reviewing →
+            </div>
+          </div>
+
+          {/* 4. Report to be Completed */}
           <div
             role="button"
             tabIndex={0}
@@ -605,31 +679,6 @@ export default function HomeOverview() {
             <p className="mt-1 text-[13px] text-slate-500">Unfinished reports</p>
             <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
               Open reports →
-            </div>
-          </div>
-
-          {/* 4. Report Waiting for Signature */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
-              }
-            }}
-            className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
-          >
-            <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-slate-600">
-              <span>Report Waiting for Signature</span>
-              <FileCheck2 className="h-4 w-4 shrink-0 text-slate-500" />
-            </div>
-            <div className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-slate-900">
-              {loading ? '—' : stats.waitingSignOffCount}
-            </div>
-            <div className="mt-auto pt-3 text-[13px] font-semibold text-[#1f6b58] group-hover:underline">
-              Start reviewing →
             </div>
           </div>
         </div>
@@ -676,7 +725,7 @@ export default function HomeOverview() {
                     ? 'Doctor consultation — no scan priority'
                     : 'Priority set by doctor; front desk cannot change it'
                   const scanStatus = getNormalizedScanStatus(scan, visitMap)
-                  const isCompletedStatus = scanStatus === 'Completed'
+                  const StatusIcon = getScanStatusMeta(scanStatus).icon
                   return (
                     <tr key={scan.id} className="transition hover:bg-slate-50/80">
                       <td className="py-3.5 px-4 font-semibold text-slate-400 whitespace-nowrap">
@@ -720,38 +769,26 @@ export default function HomeOverview() {
                             e.stopPropagation()
                             if (statusUpdating === scan.id) return
                             const rect = e.currentTarget.getBoundingClientRect()
-                            const menuHeight = 84
+                            const menuHeight = 256
                             const openUp = rect.bottom + menuHeight > window.innerHeight - 12
                             setStatusMenuState((prev) =>
                               prev?.scan?.id === scan.id
                                 ? null
                                 : {
-                                    scan,
-                                    top: openUp ? Math.max(12, rect.top - menuHeight - 4) : rect.bottom + 4,
-                                    left: Math.min(rect.left, window.innerWidth - 168),
-                                  }
+                                  scan,
+                                  top: openUp ? Math.max(12, rect.top - menuHeight - 4) : rect.bottom + 4,
+                                  left: Math.min(rect.left, window.innerWidth - 208),
+                                }
                             )
                           }}
                           disabled={statusUpdating === scan.id}
                           aria-haspopup="listbox"
                           aria-expanded={statusMenuState?.scan?.id === scan.id}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap ${
-                            isCompletedStatus
-                              ? 'border-emerald-200/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80'
-                              : 'border-amber-200/80 bg-amber-50 text-amber-700 hover:bg-amber-100/80'
-                          }`}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#cde3db] bg-[#e9f3f0] px-2.5 py-1 text-xs font-semibold text-[#1f6b58] hover:bg-[#dcebe6] transition cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap"
                         >
-                          {isCompletedStatus ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 fill-emerald-600 text-white shrink-0" />
-                          ) : (
-                            <Play className="h-3 w-3 fill-amber-600 text-amber-600 shrink-0" />
-                          )}
+                          <StatusIcon className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
                           <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
-                          <ChevronDown
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              isCompletedStatus ? 'text-emerald-600/80' : 'text-amber-600/80'
-                            }`}
-                          />
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]/80" />
                         </button>
                       </td>
                       <td className="py-3.5 px-4 text-right">
@@ -791,36 +828,29 @@ export default function HomeOverview() {
             aria-label="Change scan status"
             style={{ top: `${statusMenuState.top}px`, left: `${statusMenuState.left}px` }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 w-40 rounded-xl border border-slate-200 bg-white py-1 shadow-xl text-xs"
+            className="fixed z-50 w-48 max-h-64 overflow-y-auto rounded-xl border border-[#cde3db] bg-white p-1 shadow-xl text-xs space-y-0.5"
           >
-            <button
-              type="button"
-              role="option"
-              aria-selected={currentMenuStatus === 'In Progress'}
-              onClick={() => handleSelectScanStatus(menuScan, 'In Progress')}
-              className={`flex w-full items-center gap-2 px-3 py-2 text-left transition cursor-pointer ${
-                currentMenuStatus === 'In Progress'
-                  ? 'bg-amber-50 font-semibold text-amber-800'
-                  : 'text-slate-700 hover:bg-slate-50 font-medium'
-              }`}
-            >
-              <Play className="h-3 w-3 fill-amber-600 text-amber-600 shrink-0" />
-              <span>In Progress</span>
-            </button>
-            <button
-              type="button"
-              role="option"
-              aria-selected={currentMenuStatus === 'Completed'}
-              onClick={() => handleSelectScanStatus(menuScan, 'Completed')}
-              className={`flex w-full items-center gap-2 px-3 py-2 text-left transition cursor-pointer ${
-                currentMenuStatus === 'Completed'
-                  ? 'bg-emerald-50 font-semibold text-emerald-800'
-                  : 'text-slate-700 hover:bg-slate-50 font-medium'
-              }`}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5 fill-emerald-600 text-white shrink-0" />
-              <span>Completed</span>
-            </button>
+            {SCAN_STATUS_OPTIONS.map((opt) => {
+              const Icon = opt.icon
+              const isSelected = currentMenuStatus === opt.value
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectScanStatus(menuScan, opt.value)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#e9f3f0] border border-[#cde3db] font-semibold text-[#1f6b58]'
+                      : 'border border-transparent text-[#1f6b58] hover:bg-[#e9f3f0]/70 font-medium'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              )
+            })}
           </div>
         )
       })()}
@@ -828,11 +858,10 @@ export default function HomeOverview() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg transition ${
-            statusToast.type === 'error'
-              ? 'border-red-200 bg-red-50 text-red-700'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-          }`}
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg transition ${statusToast.type === 'error'
+            ? 'border-red-200 bg-red-50 text-red-700'
+            : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
         >
           {statusToast.type !== 'error' && (
             <CheckCircle2 className="h-4 w-4 fill-emerald-600 text-white shrink-0" />
