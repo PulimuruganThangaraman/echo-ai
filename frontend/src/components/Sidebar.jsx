@@ -65,20 +65,20 @@ function Sidebar() {
     ? [
         { path: '/home', icon: Home, label: 'Home' },
         { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-        { path: '/visits', icon: Calendar, label: 'Appointment' },
+        { path: '/appointments', icon: Calendar, label: 'Appointment' },
         { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
         { path: '/patients', icon: Users, label: 'Patients' },
-        { path: '/billing-insurance', icon: Receipt, label: 'Billing & Insurance' },
+        { path: '/billing-insurance', icon: Receipt, label: 'Billing' },
       ]
     : [
-        { path: '/home', icon: Home, label: 'Home' },
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-        { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
-        { path: '/patients', icon: Users, label: 'Patients' },
-        { path: '/visits', icon: Calendar, label: 'Appointment' },
-        { path: '/reports', icon: FileText, label: 'Reports' },
-        { path: '/settings', icon: Settings, label: 'Settings' },
-      ]
+      { path: '/home', icon: Home, label: 'Home' },
+      { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+      { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
+      { path: '/patients', icon: Users, label: 'Patients' },
+      { path: '/visits', icon: Calendar, label: 'Appointment' },
+      { path: '/reports', icon: FileText, label: 'Reports' },
+      { path: '/settings', icon: Settings, label: 'Settings' },
+    ]
 
   const resolveReportParentPath = () => {
     const isReportRoute =
@@ -95,7 +95,8 @@ function Sidebar() {
       .toLowerCase()
 
     if (fromSource === 'reports') return '/reports'
-    if (fromSource === 'appointment' || fromSource === 'visits') return '/visits'
+    if (fromSource === 'appointment') return currentUser.isFrontDesk ? '/appointments' : '/visits'
+    if (fromSource === 'visits') return '/visits'
     if (fromSource === 'patients') return '/patients'
     if (fromSource === 'new-patient') return '/patients/new'
     if (fromSource === 'home') return '/home'
@@ -148,11 +149,10 @@ function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
-                className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${
-                  active
-                    ? 'bg-[#1f6b58] text-white font-semibold shadow-xs'
-                    : 'font-medium text-slate-700 hover:bg-[#dcebe6] hover:text-slate-900'
-                }`}
+                className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${active
+                  ? 'bg-[#1f6b58] text-white font-semibold shadow-xs'
+                  : 'font-medium text-slate-700 hover:bg-[#dcebe6] hover:text-slate-900'
+                  }`}
               >
                 <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-600'}`} />
                 <span className="truncate">{item.label}</span>

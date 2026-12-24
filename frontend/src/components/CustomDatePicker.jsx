@@ -26,6 +26,58 @@ function formatDisplayDate(str) {
   return `${String(parsed.day).padStart(2, '0')}/${String(parsed.month + 1).padStart(2, '0')}/${parsed.year}`
 }
 
+function ymdToSegments(str) {
+  const parsed = parseYmd(str)
+  if (!parsed) return { day: '', month: '', year: '' }
+  return {
+    day: String(parsed.day).padStart(2, '0'),
+    month: String(parsed.month + 1).padStart(2, '0'),
+    year: String(parsed.year),
+  }
+}
+
+function parseManualDisplayDate(raw, min = '', max = '') {
+  const normalized = String(raw || '').trim().replace(/[-.]/g, '/')
+  const match = normalized.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  if (!match) {
+    return { valid: false, error: 'Enter a valid date (DD/MM/YYYY)' }
+  }
+  const day = Number(match[1])
+  const month = Number(match[2])
+  const year = Number(match[3])
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return { valid: false, error: 'Enter a valid date (DD/MM/YYYY)' }
+  }
+  const dt = new Date(year, month - 1, day)
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+    return { valid: false, error: 'Enter a valid date (DD/MM/YYYY)' }
+  }
+  const ymd = formatYmd(year, month - 1, day)
+  if (min && ymd < min) {
+    return { valid: false, error: `Date must be on or after ${formatDisplayDate(min)}` }
+  }
+  if (max && ymd > max) {
+    return { valid: false, error: `Date must be on or before ${formatDisplayDate(max)}` }
+  }
+  return { valid: true, ymd, formatted: formatDisplayDate(ymd) }
+}
+
+function formatTypedDateInput(raw, prev) {
+  const cleaned = String(raw || '').replace(/[^\d/]/g, '').replace(/\/{2,}/g, '/')
+  if (cleaned.length < String(prev || '').length) {
+    return cleaned.slice(0, 10)
+  }
+  const digits = cleaned.replace(/\D/g, '').slice(0, 8)
+  if (digits.length <= 2) {
+    return digits.length === 2 && !cleaned.endsWith('/') ? `${digits}/` : cleaned.slice(0, 10)
+  }
+  if (digits.length <= 4) {
+    const base = `${digits.slice(0, 2)}/${digits.slice(2)}`
+    return digits.length === 4 && !cleaned.endsWith('/') ? `${base}/` : base
+  }
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`
+}
+
 function getTodayYmdIST() {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -56,10 +108,23 @@ export default function CustomDatePicker({
   const [pickerMode, setPickerMode] = useState('days') // 'days' | 'months' | 'years'
   const [viewYear, setViewYear] = useState(() => parsedSelected?.year ?? parsedToday.year)
   const [viewMonth, setViewMonth] = useState(() => parsedSelected?.month ?? parsedToday.month)
+  const [segments, setSegments] = useState(() => ymdToSegments(value))
+  const [invalidError, setInvalidError] = useState('')
 
   const containerRef = useRef(null)
   const triggerRef = useRef(null)
+  const dayRef = useRef(null)
+  const monthRef = useRef(null)
+  const yearRef = useRef(null)
   const menuRef = useRef(null)
+  const lastEmittedYmdRef = useRef(value || '')
+
+  useEffect(() => {
+    if ((value || '') === (lastEmittedYmdRef.current || '')) return
+    lastEmittedYmdRef.current = value || ''
+    setSegments(ymdToSegments(value))
+    setInvalidError('')
+  }, [value])
 
   useEffect(() => {
     if (isOpen) {
@@ -90,7 +155,7 @@ export default function CustomDatePicker({
       if (e.key === 'Escape') {
         e.stopPropagation()
         setIsOpen(false)
-        triggerRef.current?.focus()
+        dayRef.current?.focus()
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -146,12 +211,154 @@ export default function CustomDatePicker({
   const yearBlockStart = Math.floor(viewYear / 12) * 12
   const yearList = Array.from({ length: 12 }, (_, i) => yearBlockStart + i)
 
-  const commitDate = (nextYmd) => {
-    setIsOpen(false)
+  const emitYmd = (nextYmd) => {
+    lastEmittedYmdRef.current = nextYmd
     if (onChange) {
       onChange({ target: { value: nextYmd, name, id } })
     }
-    triggerRef.current?.focus()
+  }
+
+  const commitDate = (nextYmd) => {
+    setIsOpen(false)
+    setSegments(ymdToSegments(nextYmd))
+    setInvalidError('')
+    emitYmd(nextYmd)
+    yearRef.current?.focus()
+  }
+
+  const evaluateSegments = (nextSegs, showPartialError = false) => {
+    const { day, month, year } = nextSegs
+    if (!day && !month && !year) {
+      setInvalidError('')
+      if (lastEmittedYmdRef.current !== '') {
+        emitYmd('')
+      }
+      return
+    }
+
+    if (day.length < 2 || month.length < 2 || year.length < 4) {
+      setInvalidError(showPartialError ? 'Enter a valid date (DD/MM/YYYY)' : '')
+      if (lastEmittedYmdRef.current !== '') {
+        emitYmd('')
+      }
+      return
+    }
+
+    const result = parseManualDisplayDate(`${day}/${month}/${year}`, min, max)
+    if (result.valid) {
+      setInvalidError('')
+      const parsed = parseYmd(result.ymd)
+      if (parsed) {
+        setViewYear(parsed.year)
+        setViewMonth(parsed.month)
+      }
+      if (lastEmittedYmdRef.current !== result.ymd) {
+        emitYmd(result.ymd)
+      }
+    } else {
+      setInvalidError(result.error)
+      if (lastEmittedYmdRef.current !== '') {
+        emitYmd('')
+      }
+    }
+  }
+
+  const handleSegmentChange = (part, rawVal) => {
+    if (rawVal.includes('/')) {
+      const cleanedNoSlash = rawVal.replace(/\D/g, '')
+      if (part === 'day' && cleanedNoSlash) {
+        const padded = cleanedNoSlash.slice(0, 2).padStart(2, '0')
+        const nextSegs = { ...segments, day: padded }
+        setSegments(nextSegs)
+        evaluateSegments(nextSegs, false)
+        monthRef.current?.focus()
+        monthRef.current?.select()
+        return
+      }
+      if (part === 'month' && cleanedNoSlash) {
+        const padded = cleanedNoSlash.slice(0, 2).padStart(2, '0')
+        const nextSegs = { ...segments, month: padded }
+        setSegments(nextSegs)
+        evaluateSegments(nextSegs, false)
+        yearRef.current?.focus()
+        yearRef.current?.select()
+        return
+      }
+    }
+
+    const maxLen = part === 'year' ? 4 : 2
+    const digits = rawVal.replace(/\D/g, '').slice(0, maxLen)
+    const nextSegs = { ...segments, [part]: digits }
+    setSegments(nextSegs)
+    evaluateSegments(nextSegs, false)
+
+    if (part === 'day' && digits.length === 2) {
+      monthRef.current?.focus()
+      monthRef.current?.select()
+    } else if (part === 'month' && digits.length === 2) {
+      yearRef.current?.focus()
+      yearRef.current?.select()
+    }
+  }
+
+  const handleSegmentKeyDown = (part, e) => {
+    if (e.key === 'ArrowDown' && !isOpen && !disabled) {
+      e.preventDefault()
+      setIsOpen(true)
+      return
+    }
+
+    const inputEl = e.currentTarget
+    const val = inputEl.value
+    const selStart = inputEl.selectionStart ?? 0
+    const selEnd = inputEl.selectionEnd ?? 0
+
+    if (e.key === '/' || e.key === 'ArrowRight') {
+      if (e.key === '/' || (selStart === val.length && selEnd === val.length)) {
+        if (part === 'day') {
+          e.preventDefault()
+          monthRef.current?.focus()
+          monthRef.current?.select()
+        } else if (part === 'month') {
+          e.preventDefault()
+          yearRef.current?.focus()
+          yearRef.current?.select()
+        }
+      }
+      return
+    }
+
+    if (e.key === 'ArrowLeft') {
+      if (selStart === 0 && selEnd === 0) {
+        if (part === 'year') {
+          e.preventDefault()
+          monthRef.current?.focus()
+          monthRef.current?.select()
+        } else if (part === 'month') {
+          e.preventDefault()
+          dayRef.current?.focus()
+          dayRef.current?.select()
+        }
+      }
+      return
+    }
+
+    if (e.key === 'Backspace' && val === '' && selStart === 0 && selEnd === 0) {
+      if (part === 'year') {
+        e.preventDefault()
+        monthRef.current?.focus()
+      } else if (part === 'month') {
+        e.preventDefault()
+        dayRef.current?.focus()
+      }
+    }
+  }
+
+  const handleContainerBlur = (e) => {
+    if (containerRef.current && containerRef.current.contains(e.relatedTarget)) {
+      return
+    }
+    evaluateSegments(segments, true)
   }
 
   const handlePrev = () => {
@@ -188,40 +395,111 @@ export default function CustomDatePicker({
     }
   }
 
-  const displayText = formatDisplayDate(value)
-  const hasErrorBorder = Boolean(error) || /\bborder-red-/.test(className)
+  const hasErrorBorder = Boolean(error || invalidError) || /\bborder-red-/.test(className)
 
   return (
-    <div ref={containerRef} className="relative w-full">
-      <button
+    <div ref={containerRef} onBlur={handleContainerBlur} className="relative w-full">
+      <div
         ref={triggerRef}
-        id={id}
-        name={name}
-        type="button"
-        disabled={disabled}
-        aria-label={ariaLabel}
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        onClick={() => !disabled && setIsOpen((prev) => !prev)}
-        className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 text-left text-xs outline-none transition ${
+        onClick={(e) => {
+          if (disabled) return
+          if (e.target === triggerRef.current) {
+            if (!segments.day) dayRef.current?.focus()
+            else if (!segments.month) monthRef.current?.focus()
+            else yearRef.current?.focus()
+          }
+        }}
+        className={`flex h-9 w-full items-center justify-between gap-1 rounded-lg border bg-white px-3 text-xs outline-none transition ${
           className || ''
         } ${
           disabled
             ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-75'
-            : 'cursor-pointer hover:border-slate-300'
+            : 'hover:border-slate-300 cursor-text'
         } ${
-          isOpen && !disabled
-            ? hasErrorBorder
-              ? 'border-red-500 ring-2 ring-red-100'
-              : '!border-[#0b7a53] ring-2 ring-emerald-100'
-            : ''
+          invalidError
+            ? '!border-red-400 focus-within:!border-red-500 focus-within:ring-2 focus-within:ring-red-100'
+            : isOpen && !disabled
+              ? hasErrorBorder
+                ? 'border-red-500 ring-2 ring-red-100'
+                : '!border-[#0b7a53] ring-2 ring-emerald-100'
+              : hasErrorBorder
+                ? 'focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
+                : 'focus-within:!border-[#0b7a53] focus-within:ring-2 focus-within:ring-emerald-100'
         }`}
       >
-        <span className={`truncate ${displayText ? 'text-slate-900 font-medium' : 'text-slate-400'}`}>
-          {displayText || placeholder}
-        </span>
-        <CalendarIcon className={`h-3.5 w-3.5 shrink-0 ${isOpen ? 'text-[#0b7a53]' : 'text-slate-400'}`} />
-      </button>
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 text-xs">
+          <input
+            ref={dayRef}
+            id={id}
+            name={name ? `${name}_day` : undefined}
+            type="text"
+            inputMode="numeric"
+            maxLength={2}
+            disabled={disabled}
+            aria-label={`${ariaLabel || 'Date'} day`}
+            aria-invalid={Boolean(error || invalidError)}
+            placeholder="DD"
+            value={segments.day}
+            onChange={(e) => handleSegmentChange('day', e.target.value)}
+            onKeyDown={(e) => handleSegmentKeyDown('day', e)}
+            className={`w-[2.2ch] bg-transparent text-center text-xs outline-none placeholder:text-slate-400 ${
+              disabled ? 'cursor-not-allowed text-slate-500' : 'text-slate-900 font-medium'
+            }`}
+          />
+          <span className="text-slate-400 select-none">/</span>
+          <input
+            ref={monthRef}
+            name={name ? `${name}_month` : undefined}
+            type="text"
+            inputMode="numeric"
+            maxLength={2}
+            disabled={disabled}
+            aria-label={`${ariaLabel || 'Date'} month`}
+            aria-invalid={Boolean(error || invalidError)}
+            placeholder="MM"
+            value={segments.month}
+            onChange={(e) => handleSegmentChange('month', e.target.value)}
+            onKeyDown={(e) => handleSegmentKeyDown('month', e)}
+            className={`w-[2.5ch] bg-transparent text-center text-xs outline-none placeholder:text-slate-400 ${
+              disabled ? 'cursor-not-allowed text-slate-500' : 'text-slate-900 font-medium'
+            }`}
+          />
+          <span className="text-slate-400 select-none">/</span>
+          <input
+            ref={yearRef}
+            name={name ? `${name}_year` : undefined}
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            disabled={disabled}
+            aria-label={`${ariaLabel || 'Date'} year`}
+            aria-invalid={Boolean(error || invalidError)}
+            placeholder="YYYY"
+            value={segments.year}
+            onChange={(e) => handleSegmentChange('year', e.target.value)}
+            onKeyDown={(e) => handleSegmentKeyDown('year', e)}
+            className={`w-[4.2ch] bg-transparent text-center text-xs outline-none placeholder:text-slate-400 ${
+              disabled ? 'cursor-not-allowed text-slate-500' : 'text-slate-900 font-medium'
+            }`}
+          />
+        </div>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label="Open calendar"
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          onClick={() => !disabled && setIsOpen((prev) => !prev)}
+          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition ${
+            disabled ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-slate-100'
+          }`}
+        >
+          <CalendarIcon className={`h-3.5 w-3.5 shrink-0 ${isOpen ? 'text-[#0b7a53]' : 'text-slate-400'}`} />
+        </button>
+      </div>
+      {invalidError && (
+        <p className="mt-1 text-[11px] font-medium text-red-600">{invalidError}</p>
+      )}
 
       {isOpen &&
         createPortal(

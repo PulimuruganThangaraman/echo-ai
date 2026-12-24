@@ -6,6 +6,7 @@ import NotificationDropdown from './NotificationDropdown'
 const ROUTE_LABELS = {
   home: 'Home',
   dashboard: 'Dashboard',
+  appointments: 'Appointment',
   visits: 'Appointment',
   patients: 'Patients',
   'new-patient': 'New Patient',
@@ -64,12 +65,23 @@ function buildBreadcrumbs(pathname, search) {
     return crumbs
   }
 
-  if (first === 'visits') {
+  if (first === 'appointments' || first === 'visits') {
+    const baseRoute = first === 'appointments' ? '/appointments' : '/visits'
+    if (first === 'appointments' && segments[1] === 'new') {
+      crumbs.push({ label: 'Appointment', to: '/appointments' })
+      crumbs.push({ label: 'Book Appointment' })
+      return crumbs
+    }
+    if (first === 'appointments' && segments[2] === 'convert-to-patient') {
+      crumbs.push({ label: 'Appointment', to: '/appointments' })
+      crumbs.push({ label: 'Convert to Patient' })
+      return crumbs
+    }
     const hasPatient = Boolean(
       params.get('patient') || params.get('patientId') || params.get('patient_id')
     )
     if (hasPatient) {
-      crumbs.push({ label: 'Appointment', to: '/visits' })
+      crumbs.push({ label: 'Appointment', to: baseRoute })
       crumbs.push({ label: 'Visits' })
     } else {
       crumbs.push({ label: 'Appointment' })
@@ -83,7 +95,8 @@ function buildBreadcrumbs(pathname, search) {
       fromParam === 'appointment' ||
       fromParam === 'visits' ||
       (fromParam !== 'reports' && Boolean(params.get('visit')))
-    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: '/visits' } : { label: 'Reports', to: '/reports' })
+    const appointmentRoute = fromParam === 'visits' ? '/visits' : '/appointments'
+    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: appointmentRoute } : { label: 'Reports', to: '/reports' })
     crumbs.push({ label: 'Report' })
     return crumbs
   }
@@ -93,8 +106,10 @@ function buildBreadcrumbs(pathname, search) {
     first === 'fetal-echo-report' ||
     first === 'pediatric-echo-report'
   ) {
-    const openedFromAppointment = Boolean(params.get('visit')) || params.get('from') === 'appointment'
-    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: '/visits' } : { label: 'Reports', to: '/reports' })
+    const fromParam = String(params.get('from') || '').trim().toLowerCase()
+    const openedFromAppointment = Boolean(params.get('visit')) || fromParam === 'appointment'
+    const appointmentRoute = fromParam === 'visits' ? '/visits' : '/appointments'
+    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: appointmentRoute } : { label: 'Reports', to: '/reports' })
     crumbs.push({ label: formatSegmentLabel(first) })
     return crumbs
   }
@@ -134,6 +149,13 @@ function buildBreadcrumbs(pathname, search) {
 
 function Layout({ children }) {
   const location = useLocation()
+  const normalizedPath = location.pathname.replace(/\/+$/, '')
+  const isHomePage = normalizedPath === '/home'
+  const isAppointmentPage =
+    normalizedPath === '/visits' ||
+    normalizedPath.startsWith('/visits/') ||
+    normalizedPath === '/appointments' ||
+    normalizedPath.startsWith('/appointments/')
   const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
 
   return (
