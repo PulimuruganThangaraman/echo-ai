@@ -50,7 +50,13 @@ export default function BillingInsuranceFields({
   updateField,
   inputClass = defaultInputClass,
   showBilling = true,
+  disabled = false,
 }) {
+  const fieldClass = (err) =>
+    disabled
+      ? 'w-full h-9 px-3 text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-600 outline-none cursor-not-allowed'
+      : inputClass(err)
+
   return (
     <div className="space-y-4">
       {showBilling && (
@@ -58,57 +64,67 @@ export default function BillingInsuranceFields({
           <SectionHeader icon={FileText} title="Billing Details" />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <FormField label="Total Fee (₹)" error={errors.total_fee}>
-          <input
-            type="number"
-            min="0"
-            step="1"
-            placeholder="e.g. 5000"
-            value={form.total_fee}
-            onChange={(e) => {
-              const val = e.target.value
-              updateField('total_fee', val)
-              if (form.final_fee === '' || form.final_fee === form.total_fee) {
-                updateField('final_fee', val)
-              }
-            }}
-            className={inputClass(errors.total_fee)}
-          />
-        </FormField>
+            <FormField label="Total Fee (₹)" error={errors.total_fee}>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                placeholder="e.g. 5000"
+                disabled={disabled}
+                readOnly={disabled}
+                tabIndex={disabled ? -1 : undefined}
+                value={form.total_fee}
+                onChange={(e) => {
+                  const val = e.target.value
+                  updateField('total_fee', val)
+                  if (form.final_fee === '' || form.final_fee === form.total_fee) {
+                    updateField('final_fee', val)
+                  }
+                }}
+                className={fieldClass(errors.total_fee)}
+              />
+            </FormField>
 
-        <FormField label="Final Fee (₹)" error={errors.final_fee}>
-          <input
-            type="number"
-            min="0"
-            step="1"
-            placeholder="e.g. 4500"
-            value={form.final_fee}
-            onChange={(e) => updateField('final_fee', e.target.value)}
-            className={inputClass(errors.final_fee)}
-          />
-        </FormField>
+            <FormField label="Final Fee (₹)" error={errors.final_fee}>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                placeholder="e.g. 4500"
+                disabled={disabled}
+                readOnly={disabled}
+                tabIndex={disabled ? -1 : undefined}
+                value={form.final_fee}
+                onChange={(e) => updateField('final_fee', e.target.value)}
+                className={fieldClass(errors.final_fee)}
+              />
+            </FormField>
 
-        <FormField label="Payment Method">
-          <CustomSelect
-            value={form.payment_method}
-            onChange={(e) => updateField('payment_method', e.target.value)}
-            className={inputClass()}
-          >
-            {PAYMENT_METHODS.map((pm) => (
-              <option key={pm} value={pm}>
-                {pm}
-              </option>
-            ))}
-          </CustomSelect>
-        </FormField>
+            <FormField label="Payment Method">
+              <CustomSelect
+                disabled={disabled}
+                value={form.payment_method}
+                onChange={(e) => updateField('payment_method', e.target.value)}
+                className={fieldClass()}
+              >
+                {PAYMENT_METHODS.map((pm) => (
+                  <option key={pm} value={pm}>
+                    {pm}
+                  </option>
+                ))}
+              </CustomSelect>
+            </FormField>
 
             <FormField label="Consultant Invoice Number">
               <input
                 type="text"
                 placeholder="Auto-generated if left blank"
+                disabled={disabled}
+                readOnly={disabled}
+                tabIndex={disabled ? -1 : undefined}
                 value={form.invoice_number}
                 onChange={(e) => updateField('invoice_number', e.target.value)}
-                className={inputClass()}
+                className={fieldClass()}
               />
             </FormField>
           </div>
@@ -122,9 +138,12 @@ export default function BillingInsuranceFields({
           <input
             type="text"
             placeholder="e.g. Star Health, HDFC ERGO"
+            disabled={disabled}
+            readOnly={disabled}
+            tabIndex={disabled ? -1 : undefined}
             value={form.insurance_provider}
             onChange={(e) => updateField('insurance_provider', e.target.value)}
-            className={inputClass()}
+            className={fieldClass()}
           />
         </FormField>
 
@@ -132,25 +151,30 @@ export default function BillingInsuranceFields({
           <input
             type="text"
             placeholder="Enter policy number"
+            disabled={disabled}
+            readOnly={disabled}
+            tabIndex={disabled ? -1 : undefined}
             value={form.policy_number}
             onChange={(e) => updateField('policy_number', e.target.value)}
-            className={inputClass()}
+            className={fieldClass()}
           />
         </FormField>
 
         <FormField label="Policy Start Date">
           <CustomDatePicker
+            disabled={disabled}
             value={form.policy_start_date}
             onChange={(e) => updateField('policy_start_date', e.target.value)}
-            className={inputClass()}
+            className={fieldClass()}
           />
         </FormField>
 
         <FormField label="Policy Expiry Date">
           <CustomDatePicker
+            disabled={disabled}
             value={form.policy_expiry_date}
             onChange={(e) => updateField('policy_expiry_date', e.target.value)}
-            className={inputClass()}
+            className={fieldClass()}
           />
         </FormField>
       </div>

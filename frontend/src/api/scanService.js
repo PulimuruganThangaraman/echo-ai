@@ -43,6 +43,24 @@ export const scanService = {
       { headers: { 'x-user-role': role || '' } }
     );
     invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
+    return response.data;
+  },
+
+  updateVisitPriority: async (visitId, priority, role) => {
+    const response = await api.patch(
+      `/visits/${visitId}/priority`,
+      { priority, role },
+      { headers: { 'x-user-role': role || '' } }
+    );
+    invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
     return response.data;
   },
 

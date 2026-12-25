@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { workspaceService } from '../api/workspaceService'
-import { COUNTRY_STATES } from '../data/locationData'
+import { COUNTRY_STATES, getCitiesForState } from '../data/locationData'
 import { getISTTodayDateStr } from '../utils/dateTime'
 import CustomSelect from './CustomSelect'
 import CustomDatePicker from './CustomDatePicker'
@@ -42,6 +42,49 @@ const DEFAULT_CONSULTANT_DOCTORS = [
   'Dr. Priya Sharma (Consultant)',
 ]
 const INDIAN_STATES = COUNTRY_STATES.India || []
+const INDIAN_STATE_ALIASES = {
+  'Andhra Pradesh': ['AP'],
+  'Arunachal Pradesh': ['AR'],
+  'Assam': ['AS'],
+  'Bihar': ['BR'],
+  'Chhattisgarh': ['CG'],
+  'Goa': ['GA'],
+  'Gujarat': ['GJ'],
+  'Haryana': ['HR'],
+  'Himachal Pradesh': ['HP'],
+  'Jharkhand': ['JH'],
+  'Karnataka': ['KA'],
+  'Kerala': ['KL'],
+  'Madhya Pradesh': ['MP'],
+  'Maharashtra': ['MH'],
+  'Manipur': ['MN'],
+  'Meghalaya': ['ML'],
+  'Mizoram': ['MZ'],
+  'Nagaland': ['NL'],
+  'Odisha': ['OD', 'OR', 'Orissa'],
+  'Punjab': ['PB'],
+  'Rajasthan': ['RJ'],
+  'Sikkim': ['SK'],
+  'Tamil Nadu': ['TN', 'Tamilnadu'],
+  'Telangana': ['TS', 'TG'],
+  'Tripura': ['TR'],
+  'Uttar Pradesh': ['UP'],
+  'Uttarakhand': ['UK', 'UA'],
+  'West Bengal': ['WB'],
+  'Delhi': ['DL', 'New Delhi'],
+  'Puducherry': ['PY', 'Pondicherry'],
+  'Chandigarh': ['CH'],
+  'Jammu and Kashmir': ['JK'],
+  'Ladakh': ['LA'],
+}
+const INDIAN_STATE_OPTIONS = [
+  { value: '', label: 'Select state', keywords: [] },
+  ...INDIAN_STATES.map((st) => ({
+    value: st,
+    label: st,
+    keywords: INDIAN_STATE_ALIASES[st] || [],
+  })),
+]
 
 function normalizeLocalIndianPhone(raw) {
   if (!raw) return ''
@@ -804,28 +847,60 @@ export function ConvertToPatientForm({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <FormField label="City" required error={errors.city}>
-                <input
-                  type="text"
-                  placeholder="Enter city"
-                  value={form.city || ''}
-                  onChange={(e) => updateField('city', e.target.value)}
-                  className={inputClass(errors.city)}
-                />
-              </FormField>
+              {(() => {
+                const stateCities = form.state ? getCitiesForState(form.state, 'India') : []
+                const currentCity = String(form.city || '').trim()
+                const hasCurrentInList = currentCity && stateCities.some((c) => c.toLowerCase() === currentCity.toLowerCase())
+                const cityList = hasCurrentInList || !currentCity ? stateCities : [currentCity, ...stateCities]
+                const cityOptions = [
+                  { value: '', label: form.state ? 'Select city' : 'Select state first' },
+                  ...cityList.map((c) => ({ value: c, label: c })),
+                ]
+                return (
+                  <FormField label="City" required error={errors.city}>
+                    {cityList.length > 0 ? (
+                      <CustomSelect
+                        searchable
+                        searchPlaceholder="Search city..."
+                        emptyMessage="No matching city found"
+                        value={form.city || ''}
+                        error={errors.city}
+                        options={cityOptions}
+                        onChange={(e) => updateField('city', e.target.value)}
+                        className={inputClass(errors.city)}
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        placeholder={form.state ? 'Enter city' : 'Select state first'}
+                        value={form.city || ''}
+                        onChange={(e) => updateField('city', e.target.value)}
+                        className={inputClass(errors.city)}
+                      />
+                    )}
+                  </FormField>
+                )
+              })()}
 
               <FormField label="State" required error={errors.state}>
                 <CustomSelect
+                  searchable
+                  searchPlaceholder="Search state (e.g. Tamil Nadu, TN)..."
+                  emptyMessage="No matching state found"
                   value={form.state}
                   error={errors.state}
-                  onChange={(e) => updateField('state', e.target.value)}
+                  options={INDIAN_STATE_OPTIONS}
+                  onChange={(e) => {
+                    const nextState = e.target.value
+                    updateField('state', nextState)
+                    const nextCities = nextState ? getCitiesForState(nextState, 'India') : []
+                    const currCity = String(form.city || '').trim().toLowerCase()
+                    if (currCity && nextCities.length > 0 && !nextCities.some((c) => c.toLowerCase() === currCity)) {
+                      updateField('city', '')
+                    }
+                  }}
                   className={inputClass(errors.state)}
-                >
-                  <option value="">Select state</option>
-                  {INDIAN_STATES.map((st) => (
-                    <option key={st} value={st}>{st}</option>
-                  ))}
-                </CustomSelect>
+                />
               </FormField>
 
               <FormField label="Pincode" required error={errors.pincode}>

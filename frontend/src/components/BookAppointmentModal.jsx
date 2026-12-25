@@ -178,12 +178,15 @@ export function BookAppointmentForm({
   patientOptions = [],
   initialPatientId = '',
   initialCategory = 'Scan',
+  conversionVisit = null,
   referralOptions = ['Self'],
   consultantDoctors = [],
   currentUser,
   onOpenReferralModal,
   onBooked,
+  onConverted,
 }) {
+  const isConversionMode = Boolean(conversionVisit)
   const defaultDoctor = consultantDoctors[0] || 'Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)'
   const [activeSectionIdx, setActiveSectionIdx] = useState(0)
   const [selectedExistingId, setSelectedExistingId] = useState('')
@@ -192,6 +195,7 @@ export function BookAppointmentForm({
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
   const submittingRef = useRef(false)
+  const submissionRequestIdRef = useRef('')
   const [successMsg, setSuccessMsg] = useState('')
   const contactInputRef = useRef(null)
   const altInputRef = useRef(null)
@@ -206,6 +210,7 @@ export function BookAppointmentForm({
     setErrors({})
     setSubmitError('')
     setSuccessMsg('')
+    submissionRequestIdRef.current = `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 
     const base = createInitialFormState(defaultDoctor)
     if (initialCategory === 'Doctor') {
@@ -214,8 +219,43 @@ export function BookAppointmentForm({
       base.scan_type = 'Doctor Consultation'
       base.scan_types = ['Doctor Consultation']
     }
+    if (conversionVisit) {
+      const rawType = conversionVisit.scan_type || conversionVisit.visit_type || conversionVisit.scanType || 'Adult Echo'
+      const parsedTypes = String(rawType)
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => SCAN_TYPES.includes(s))
+      const resolvedTypes = parsedTypes.length > 0 ? parsedTypes : ['Adult Echo']
+      const hasConsult = resolvedTypes.includes('Doctor Consultation')
+      const hasEcho = resolvedTypes.some((t) => t !== 'Doctor Consultation')
+      base.appointment_type =
+        conversionVisit.appointment_type ||
+        (hasConsult && hasEcho ? 'Both' : hasConsult ? 'Doctor Consultation' : 'Echo Scan')
+      base.scan_types = resolvedTypes
+      base.scan_type = resolvedTypes.join(', ')
+      if (conversionVisit.visit_date) {
+        const dtStr = String(conversionVisit.visit_date)
+        const [dPart, tPart] = dtStr.split('T')
+        if (dPart && /^\d{4}-\d{2}-\d{2}$/.test(dPart)) base.appointment_date = dPart
+        if (tPart && tPart.length >= 5) base.appointment_time = tPart.slice(0, 5)
+      }
+      base.referral_doctor = conversionVisit.referral_doctor || 'Self'
+      const rawNotes = String(conversionVisit.notes || '')
+      const cleanedNotes = rawNotes
+        .split('|')
+        .map((p) => p.trim())
+        .filter((p) => p && !p.startsWith('Consultant:'))
+        .join(' | ')
+      base.notes = cleanedNotes
+      if (conversionVisit.consultant_doctor) {
+        base.assigned_doctor = conversionVisit.consultant_doctor
+        base.consultant_doctor = conversionVisit.consultant_doctor
+      }
+      setSelectedExistingId(String(conversionVisit.patient?.id || conversionVisit.patient_id || ''))
+    } else {
+      setSelectedExistingId(initialPatientId ? String(initialPatientId) : '')
+    }
     setForm(base)
-    setSelectedExistingId(initialPatientId ? String(initialPatientId) : '')
 
     patientService
       .getNextVisitSerial()
@@ -226,7 +266,7 @@ export function BookAppointmentForm({
         }
       })
       .catch(() => { })
-  }, [open, initialPatientId, initialCategory, defaultDoctor])
+  }, [open, initialPatientId, initialCategory, defaultDoctor, conversionVisit])
 
   // Populate form when an existing patient is selected
   useEffect(() => {
@@ -261,9 +301,9 @@ export function BookAppointmentForm({
         allergies: p.allergies || '',
         current_medicines: p.current_medicines || '',
         chronic_conditions: p.chronic_conditions || '',
-        referral_doctor: p.family_doctor || p.referred_by || prev.referral_doctor || 'Self',
-        scan_type: initialCategory === 'Doctor' ? 'Doctor Consultation' : suggestedScan,
-        scan_types: [initialCategory === 'Doctor' ? 'Doctor Consultation' : suggestedScan],
+        referral_doctor: isConversionMode ? (prev.referral_doctor || 'Self') : (p.family_doctor || p.referred_by || prev.referral_doctor || 'Self'),
+        scan_type: isConversionMode ? prev.scan_type : (initialCategory === 'Doctor' ? 'Doctor Consultation' : suggestedScan),
+        scan_types: isConversionMode ? prev.scan_types : [initialCategory === 'Doctor' ? 'Doctor Consultation' : suggestedScan],
         insurance_provider: p.insurance_provider || '',
         policy_number: p.policy_number || '',
         policy_start_date: p.policy_start_date || '',
@@ -343,14 +383,18 @@ export function BookAppointmentForm({
     }
   }
 
-  const getPhoneInputProps = (field, inputRef, placeholder) => ({
+  const getPhoneInputProps = (field, inputRef, placeholder, isReadOnly = false) => ({
     ref: inputRef,
     type: 'tel',
     inputMode: 'numeric',
     maxLength: 11,
     placeholder,
+    readOnly: isReadOnly,
+    disabled: isReadOnly,
+    tabIndex: isReadOnly ? -1 : undefined,
     value: formatContactFiveFive(form[field]),
     onKeyDown: (e) => {
+      if (isReadOnly) return
       if (
         e.key === 'Backspace' &&
         e.currentTarget.selectionStart === 6 &&
@@ -366,6 +410,7 @@ export function BookAppointmentForm({
       }
     },
     onChange: (e) => {
+      if (isReadOnly) return
       const rawVal = e.target.value
       const selStart = e.target.selectionStart ?? rawVal.length
       const digitsBefore = rawVal.slice(0, selStart).replace(/\D/g, '').length
@@ -377,7 +422,9 @@ export function BookAppointmentForm({
         inputRef.current?.setSelectionRange(nextCursor, nextCursor)
       })
     },
-    className: 'h-full w-full bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none',
+    className: isReadOnly
+      ? 'h-full w-full bg-slate-100 px-3 text-xs text-slate-600 placeholder:text-slate-400 outline-none cursor-not-allowed'
+      : 'h-full w-full bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none',
   })
 
   const isConsultationDisabled =
@@ -520,7 +567,7 @@ export function BookAppointmentForm({
       const todayIst = getTodayDateStr()
       if (!form.appointment_date) {
         nextErrors.appointment_date = 'Appointment date is required'
-      } else if (form.appointment_date < todayIst) {
+      } else if (!isConversionMode && form.appointment_date < todayIst) {
         nextErrors.appointment_date = 'Appointment date cannot be in the past'
       }
       if (!form.appointment_time) nextErrors.appointment_time = 'Appointment time is required'
@@ -622,7 +669,10 @@ export function BookAppointmentForm({
           : form.policy_start_date || form.policy_expiry_date || ''
 
       const isNewPendingPatient = !(selectedExistingId && existingPatientRecord)
+      const requestId = submissionRequestIdRef.current || `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      submissionRequestIdRef.current = requestId
       const patientPayload = {
+        client_request_id: `${requestId}_patient`,
         patient_id: isNewPendingPatient ? '' : existingPatientRecord.patient_id,
         auto_generate_id: false,
         pending_registration: isNewPendingPatient,
@@ -703,6 +753,7 @@ export function BookAppointmentForm({
         .join(' | ')
 
       const visitRes = await patientService.addVisit(savedPatient.id, {
+        client_request_id: `${requestId}_visit`,
         s_no: form.s_no ? Number(form.s_no) : undefined,
         patient_id: savedPatient.id,
         patient_display_id: resolvedPatientId,
@@ -715,7 +766,8 @@ export function BookAppointmentForm({
         consultation_type: isConsultationDisabled ? '' : form.consultation_type,
         consultant_doctor: isConsultationDisabled ? '' : (form.consultant_doctor || form.assigned_doctor),
         appointment_type: form.appointment_type,
-        appointment_status: isDraft ? 'Draft' : 'Scheduled',
+        appointment_status: isConversionMode ? 'Not Started' : (isDraft ? 'Draft' : 'Scheduled'),
+        source_visit_id: isConversionMode ? conversionVisit.id : undefined,
         total_fee: form.total_fee !== '' ? Number(form.total_fee) : null,
         final_fee: form.final_fee !== '' ? Number(form.final_fee) : null,
         payment_method: form.payment_method,
@@ -733,7 +785,7 @@ export function BookAppointmentForm({
                 patient_display_id: savedPatient.patient_id,
                 visit_id: newVisit.id,
                 scan_type: scanTypeItem,
-                status: 'In Progress',
+                status: 'Scan not started',
                 normal: 1,
               })
               .catch(() => { })
@@ -742,11 +794,17 @@ export function BookAppointmentForm({
       }
 
       setSuccessMsg(
-        isDraft
-          ? `Draft saved for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name}.`
-          : `Appointment booked for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name} (${determinedScanType}).`
+        isConversionMode
+          ? `Converted appointment to visit for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name}.`
+          : isDraft
+            ? `Draft saved for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name}.`
+            : `Appointment booked for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name} (${determinedScanType}).`
       )
-      onBooked?.({ patient: savedPatient, visit: newVisit, isDraft })
+      if (isConversionMode) {
+        onConverted?.({ patient: savedPatient, visit: newVisit })
+      } else {
+        onBooked?.({ patient: savedPatient, visit: newVisit, isDraft })
+      }
       setTimeout(() => {
         onClose?.()
       }, 650)
@@ -876,7 +934,13 @@ export function BookAppointmentForm({
             {/* SECTION 1: PATIENT INFORMATION */}
             {activeSection.key === 'patient' && (
               <div className="space-y-4">
-                {/* Compact Existing Patient Lookup Bar */}
+                {/* Compact Existing Patient Lookup Bar / Conversion Note */}
+                {isConversionMode ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-[#cde3db] bg-[#e9f3f0]/60 px-3.5 py-2 text-xs font-medium text-[#1f6b58]">
+                    <Info className="h-4 w-4 shrink-0" />
+                    <span>Patient information cannot be edited here. Only appointment information can be updated.</span>
+                  </div>
+                ) : (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
                   <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
@@ -935,6 +999,7 @@ export function BookAppointmentForm({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Patient Information Header */}
                 <SectionHeader icon={User} title="Patient Information" />
@@ -1293,9 +1358,10 @@ export function BookAppointmentForm({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <FormField label="Relationship">
                     <CustomSelect
+                      disabled={isConversionMode}
                       value={form.emergency_contact_relation}
                       onChange={(e) => updateField('emergency_contact_relation', e.target.value)}
-                      className={inputClass()}
+                      className={isConversionMode ? readOnlyInputClass : inputClass()}
                     >
                       {RELATIONSHIPS.map((rel) => (
                         <option key={rel} value={rel}>{rel}</option>
@@ -1311,7 +1377,7 @@ export function BookAppointmentForm({
                       >
                         +91
                       </span>
-                      <input {...getPhoneInputProps('mobile', contactInputRef, 'Enter contact number')} />
+                      <input {...getPhoneInputProps('mobile', contactInputRef, 'Enter contact number', isConversionMode)} />
                     </div>
                   </FormField>
 
@@ -1323,7 +1389,7 @@ export function BookAppointmentForm({
                       >
                         +91
                       </span>
-                      <input {...getPhoneInputProps('phone2', altInputRef, 'Enter alternate number')} />
+                      <input {...getPhoneInputProps('phone2', altInputRef, 'Enter alternate number', isConversionMode)} />
                     </div>
                   </FormField>
 
@@ -1331,9 +1397,12 @@ export function BookAppointmentForm({
                     <input
                       type="email"
                       placeholder="Enter email address"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.email}
                       onChange={(e) => updateField('email', e.target.value)}
-                      className={inputClass(errors.email)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.email)}
                     />
                   </FormField>
                 </div>
@@ -1350,9 +1419,12 @@ export function BookAppointmentForm({
                     <input
                       type="text"
                       placeholder="Enter address line 1"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.street}
                       onChange={(e) => updateField('street', e.target.value)}
-                      className={inputClass(errors.street)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.street)}
                     />
                   </FormField>
 
@@ -1360,9 +1432,12 @@ export function BookAppointmentForm({
                     <input
                       type="text"
                       placeholder="Enter address line 2"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.address_line_2}
                       onChange={(e) => updateField('address_line_2', e.target.value)}
-                      className={inputClass()}
+                      className={isConversionMode ? readOnlyInputClass : inputClass()}
                     />
                   </FormField>
                 </div>
@@ -1372,18 +1447,22 @@ export function BookAppointmentForm({
                     <input
                       type="text"
                       placeholder="Enter city"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.city}
                       onChange={(e) => updateField('city', e.target.value)}
-                      className={inputClass(errors.city)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.city)}
                     />
                   </FormField>
 
                   <FormField label="State" required error={errors.state}>
                     <CustomSelect
+                      disabled={isConversionMode}
                       value={form.state}
                       error={errors.state}
                       onChange={(e) => updateField('state', e.target.value)}
-                      className={inputClass(errors.state)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.state)}
                     >
                       <option value="">Select state</option>
                       {INDIAN_STATES.map((st) => (
@@ -1398,9 +1477,12 @@ export function BookAppointmentForm({
                       inputMode="numeric"
                       maxLength={6}
                       placeholder="Enter pincode"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.pincode}
                       onChange={(e) => updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      className={inputClass(errors.pincode)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.pincode)}
                     />
                   </FormField>
                 </div>
@@ -1417,9 +1499,12 @@ export function BookAppointmentForm({
                     <textarea
                       rows={3}
                       placeholder="e.g. Penicillin, Sulfa drugs, Latex (leave blank if none)"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.allergies}
                       onChange={(e) => updateField('allergies', e.target.value)}
-                      className={textareaClass}
+                      className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
                     />
                   </FormField>
 
@@ -1427,9 +1512,12 @@ export function BookAppointmentForm({
                     <textarea
                       rows={3}
                       placeholder="e.g. Metformin 500 mg, Amlodipine 5 mg"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.current_medicines}
                       onChange={(e) => updateField('current_medicines', e.target.value)}
-                      className={textareaClass}
+                      className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
                     />
                   </FormField>
 
@@ -1437,9 +1525,12 @@ export function BookAppointmentForm({
                     <textarea
                       rows={3}
                       placeholder="e.g. Hypertension, Type 2 Diabetes, Congenital Heart Disease"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
                       value={form.chronic_conditions}
                       onChange={(e) => updateField('chronic_conditions', e.target.value)}
-                      className={textareaClass}
+                      className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
                     />
                   </FormField>
                 </div>
@@ -1456,10 +1547,11 @@ export function BookAppointmentForm({
                     <div className="flex gap-1.5">
                       <div className="flex-1 min-w-0">
                         <CustomSelect
+                          disabled={isConversionMode}
                           value={form.referral_doctor}
                           error={errors.referral_doctor}
                           onChange={(e) => updateField('referral_doctor', e.target.value)}
-                          className={inputClass(errors.referral_doctor)}
+                          className={isConversionMode ? readOnlyInputClass : inputClass(errors.referral_doctor)}
                         >
                           <option value="">Select referral doctor</option>
                           {referralOptions.map((opt) => (
@@ -1467,28 +1559,32 @@ export function BookAppointmentForm({
                           ))}
                         </CustomSelect>
                       </div>
-                      <button
-                        type="button"
-                        onClick={onOpenReferralModal}
-                        title="Add or manage referral doctors"
-                        className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1f6b58] cursor-pointer"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                      {!isConversionMode && (
+                        <button
+                          type="button"
+                          onClick={onOpenReferralModal}
+                          title="Add or manage referral doctors"
+                          className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1f6b58] cursor-pointer"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </FormField>
 
                   <FormField label="Date of Visit" required error={errors.visit_date}>
                     <CustomDatePicker
+                      disabled={isConversionMode}
                       value={form.visit_date}
                       error={errors.visit_date}
                       onChange={(e) => updateField('visit_date', e.target.value)}
-                      className={inputClass(errors.visit_date)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.visit_date)}
                     />
                   </FormField>
 
                   <FormField label="Consultation Type" required error={errors.consultation_type}>
                     <CustomSelect
+                      disabled={isConversionMode}
                       value={form.consultation_type}
                       error={errors.consultation_type}
                       onChange={(e) => {
@@ -1502,7 +1598,7 @@ export function BookAppointmentForm({
                           updateField('scan_type', 'Adult Echo')
                         }
                       }}
-                      className={inputClass(errors.consultation_type)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.consultation_type)}
                     >
                       {CONSULTATION_TYPES.map((ct) => (
                         <option key={ct} value={ct}>{ct}</option>
@@ -1512,13 +1608,14 @@ export function BookAppointmentForm({
 
                   <FormField label="Consultant / Doctor" required error={errors.consultant_doctor}>
                     <CustomSelect
+                      disabled={isConversionMode}
                       value={form.consultant_doctor}
                       error={errors.consultant_doctor}
                       onChange={(e) => {
                         updateField('consultant_doctor', e.target.value)
                         updateField('assigned_doctor', e.target.value)
                       }}
-                      className={inputClass(errors.consultant_doctor)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.consultant_doctor)}
                     >
                       {consultantDoctors.map((doc) => (
                         <option key={doc} value={doc}>{doc}</option>
@@ -1536,6 +1633,7 @@ export function BookAppointmentForm({
                 errors={errors}
                 updateField={updateField}
                 inputClass={inputClass}
+                disabled={isConversionMode}
               />
             )}
           </div>
@@ -1564,17 +1662,19 @@ export function BookAppointmentForm({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSubmit(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#cde3db] bg-[#e9f3f0] px-3.5 py-2 text-xs font-semibold text-[#1f6b58] hover:bg-[#dceee8] disabled:opacity-50 transition cursor-pointer"
-            >
-              <Save className="h-3.5 w-3.5" />
-              <span>Save Draft</span>
-            </button>
+            {!isConversionMode && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSubmit(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#cde3db] bg-[#e9f3f0] px-3.5 py-2 text-xs font-semibold text-[#1f6b58] hover:bg-[#dceee8] disabled:opacity-50 transition cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>Save Draft</span>
+              </button>
+            )}
 
-            {nextSection ? (
+            {!isConversionMode && nextSection ? (
               <button
                 type="button"
                 onClick={handleNext}
@@ -1591,7 +1691,11 @@ export function BookAppointmentForm({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
               >
                 <CalendarCheck className="h-3.5 w-3.5" />
-                <span>{saving ? 'Booking…' : 'Book Appointment'}</span>
+                <span>
+                  {isConversionMode
+                    ? (saving ? 'Saving…' : 'Save & Proceed')
+                    : (saving ? 'Booking…' : 'Book Appointment')}
+                </span>
               </button>
             )}
           </div>

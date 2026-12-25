@@ -59,12 +59,13 @@ function NewPatient() {
     salutation: '',
     first_name: '',
     last_name: '',
-    middle_name: '',
+    parent_spouse_name: '',
     age: '',
     age_unit: 'Years',
     dob: '',
     gender: '',
     marital_status: '',
+    blood_group: '',
     ethnic_origin: 'Indian',
     street: '',
     zip_code: '',
@@ -272,7 +273,7 @@ function NewPatient() {
     patient_id: 'Patient ID is required',
     salutation: 'Salutation is required',
     first_name: 'First Name is required',
-    last_name: 'Parent / Spouse Name is required',
+    last_name: 'Last Name is required',
     dob: 'Date of Birth is required',
     gender: 'Gender is required',
     street: 'Street Address is required',
@@ -340,7 +341,7 @@ function NewPatient() {
       }
     }
     if (!formData.first_name?.trim()) errors.first_name = 'First Name is required'
-    if (!formData.last_name?.trim()) errors.last_name = 'Parent / Spouse Name is required'
+    if (!formData.last_name?.trim()) errors.last_name = 'Last Name is required'
     if (!formData.dob?.trim()) errors.dob = 'Date of Birth is required'
     if (!formData.gender?.trim()) errors.gender = 'Gender is required'
     if (!formData.street?.trim()) errors.street = 'Street Address is required'
@@ -868,22 +869,29 @@ function NewPatient() {
                       )}
                     </div>
                     <div>
-                      <label className={labelClass}>Parent / Spouse Name *</label>
+                      <label className={labelClass}>Last Name *</label>
                       <input
                         id="field-last_name"
                         type="text"
                         className={getInputClass('last_name')}
                         value={formData.last_name}
                         onChange={(e) => updateFormField('last_name', e.target.value)}
-                        placeholder="Parent / Spouse Name"
+                        placeholder="Last Name"
                       />
                       {formErrors.last_name && (
                         <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.last_name}</p>
                       )}
                     </div>
                     <div>
-                      <label className={labelClass}>Middle Name</label>
-                      <input type="text" className={inputClass} value={formData.middle_name} onChange={(e) => updateFormField('middle_name', e.target.value)} />
+                      <label className={labelClass}>Parent / Spouse Name</label>
+                      <input
+                        id="field-parent_spouse_name"
+                        type="text"
+                        className={inputClass}
+                        value={formData.parent_spouse_name}
+                        onChange={(e) => updateFormField('parent_spouse_name', e.target.value)}
+                        placeholder="Parent / Spouse Name"
+                      />
                     </div>
                     <div>
                       <label className={labelClass}>Date of Birth *</label>
@@ -964,6 +972,21 @@ function NewPatient() {
                         {formData.marital_status && !maritalStatuses.includes(formData.marital_status) && (
                           <option value={formData.marital_status}>{formData.marital_status}</option>
                         )}
+                      </CustomSelect>
+                    </div>
+                    <div>
+                      <label className={labelClass}>Blood Group</label>
+                      <CustomSelect
+                        className={selectClass}
+                        value={formData.blood_group}
+                        onChange={(e) => updateFormField('blood_group', e.target.value)}
+                      >
+                        <option value="">Select blood group</option>
+                        {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                          <option key={bg} value={bg}>
+                            {bg}
+                          </option>
+                        ))}
                       </CustomSelect>
                     </div>
                     <div>
@@ -1554,12 +1577,12 @@ function NewPatient() {
                     <span className="font-semibold text-slate-900">{formData.first_name || '—'}</span>
                   </div>
                   <div>
-                    <span className="block text-[11px] font-medium text-slate-500">Middle Name</span>
-                    <span className="font-medium text-slate-800">{formData.middle_name || '—'}</span>
+                    <span className="block text-[11px] font-medium text-slate-500">Last Name</span>
+                    <span className="font-medium text-slate-800">{formData.last_name || '—'}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Parent / Spouse Name</span>
-                    <span className="font-medium text-slate-800">{formData.last_name || '—'}</span>
+                    <span className="font-medium text-slate-800">{formData.parent_spouse_name || '—'}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Date of Birth</span>
@@ -1576,6 +1599,10 @@ function NewPatient() {
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Marital Status</span>
                     <span className="font-medium text-slate-800">{formData.marital_status || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-medium text-slate-500">Blood Group</span>
+                    <span className="font-medium text-slate-800">{formData.blood_group || '—'}</span>
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Ethnic Origin</span>

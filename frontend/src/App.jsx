@@ -17,6 +17,7 @@ import Reports from './pages/Reports'
 import Analytics from './pages/Analytics'
 import Administration from './pages/Administration'
 import Settings from './pages/Settings'
+import AppearanceSettings from './pages/AppearanceSettings'
 import Home from './pages/Home'
 import HomeOverview from './pages/HomeOverview'
 import Notifications from './pages/Notifications'
@@ -27,6 +28,7 @@ import EchoScan from './pages/EchoScan'
 import Profile from './pages/Profile'
 import BillingInsurance from './pages/BillingInsurance'
 import { getCurrentUser } from './api/authService'
+import { ThemeProvider } from './context/ThemeContext'
 
 function isSignedIn() {
   return Boolean(
@@ -77,8 +79,9 @@ function LoginRoute() {
 
 function App() {
   return (
-    <Router>
-      <Routes>
+    <ThemeProvider>
+      <Router>
+        <Routes>
         <Route path="/" element={<LoginRoute />} />
         <Route path="/home" element={
           <ProtectedPage><HomeOverview /></ProtectedPage>
@@ -179,12 +182,16 @@ function App() {
         <Route path="/settings" element={
           <ClinicalPage><Settings /></ClinicalPage>
         } />
+        <Route path="/settings/appearance" element={
+          <ProtectedPage><AppearanceSettings /></ProtectedPage>
+        } />
         <Route path="/profile" element={
           <ClinicalPage><Profile /></ClinicalPage>
         } />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Router>
+    </ThemeProvider>
   )
 }
 

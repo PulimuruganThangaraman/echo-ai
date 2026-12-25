@@ -252,37 +252,13 @@ export const patientService = {
   },
 
   createPatient: async (patientData) => {
-    try {
-      const response = await api.post('/patients', patientData);
-      invalidatePatients();
-      if (response.data?.data) {
-        const current = getLocalPatients();
-        saveLocalPatients([response.data.data, ...current.filter((p) => String(p.id) !== String(response.data.data.id))]);
-      }
-      return response.data;
-    } catch (error) {
-      console.warn('API createPatient error, falling back to local storage:', error.message);
-      const list = getLocalPatients();
-      const newNumericId = Date.now();
-      const hasValidId =
-        patientData.patient_id &&
-        !['#', 'AUTO', 'PENDING'].includes(String(patientData.patient_id).trim().toUpperCase());
-      const createdPatient = {
-        ...patientData,
-        id: newNumericId,
-        patient_id: hasValidId ? String(patientData.patient_id).trim() : '',
-        registration_status: hasValidId ? 'registered' : 'pending',
-        created_at: new Date().toISOString(),
-      };
-      const updatedList = [createdPatient, ...list];
-      saveLocalPatients(updatedList);
-      try {
-        localStorage.setItem(`echoai_patient_${createdPatient.id}`, JSON.stringify({ success: true, data: createdPatient }));
-        localStorage.setItem(`echoai_patient_${createdPatient.patient_id}`, JSON.stringify({ success: true, data: createdPatient }));
-      } catch {}
-      invalidatePatients();
-      return { success: true, data: createdPatient };
+    const response = await api.post('/patients', patientData);
+    invalidatePatients();
+    if (response.data?.data) {
+      const current = getLocalPatients();
+      saveLocalPatients([response.data.data, ...current.filter((p) => String(p.id) !== String(response.data.data.id))]);
     }
+    return response.data;
   },
 
   updatePatient: async (id, patientData) => {
@@ -461,37 +437,21 @@ export const patientService = {
   },
 
   addVisit: async (patientId, visitData) => {
-    try {
-      const response = await api.post(`/patients/${patientId}/visits`, visitData);
-      invalidatePatients();
-      return response.data;
-    } catch {
-      const newVisit = {
-        ...visitData,
-        id: Date.now(),
-        patient_id: patientId,
-        created_at: new Date().toISOString(),
-      };
-      try {
-        const cachedRaw = localStorage.getItem(`echoai_visits_${patientId}`);
-        const parsed = cachedRaw ? JSON.parse(cachedRaw) : { success: true, data: [] };
-        const list = Array.isArray(parsed.data) ? parsed.data : [];
-        localStorage.setItem(`echoai_visits_${patientId}`, JSON.stringify({ success: true, data: [newVisit, ...list] }));
-      } catch {}
-      invalidatePatients();
-      return { success: true, data: newVisit };
+    const response = await api.post(`/patients/${patientId}/visits`, visitData);
+    invalidatePatients();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_visits_updated'));
     }
+    return response.data;
   },
 
   updateVisit: async (patientId, visitId, visitData) => {
-    try {
-      const response = await api.put(`/patients/${patientId}/visits/${visitId}`, visitData);
-      invalidatePatients();
-      return response.data;
-    } catch {
-      invalidatePatients();
-      return { success: true, data: { ...visitData, id: visitId, patient_id: patientId } };
+    const response = await api.put(`/patients/${patientId}/visits/${visitId}`, visitData);
+    invalidatePatients();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_visits_updated'));
     }
+    return response.data;
   },
 
   cancelVisit: async (visitId) => {
