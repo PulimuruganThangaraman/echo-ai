@@ -4,21 +4,33 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
-  Circle,
   Clock,
-  FileCheck,
   FileCheck2,
-  FileEdit,
   FileText,
-  Play,
   Search,
-  Send,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import NotificationDropdown from '../components/NotificationDropdown'
+import {
+  SCAN_STATUS_OPTIONS,
+  COMPLETED_STAGE_STATUSES,
+  getNormalizedScanStatus,
+  getScanStatusMeta,
+  getScanPriority,
+} from '../utils/scanStatus'
+import {
+  computeHomeCardStats,
+  formatShortPatientName,
+  formatTimeOnly,
+  isActiveAppointment,
+  isExcludedVisitForScans,
+  isSameCalendarDay,
+  parseScanDate,
+} from '../utils/homeCardStats'
+import { formatApiError } from '../utils/apiError'
 
 const HOME_SCAN_LIMIT = 5
 // Appointments stay on the Home table until 30 min after their booked time.
@@ -43,107 +55,6 @@ function formatPatientName(patient) {
   )
 }
 
-// Display name: salutation + first name only (e.g. "Mrs. Mega").
-function formatShortPatientName(patient) {
-  if (!patient) return 'Unknown Patient'
-  return (
-    [patient.salutation, patient.first_name]
-      .filter(Boolean)
-      .join(' ')
-      .trim() ||
-    patient.patient_id ||
-    'Unknown Patient'
-  )
-}
-
-// Manual priority wins; before anyone sets it, fall back to the AI abnormal flag.
-function getScanPriority(scan) {
-  const manual = String(scan?.priority || '').toLowerCase()
-  if (manual === 'urgent' || manual === 'normal') return { value: manual, byAi: false }
-  return { value: scan?.abnormal ? 'urgent' : 'normal', byAi: Boolean(scan?.abnormal) }
-}
-
-const SCAN_STATUS_OPTIONS = [
-  { value: 'Scan not started', label: 'Scan not started', icon: Circle, tone: 'neutral' },
-  { value: 'Scan In Progress', label: 'Scan In Progress', icon: Play, tone: 'blue' },
-  { value: 'Scan pending', label: 'Scan pending', icon: Clock, tone: 'slate' },
-  { value: 'Scan completed', label: 'Scan completed', icon: CheckCircle2, tone: 'green' },
-  { value: 'Report in progress', label: 'Report in progress', icon: FileEdit, tone: 'blue' },
-  { value: 'Report completed', label: 'Report completed', icon: FileCheck, tone: 'green' },
-  { value: 'Report finalized', label: 'Report finalized', icon: FileCheck2, tone: 'green-strong' },
-  { value: 'Report dispatch', label: 'Report dispatch', icon: Send, tone: 'slate' },
-]
-
-const COMPLETED_STAGE_STATUSES = new Set([
-  'Scan completed',
-  'Report in progress',
-  'Report completed',
-  'Report finalized',
-  'Report dispatch',
-])
-
-const LEGACY_STATUS_MAP = {
-  'scan not started': 'Scan not started',
-  'not started': 'Scan not started',
-  'scheduled': 'Scan not started',
-  'scan in progress': 'Scan In Progress',
-  'in progress': 'Scan In Progress',
-  'in_progress': 'Scan In Progress',
-  'inprogress': 'Scan In Progress',
-  'scan pending': 'Scan pending',
-  'pending': 'Scan pending',
-  'draft': 'Scan pending',
-  'scan completed': 'Scan completed',
-  'completed': 'Scan completed',
-  'report in progress': 'Report in progress',
-  'report completed': 'Report completed',
-  'report finalized': 'Report finalized',
-  'report dispatch': 'Report dispatch',
-  'report dispatched': 'Report dispatch',
-}
-
-function getNormalizedScanStatus(scan, visitMap) {
-  const raw = scan?.isConsultation
-    ? (scan.visit_id !== undefined && scan.visit_id !== null
-      ? visitMap.get(String(scan.visit_id))?.appointment_status
-      : '')
-    : scan?.status
-  const key = String(raw || '').trim().toLowerCase()
-  return LEGACY_STATUS_MAP[key] || 'Scan not started'
-}
-
-function getScanStatusMeta(status) {
-  return SCAN_STATUS_OPTIONS.find((opt) => opt.value === status) || SCAN_STATUS_OPTIONS[0]
-}
-
-function formatTimeOnly(value) {
-  if (!value) return '—'
-  const dt = new Date(value)
-  if (Number.isNaN(dt.getTime())) return '—'
-  return dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
-}
-
-function parseScanDate(value, isUtc = false) {
-  if (!value) return null
-  let timestamp = typeof value === 'string' ? value.trim().replace(' ', 'T') : value
-  if (
-    typeof timestamp === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timestamp) &&
-    !/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)
-  ) {
-    timestamp += isUtc ? 'Z' : '+05:30'
-  }
-  const date = new Date(timestamp)
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
-function getScanDate(scan) {
-  // scan_date is the recorded local scan time; SQLite audit timestamps are UTC.
-  return parseScanDate(scan.scan_date) ||
-    parseScanDate(scan.created_at, true) ||
-    parseScanDate(scan.updated_at, true)
-}
-
 function getAppointmentDate(scan, visitMap) {
   // Appointment time comes from the linked visit; fall back to the scan's own date.
   const visit = scan.visit_id !== undefined && scan.visit_id !== null
@@ -152,42 +63,9 @@ function getAppointmentDate(scan, visitMap) {
   return parseScanDate(visit?.visit_date) || parseScanDate(scan.scan_date)
 }
 
-// Booked (non-draft, not cancelled/completed) appointment.
-function isActiveAppointment(visit) {
-  if (!visit || Number(visit.is_draft) === 1) return false
-  const status = String(visit.appointment_status || '').toLowerCase()
-  return !['draft', 'cancelled', 'canceled', 'completed', 'no show', 'no-show'].includes(status)
-}
-
 function isConsultationVisit(visit) {
   return [visit?.appointment_type, visit?.visit_type, visit?.scan_type]
     .some((t) => String(t || '').toLowerCase().includes('consult'))
-}
-
-function reportKey(patientId, scanType) {
-  return `${patientId}|${String(scanType || '').trim().toLowerCase()}`
-}
-
-function parseReportData(report) {
-  if (report?.findings && typeof report.findings === 'string' && report.findings.trim().startsWith('{')) {
-    try {
-      return JSON.parse(report.findings) || {}
-    } catch {
-      return {}
-    }
-  }
-  return {}
-}
-
-function isSameCalendarDay(value, ref = new Date()) {
-  if (!value) return false
-  const dt = new Date(value)
-  const refDt = new Date(ref)
-  if (Number.isNaN(dt.getTime()) || Number.isNaN(refDt.getTime())) return false
-  return (
-    dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) ===
-    refDt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-  )
 }
 
 export default function HomeOverview() {
@@ -242,10 +120,10 @@ export default function HomeOverview() {
         patientService.getAllVisits(),
         workspaceService.getReports(),
       ])
-      setPatients(pRes.status === 'fulfilled' ? pRes.value?.data || [] : [])
-      setScans(sRes.status === 'fulfilled' ? sRes.value?.data || [] : [])
-      setVisits(vRes.status === 'fulfilled' ? vRes.value?.data || [] : [])
-      setReports(rRes.status === 'fulfilled' ? rRes.value?.data || [] : [])
+      setPatients(pRes.status === 'fulfilled' && Array.isArray(pRes.value?.data) ? pRes.value.data : [])
+      setScans(sRes.status === 'fulfilled' && Array.isArray(sRes.value?.data) ? sRes.value.data : [])
+      setVisits(vRes.status === 'fulfilled' && Array.isArray(vRes.value?.data) ? vRes.value.data : [])
+      setReports(rRes.status === 'fulfilled' && Array.isArray(rRes.value?.data) ? rRes.value.data : [])
     } finally {
       setLoading(false)
     }
@@ -259,12 +137,14 @@ export default function HomeOverview() {
     window.addEventListener('echoai_scans_updated', handleSync)
     window.addEventListener('echoai_visits_updated', handleSync)
     window.addEventListener('echoai_patients_updated', handleSync)
+    window.addEventListener('echoai_reports_updated', handleSync)
     return () => {
       window.clearInterval(pollInterval)
       window.removeEventListener('focus', handleSync)
       window.removeEventListener('echoai_scans_updated', handleSync)
       window.removeEventListener('echoai_visits_updated', handleSync)
       window.removeEventListener('echoai_patients_updated', handleSync)
+      window.removeEventListener('echoai_reports_updated', handleSync)
     }
   }, [fetchOverviewData])
 
@@ -337,13 +217,23 @@ export default function HomeOverview() {
     return map
   }, [uniqueVisits])
 
+  const supersededVisitIds = useMemo(() => {
+    const ids = new Set()
+    uniqueVisits.forEach((v) => {
+      if (!isExcludedVisitForScans(v) && v?.source_visit_id !== undefined && v?.source_visit_id !== null) {
+        ids.add(String(v.source_visit_id))
+      }
+    })
+    return ids
+  }, [uniqueVisits])
+
   // Surface active visits without a linked scan row (doctor consultations or legacy/unlinked appointments).
   const consultationRows = useMemo(() => {
     const linkedVisitIds = new Set(
       uniqueScans.filter((s) => s.visit_id !== undefined && s.visit_id !== null).map((s) => String(s.visit_id))
     )
     return uniqueVisits
-      .filter((v) => isActiveAppointment(v) && !linkedVisitIds.has(String(v.id)))
+      .filter((v) => !supersededVisitIds.has(String(v.id)) && isActiveAppointment(v) && !linkedVisitIds.has(String(v.id)))
       .map((v) => {
         const isConsult = isConsultationVisit(v)
         return {
@@ -357,78 +247,21 @@ export default function HomeOverview() {
           priority: 'normal',
         }
       })
-  }, [uniqueScans, uniqueVisits])
+  }, [uniqueScans, uniqueVisits, supersededVisitIds])
 
-  const stats = useMemo(() => {
-    const nowDate = new Date(now)
-    const todayScans = uniqueScans.filter((s) => isSameCalendarDay(getScanDate(s), nowDate))
-    const activeSet = todayScans.length > 0 ? todayScans : uniqueScans
-    const doneCount = activeSet.filter((s) => COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap))).length
-    const pendingScans = activeSet.filter((s) => !COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap)))
-
-    const urgentCount = pendingScans.filter((s) => Boolean(s.abnormal)).length
-    // Reports are keyed by patient + scan type (same match ClinicalWorkspace uses).
-    //  - Doctor ticks "Complete"          -> signed off  -> leaves "Waiting for Signature"
-    //  - Report done set to "Completed"   -> written up  -> leaves "Report to be Completed"
-    // Front Desk scan completion does NOT change report-stage counts.
-    const signedKeys = new Set()
-    const doneKeys = new Set()
-    reports.forEach((r) => {
-      const d = parseReportData(r)
-      const key = reportKey(r.patient_id, r.scan_type)
-      const signed = d.doctorSignedOff ?? Boolean(d.reportCompleted) // legacy fallback
-      if (signed) signedKeys.add(key)
-      if (d.reportDone === 'Completed') doneKeys.add(key)
-    })
-    const isScanReportSigned = (s) => {
-      const sd = parseReportData(s)
-      return Boolean(sd.isFinalized || sd.doctorSignedOff || sd.reportCompleted || signedKeys.has(reportKey(s.patient_id, s.scan_type)))
-    }
-    const isScanReportDone = (s) => {
-      const sd = parseReportData(s)
-      return Boolean(sd.isFinalized || sd.reportDone === 'Completed' || doneKeys.has(reportKey(s.patient_id, s.scan_type)))
-    }
-    const awaitingSignature = uniqueScans.filter((s) => !isScanReportSigned(s))
-    const toBeCompleted = uniqueScans.filter((s) => !isScanReportDone(s))
-
-    // Same grace window as the table, so an appointment booked for "now" still counts.
-    const cutoff = now - APPOINTMENT_GRACE_MS
-    const upcomingVisits = uniqueVisits
-      .filter((v) => {
-        if (!isActiveAppointment(v)) return false
-        const dt = parseScanDate(v.visit_date)
-        return dt && dt.getTime() >= cutoff
-      })
-      .sort((a, b) => parseScanDate(a.visit_date) - parseScanDate(b.visit_date))
-
-    const nextVisit = upcomingVisits[0] || null
-    const nextPatient = nextVisit ? patientMap.get(String(nextVisit.patient_id)) : null
-
-    return {
-      pendingLeft: pendingScans.length,
-      todayTotal: activeSet.length,
-      doneCount,
-      scheduledCount: upcomingVisits.length,
-      nextVisitTime: nextVisit ? formatTimeOnly(nextVisit.visit_date) : null,
-      nextVisitDate: nextVisit && !isSameCalendarDay(parseScanDate(nextVisit.visit_date), nowDate)
-        ? parseScanDate(nextVisit.visit_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-        : null,
-      nextPatientName: nextPatient ? formatShortPatientName(nextPatient) : null,
-      waitingSignOffCount: awaitingSignature.length,
-      reportsToCompleteCount: toBeCompleted.length,
-      urgentCount,
-    }
-  }, [uniqueScans, uniqueVisits, reports, patientMap, now])
-
-  const supersededVisitIds = useMemo(() => {
-    const ids = new Set()
-    uniqueVisits.forEach((v) => {
-      if (isActiveAppointment(v) && v?.source_visit_id !== undefined && v?.source_visit_id !== null) {
-        ids.add(String(v.source_visit_id))
-      }
-    })
-    return ids
-  }, [uniqueVisits])
+  const stats = useMemo(
+    () =>
+      computeHomeCardStats({
+        uniqueScans,
+        uniqueVisits,
+        visitMap,
+        reports,
+        patientMap,
+        supersededVisitIds,
+        now,
+      }),
+    [uniqueScans, uniqueVisits, visitMap, reports, patientMap, supersededVisitIds, now]
+  )
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
@@ -438,7 +271,9 @@ export default function HomeOverview() {
         const vidKey = String(scan.visit_id)
         if (supersededVisitIds.has(vidKey)) return false
         const linkedVisit = visitMap.get(vidKey)
-        if (linkedVisit && !isActiveAppointment(linkedVisit)) return false
+        if (linkedVisit && (scan.isConsultation ? !isActiveAppointment(linkedVisit) : isExcludedVisitForScans(linkedVisit))) {
+          return false
+        }
       }
       const apptDate = getAppointmentDate(scan, visitMap)
       if (!apptDate || !isSameCalendarDay(apptDate, today)) return false
@@ -450,11 +285,16 @@ export default function HomeOverview() {
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
     return list
-      .sort((a, b) => (
-        (getAppointmentDate(a, visitMap)?.getTime() || 0) -
-        (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
-        (Number(a.id) || 0) - (Number(b.id) || 0)
-      ))
+      .sort((a, b) => {
+        const aUrgent = !a.isConsultation && getScanPriority(a).value === 'urgent' ? 1 : 0
+        const bUrgent = !b.isConsultation && getScanPriority(b).value === 'urgent' ? 1 : 0
+        if (bUrgent !== aUrgent) return bUrgent - aUrgent
+        return (
+          (getAppointmentDate(a, visitMap)?.getTime() || 0) -
+          (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
+          (Number(a.id) || 0) - (Number(b.id) || 0)
+        )
+      })
       .slice(0, HOME_SCAN_LIMIT)
   }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
 
@@ -506,15 +346,7 @@ export default function HomeOverview() {
       }
     } catch (err) {
       apply(previous)
-      const detail = err?.response?.data?.detail
-      const msg = typeof detail === 'string'
-        ? detail
-        : Array.isArray(detail)
-          ? detail.map((d) => (typeof d === 'string' ? d : d?.msg || d?.message || JSON.stringify(d))).filter(Boolean).join('; ')
-          : detail && typeof detail === 'object'
-            ? (detail.msg || detail.message || JSON.stringify(detail))
-            : (err?.message || 'Could not update priority. Please try again.')
-      window.alert(msg || 'Could not update priority. Please try again.')
+      window.alert(formatApiError(err, 'Could not update priority. Please try again.'))
     } finally {
       setPriorityUpdating(null)
     }
@@ -522,7 +354,11 @@ export default function HomeOverview() {
 
   const showStatusToast = useCallback((type, message) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-    setStatusToast({ type, message })
+    const safeMessage =
+      typeof message === 'string'
+        ? message
+        : formatApiError(message, 'Could not complete action. Please try again.')
+    setStatusToast({ type, message: safeMessage })
     toastTimerRef.current = window.setTimeout(() => {
       setStatusToast(null)
     }, 3000)
@@ -576,10 +412,24 @@ export default function HomeOverview() {
     }
 
     try {
+      const isSyntheticVisitRow = typeof scan.id === 'string' && scan.id.startsWith('visit-')
       if (scan.isConsultation && scan.visit_id) {
         await patientService.updateVisit(scan.patient_id, scan.visit_id, {
           appointment_status: nextApptStatus,
         })
+      } else if (isSyntheticVisitRow && scan.visit_id) {
+        const created = await scanService.createScan({
+          patient_id: scan.patient_id,
+          patient_display_id: scan.patient_display_id || '',
+          visit_id: scan.visit_id,
+          scan_type: scan.scan_type || 'Adult Echo',
+          status: targetStatus,
+          normal: 1,
+        })
+        const resolvedId = created?.data?.id
+        if (resolvedId && created?.data?.status !== targetStatus) {
+          await scanService.updateScanStatus(resolvedId, targetStatus, currentUser?.role)
+        }
       } else {
         await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
       }
@@ -588,7 +438,7 @@ export default function HomeOverview() {
     } catch (err) {
       setScans(prevScans)
       setVisits(prevVisits)
-      showStatusToast('error', err?.response?.data?.detail || 'Could not update scan status. Please try again.')
+      showStatusToast('error', formatApiError(err, 'Could not update scan status. Please try again.'))
     } finally {
       statusUpdatingRef.current = null
       setStatusUpdating(null)

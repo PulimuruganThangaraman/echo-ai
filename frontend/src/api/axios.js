@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { formatApiError } from '../utils/apiError';
 
 function getApiBaseUrl() {
   const raw = (import.meta.env.VITE_API_URL || '').trim();
@@ -43,6 +44,9 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
+    if (error && typeof error === 'object') {
+      error.userMessage = formatApiError(error);
+    }
     return Promise.reject(error);
   }
 );

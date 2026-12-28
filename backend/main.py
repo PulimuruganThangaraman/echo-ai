@@ -279,11 +279,6 @@ def init_db():
             FOREIGN KEY (patient_id) REFERENCES patients(id)
         )
     ''')
-    c.execute('''
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_scans_unique_visit_type
-        ON scans(visit_id, LOWER(COALESCE(scan_type, '')))
-        WHERE visit_id IS NOT NULL AND TRIM(CAST(visit_id AS TEXT)) != ''
-    ''')
 
     visit_columns = {
         'scan_type': 'TEXT',
@@ -832,23 +827,27 @@ def _map_patient_row(row):
 def get_dashboard_stats():
     conn = get_db()
     c = conn.cursor()
-    
+    active_scan_filter = '''
+        (visit_id IS NULL OR visit_id NOT IN (
+            SELECT source_visit_id FROM visits WHERE source_visit_id IS NOT NULL
+        ))
+    '''
+    active_visit_filter = '''
+        id NOT IN (
+            SELECT source_visit_id FROM visits WHERE source_visit_id IS NOT NULL
+        )
+    '''
+
     total_patients = c.execute('SELECT COUNT(*) FROM patients').fetchone()[0]
-    total_scans = c.execute('SELECT COUNT(*) FROM scans').fetchone()[0]
-    total_visits = c.execute('SELECT COUNT(*) FROM visits').fetchone()[0]
-    adult_echo = c.execute('SELECT COUNT(*) FROM scans WHERE scan_type = "Adult Echo"').fetchone()[0]
-    fetal_echo = c.execute('SELECT COUNT(*) FROM scans WHERE scan_type = "Fetal Echo"').fetchone()[0]
-    pediatric_echo = c.execute('SELECT COUNT(*) FROM scans WHERE scan_type = "Pediatric Echo"').fetchone()[0]
-    
+    total_scans = c.execute(f'SELECT COUNT(*) FROM scans WHERE {active_scan_filter}').fetchone()[0]
+    total_visits = c.execute(f'SELECT COUNT(*) FROM visits WHERE {active_visit_filter}').fetchone()[0]
+    adult_echo = c.execute(f'SELECT COUNT(*) FROM scans WHERE scan_type = "Adult Echo" AND {active_scan_filter}').fetchone()[0]
+    fetal_echo = c.execute(f'SELECT COUNT(*) FROM scans WHERE scan_type = "Fetal Echo" AND {active_scan_filter}').fetchone()[0]
+    pediatric_echo = c.execute(f'SELECT COUNT(*) FROM scans WHERE scan_type = "Pediatric Echo" AND {active_scan_filter}').fetchone()[0]
+
     today_str = date.today().isoformat()
-    todays_visits = c.execute(
-        "SELECT COUNT(*) FROM visits WHERE visit_date LIKE ? AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled', 'draft')",
-        (f"{today_str}%",),
-    ).fetchone()[0]
-    upcoming_visits = c.execute(
-        "SELECT COUNT(*) FROM visits WHERE date(visit_date) > date('now') AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled', 'draft')",
-        (),
-    ).fetchone()[0]
+    todays_visits = c.execute(f'SELECT COUNT(*) FROM visits WHERE visit_date LIKE ? AND {active_visit_filter}', (f"{today_str}%",)).fetchone()[0]
+    upcoming_visits = c.execute(f'SELECT COUNT(*) FROM visits WHERE date(visit_date) > date("now") AND {active_visit_filter}', ()).fetchone()[0]
     
     conn.close()
     
@@ -1883,21 +1882,22 @@ def add_visit(patient_id: int, data: dict):
                 return {"success": True, "data": _map_visit_row(existing_src)}
 
         # Prevent accidental duplicate submission within 30 seconds for the same patient/slot
-        recent_dup = conn.execute(
-            '''
-            SELECT * FROM visits
-            WHERE patient_id = ?
-              AND COALESCE(visit_date, '') = COALESCE(?, '')
-              AND COALESCE(scan_type, '') = COALESCE(?, '')
-              AND COALESCE(appointment_type, '') = COALESCE(?, '')
-              AND COALESCE(is_draft, 0) = ?
-              AND created_at >= datetime('now', '-30 seconds')
-            ORDER BY id DESC LIMIT 1
-            ''',
-            (patient_id, visit_date, scan_type, appointment_type, is_draft),
-        ).fetchone()
-        if recent_dup:
-            return {"success": True, "data": _map_visit_row(recent_dup)}
+        if not source_visit_id:
+            recent_dup = conn.execute(
+                '''
+                SELECT * FROM visits
+                WHERE patient_id = ?
+                  AND COALESCE(visit_date, '') = COALESCE(?, '')
+                  AND COALESCE(scan_type, '') = COALESCE(?, '')
+                  AND COALESCE(appointment_type, '') = COALESCE(?, '')
+                  AND COALESCE(is_draft, 0) = ?
+                  AND created_at >= datetime('now', '-30 seconds')
+                ORDER BY id DESC LIMIT 1
+                ''',
+                (patient_id, visit_date, scan_type, appointment_type, is_draft),
+            ).fetchone()
+            if recent_dup:
+                return {"success": True, "data": _map_visit_row(recent_dup)}
 
         visit_id = None
         for attempt in range(5):
@@ -1972,20 +1972,62 @@ def add_visit(patient_id: int, data: dict):
                         ''',
                         (visit_id, st),
                     ).fetchone()
-                    if not existing_scan:
-                        cursor.execute('''
-                            INSERT INTO scans (
-                                patient_id, patient_display_id, visit_id, scan_type, scan_date,
-                                findings, conclusion, status, abnormal, ambiguity, growthAbnormality, normal, normalVariant,
-                                indication, diagnosis, referralDoctor, primaryConsultant,
-                                signedByLeft, signedByRight, typedBy, reviewedBy, icdCode,
-                                priority, priority_set_by
+                    if existing_scan:
+                        continue
+
+                    if source_visit_id is not None and str(source_visit_id).strip().isdigit():
+                        source_scan = conn.execute(
+                            '''
+                            SELECT id, status FROM scans
+                            WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(?)
+                            ORDER BY id ASC LIMIT 1
+                            ''',
+                            (int(source_visit_id), st),
+                        ).fetchone()
+                        if source_scan:
+                            current_scan_status = str(source_scan['status'] or '').strip()
+                            next_scan_status = (
+                                scan_status_val
+                                if current_scan_status.lower() in ('', 'pending', 'scheduled', 'not started', 'scan not started', 'draft')
+                                else current_scan_status
                             )
-                            VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 0, 0, 1, 0, '', '', ?, ?, '', '', '', '', '', 'normal', 'frontdesk')
-                        ''', (
-                            patient_id, p_disp_id, visit_id, st, scan_dt_val,
-                            scan_status_val, referral_doctor or '', consultant_doctor or '',
-                        ))
+                            cursor.execute(
+                                '''
+                                UPDATE scans
+                                SET visit_id = ?,
+                                    patient_display_id = CASE WHEN COALESCE(TRIM(?), '') != '' THEN ? ELSE patient_display_id END,
+                                    scan_date = ?,
+                                    status = ?,
+                                    referralDoctor = CASE WHEN COALESCE(TRIM(?), '') != '' THEN ? ELSE referralDoctor END,
+                                    primaryConsultant = CASE WHEN COALESCE(TRIM(?), '') != '' THEN ? ELSE primaryConsultant END,
+                                    updated_at = CURRENT_TIMESTAMP
+                                WHERE id = ?
+                                ''',
+                                (
+                                    visit_id,
+                                    p_disp_id, p_disp_id,
+                                    scan_dt_val,
+                                    next_scan_status,
+                                    referral_doctor or '', referral_doctor or '',
+                                    consultant_doctor or '', consultant_doctor or '',
+                                    source_scan['id'],
+                                ),
+                            )
+                            continue
+
+                    cursor.execute('''
+                        INSERT INTO scans (
+                            patient_id, patient_display_id, visit_id, scan_type, scan_date,
+                            findings, conclusion, status, abnormal, ambiguity, growthAbnormality, normal, normalVariant,
+                            indication, diagnosis, referralDoctor, primaryConsultant,
+                            signedByLeft, signedByRight, typedBy, reviewedBy, icdCode,
+                            priority, priority_set_by
+                        )
+                        VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 0, 0, 1, 0, '', '', ?, ?, '', '', '', '', '', 'normal', 'frontdesk')
+                    ''', (
+                        patient_id, p_disp_id, visit_id, st, scan_dt_val,
+                        scan_status_val, referral_doctor or '', consultant_doctor or '',
+                    ))
 
         pname = _patient_display_name(conn, patient_id)
         _create_notification(
@@ -2215,17 +2257,29 @@ def _map_scan_row(scan_row):
 @app.get('/api/scans')
 def get_scans(registered_only: bool = Query(False)):
     conn = get_db()
+    superseded_filter = '''
+        (s.visit_id IS NULL OR s.visit_id NOT IN (
+            SELECT source_visit_id FROM visits WHERE source_visit_id IS NOT NULL
+        ))
+    '''
     if registered_only:
         scans = conn.execute(
             f'''
             SELECT s.* FROM scans s
             INNER JOIN patients p ON s.patient_id = p.id
             WHERE {_REGISTERED_PATIENT_SQL_FILTER}
+              AND {superseded_filter}
             ORDER BY s.id DESC
             '''
         ).fetchall()
     else:
-        scans = conn.execute('SELECT * FROM scans ORDER BY id DESC').fetchall()
+        scans = conn.execute(
+            f'''
+            SELECT s.* FROM scans s
+            WHERE {superseded_filter}
+            ORDER BY s.id DESC
+            '''
+        ).fetchall()
     conn.close()
     return {"success": True, "data": [_map_scan_row(s) for s in scans]}
 
@@ -2249,86 +2303,156 @@ def get_scans_by_patient(patient_id: int):
 def create_scan(data: dict):
     conn = get_db()
     cursor = conn.cursor()
-    
-    patient_id = data.get('patient_id')
-    patient_display_id = data.get('patient_display_id', '')
-    visit_id = data.get('visit_id')
-    scan_type = data.get('scan_type', 'Adult Echo')
-    scan_date = data.get('scan_date') or datetime.now().isoformat()
-    findings = data.get('findings', '')
-    if 'adult_echo_report' in data:
-        findings = json.dumps(data['adult_echo_report'])
-    elif 'pediatric_echo_report' in data:
-        findings = json.dumps(data['pediatric_echo_report'])
-    elif 'fetal_echo_report' in data:
-        findings = json.dumps(data['fetal_echo_report'])
 
-    conclusion = data.get('conclusion', '')
-    status = data.get('status') or 'Scan not started'
-    abnormal = 1 if data.get('abnormal') else 0
-    ambiguity = 1 if data.get('ambiguity') else 0
-    growthAbnormality = 1 if data.get('growthAbnormality') else 0
-    normal = 1 if data.get('normal', True) else 0
-    normalVariant = 1 if data.get('normalVariant') else 0
-    indication = data.get('indication', '')
-    diagnosis = data.get('diagnosis', '')
-    referralDoctor = data.get('referralDoctor', '')
-    primaryConsultant = data.get('primaryConsultant', '')
-    signedByLeft = data.get('signedByLeft', '')
-    signedByRight = data.get('signedByRight', '')
-    typedBy = data.get('typedBy', '')
-    reviewedBy = data.get('reviewedBy', '')
-    icdCode = data.get('icdCode', '')
+    try:
+        patient_id = data.get('patient_id')
+        patient_display_id = data.get('patient_display_id', '')
+        raw_visit_id = data.get('visit_id')
+        if raw_visit_id is not None and str(raw_visit_id).strip() != '':
+            visit_id = int(raw_visit_id) if str(raw_visit_id).strip().isdigit() else raw_visit_id
+        else:
+            visit_id = None
+        scan_type = data.get('scan_type', 'Adult Echo')
+        scan_date = data.get('scan_date') or datetime.now().isoformat()
+        findings = data.get('findings', '')
+        if 'adult_echo_report' in data:
+            findings = json.dumps(data['adult_echo_report'])
+        elif 'pediatric_echo_report' in data:
+            findings = json.dumps(data['pediatric_echo_report'])
+        elif 'fetal_echo_report' in data:
+            findings = json.dumps(data['fetal_echo_report'])
 
-    if visit_id is not None and str(visit_id).strip() != '':
-        existing_for_visit = conn.execute(
-            '''
-            SELECT * FROM scans
-            WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
-            ORDER BY id DESC LIMIT 1
-            ''',
-            (visit_id, scan_type),
-        ).fetchone()
-        if existing_for_visit:
-            conn.close()
-            return {"success": True, "data": _map_scan_row(existing_for_visit)}
-    else:
-        recent_dup_scan = conn.execute(
-            '''
-            SELECT * FROM scans
-            WHERE patient_id = ?
-              AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
-              AND COALESCE(scan_date, '') = COALESCE(?, '')
-              AND created_at >= datetime('now', '-30 seconds')
-            ORDER BY id DESC LIMIT 1
-            ''',
-            (patient_id, scan_type, scan_date),
-        ).fetchone()
-        if recent_dup_scan:
-            conn.close()
-            return {"success": True, "data": _map_scan_row(recent_dup_scan)}
+        conclusion = data.get('conclusion', '')
+        status = data.get('status') or 'Scan not started'
+        abnormal = 1 if data.get('abnormal') else 0
+        ambiguity = 1 if data.get('ambiguity') else 0
+        growthAbnormality = 1 if data.get('growthAbnormality') else 0
+        normal = 1 if data.get('normal', True) else 0
+        normalVariant = 1 if data.get('normalVariant') else 0
+        indication = data.get('indication', '')
+        diagnosis = data.get('diagnosis', '')
+        referralDoctor = data.get('referralDoctor', '')
+        primaryConsultant = data.get('primaryConsultant', '')
+        signedByLeft = data.get('signedByLeft', '')
+        signedByRight = data.get('signedByRight', '')
+        typedBy = data.get('typedBy', '')
+        reviewedBy = data.get('reviewedBy', '')
+        icdCode = data.get('icdCode', '')
 
-    cursor.execute('''
-        INSERT INTO scans (
-            patient_id, patient_display_id, visit_id, scan_type, scan_date, findings, conclusion, status,
-            abnormal, ambiguity, growthAbnormality, normal, normalVariant, indication, diagnosis,
-            referralDoctor, primaryConsultant, signedByLeft, signedByRight, typedBy, reviewedBy, icdCode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ''', (
-        patient_id, patient_display_id, visit_id, scan_type, scan_date, findings, conclusion, status,
-        abnormal, ambiguity, growthAbnormality, normal, normalVariant, indication, diagnosis,
-        referralDoctor, primaryConsultant, signedByLeft, signedByRight, typedBy, reviewedBy, icdCode
-    ))
-    
-    scan_id = cursor.lastrowid
-    _emit_clinical_study_notifications(
-        conn, patient_id=patient_id, visit_id=visit_id, scan_id=scan_id,
-        scan_type=scan_type, status=status, abnormal=bool(abnormal), is_new=True,
-    )
-    conn.commit()
-    inserted = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
-    conn.close()
-    return {"success": True, "data": _map_scan_row(inserted)}
+        conn.execute('BEGIN IMMEDIATE')
+
+        if visit_id is not None:
+            existing_for_visit = conn.execute(
+                '''
+                SELECT * FROM scans
+                WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+                ORDER BY id DESC LIMIT 1
+                ''',
+                (visit_id, scan_type),
+            ).fetchone()
+            if existing_for_visit:
+                conn.rollback()
+                return {"success": True, "data": _map_scan_row(existing_for_visit)}
+
+            # Check if this visit was converted from a source appointment that already has a matching scan
+            visit_row = conn.execute(
+                'SELECT id, source_visit_id FROM visits WHERE id = ?',
+                (visit_id,),
+            ).fetchone()
+            if visit_row and visit_row['source_visit_id'] is not None:
+                source_scan = conn.execute(
+                    '''
+                    SELECT * FROM scans
+                    WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+                    ORDER BY id ASC LIMIT 1
+                    ''',
+                    (visit_row['source_visit_id'], scan_type),
+                ).fetchone()
+                if source_scan:
+                    cursor.execute(
+                        'UPDATE scans SET visit_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                        (visit_id, source_scan['id']),
+                    )
+                    conn.commit()
+                    relinked = conn.execute('SELECT * FROM scans WHERE id = ?', (source_scan['id'],)).fetchone()
+                    return {"success": True, "data": _map_scan_row(relinked)}
+
+            # Check if this visit_id was already superseded by a converted visit that has a matching scan
+            converted_visit = conn.execute(
+                'SELECT id FROM visits WHERE source_visit_id = ? LIMIT 1',
+                (visit_id,),
+            ).fetchone()
+            if converted_visit:
+                converted_scan = conn.execute(
+                    '''
+                    SELECT * FROM scans
+                    WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+                    ORDER BY id ASC LIMIT 1
+                    ''',
+                    (converted_visit['id'], scan_type),
+                ).fetchone()
+                if converted_scan:
+                    conn.rollback()
+                    return {"success": True, "data": _map_scan_row(converted_scan)}
+        else:
+            recent_dup_scan = conn.execute(
+                '''
+                SELECT * FROM scans
+                WHERE patient_id = ?
+                  AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+                  AND COALESCE(scan_date, '') = COALESCE(?, '')
+                  AND created_at >= datetime('now', '-30 seconds')
+                ORDER BY id DESC LIMIT 1
+                ''',
+                (patient_id, scan_type, scan_date),
+            ).fetchone()
+            if recent_dup_scan:
+                conn.rollback()
+                return {"success": True, "data": _map_scan_row(recent_dup_scan)}
+
+        try:
+            cursor.execute('''
+                INSERT INTO scans (
+                    patient_id, patient_display_id, visit_id, scan_type, scan_date, findings, conclusion, status,
+                    abnormal, ambiguity, growthAbnormality, normal, normalVariant, indication, diagnosis,
+                    referralDoctor, primaryConsultant, signedByLeft, signedByRight, typedBy, reviewedBy, icdCode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                patient_id, patient_display_id, visit_id, scan_type, scan_date, findings, conclusion, status,
+                abnormal, ambiguity, growthAbnormality, normal, normalVariant, indication, diagnosis,
+                referralDoctor, primaryConsultant, signedByLeft, signedByRight, typedBy, reviewedBy, icdCode
+            ))
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            if visit_id is not None:
+                existing_for_visit = conn.execute(
+                    '''
+                    SELECT * FROM scans
+                    WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(COALESCE(?, ''))
+                    ORDER BY id DESC LIMIT 1
+                    ''',
+                    (visit_id, scan_type),
+                ).fetchone()
+                if existing_for_visit:
+                    return {"success": True, "data": _map_scan_row(existing_for_visit)}
+            raise
+
+        scan_id = cursor.lastrowid
+        _emit_clinical_study_notifications(
+            conn, patient_id=patient_id, visit_id=visit_id, scan_id=scan_id,
+            scan_type=scan_type, status=status, abnormal=bool(abnormal), is_new=True,
+        )
+        conn.commit()
+        inserted = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+        return {"success": True, "data": _map_scan_row(inserted)}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Unable to create scan: {e}")
+    finally:
+        conn.close()
 
 def _sync_visit_status_for_scan(conn, visit_id, scan_status):
     if not visit_id or not scan_status:
