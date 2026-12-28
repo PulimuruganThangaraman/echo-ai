@@ -662,9 +662,9 @@ export default function Visits() {
       ) || activePatientRecord
 
   const getScanBadgeClass = (scanType) => {
-    if (scanType === 'Adult Echo') return 'bg-sky-50 text-sky-700 border-sky-200'
-    if (scanType === 'Fetal Echo') return 'bg-purple-50 text-purple-700 border-purple-200'
-    return 'bg-amber-50 text-amber-700 border-amber-200'
+    if (scanType === 'Adult Echo') return 'text-sky-700'
+    if (scanType === 'Fetal Echo') return 'text-purple-700'
+    return 'text-amber-700'
   }
 
   // When a patient is selected (e.g. from Patients Directory or search dropdown),
@@ -1609,12 +1609,14 @@ export default function Visits() {
             <tbody className="divide-y divide-slate-100">
               {paginatedVisits.map((visit, index) => {
                 const genderLower = String(visit.patientGender || '').toLowerCase()
-                const genderBadgeClass =
+                const genderTextClass =
                   genderLower === 'female'
-                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    ? 'text-rose-600'
                     : genderLower === 'male'
-                      ? 'bg-sky-50 text-sky-700 border-sky-200'
-                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                      ? 'text-sky-600'
+                      : 'text-slate-600'
+                const genderSymbol =
+                  genderLower === 'female' ? '♀' : genderLower === 'male' ? '♂' : ''
 
                 const isRegistered = Boolean(
                   visit.isRegisteredPatient ?? getPatientRegistrationState(visit.patient, visit).isRegistered
@@ -1686,12 +1688,13 @@ export default function Visits() {
                       {visit.patientName}
                     </td>
 
-                    {/* 4. Gender (Compact gender badge) */}
+                    {/* 4. Gender (Colored text with bold symbol, no background) */}
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${genderBadgeClass}`}
+                        className={`inline-flex items-center gap-1 text-xs font-semibold ${genderTextClass}`}
                       >
-                        {visit.patientGender}
+                        {genderSymbol && <span className="font-bold text-[13px] leading-none" aria-hidden="true">{genderSymbol}</span>}
+                        <span>{visit.patientGender}</span>
                       </span>
                     </td>
 
@@ -1833,11 +1836,11 @@ export default function Visits() {
                             }
                             const badgeClass =
                               statusLower === 'completed' || statusLower === 'scan completed' || statusLower === 'report completed' || statusLower === 'report finalized' || statusLower === 'report dispatch'
-                                ? 'bg-[#e9f3f0] text-[#1f6b58] border-[#cde3db]'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                                ? 'text-[#1f6b58]'
+                                : 'text-slate-700'
                             return (
                               <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}
+                                className={`inline-flex items-center text-[11px] font-semibold ${badgeClass}`}
                               >
                                 {resolvedSyncedStatus}
                               </span>

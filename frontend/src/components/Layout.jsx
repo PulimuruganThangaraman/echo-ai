@@ -163,6 +163,20 @@ function buildBreadcrumbs(pathname, search, reportPatientDisplayId = '') {
 function Layout({ children }) {
   const location = useLocation()
   const [reportPatientDisplayId, setReportPatientDisplayId] = useState('')
+  const [breadcrumbExtra, setBreadcrumbExtra] = useState(null)
+
+  useEffect(() => {
+    const handleBreadcrumbOverride = (e) => {
+      const detail = e?.detail
+      if (detail && detail.label) {
+        setBreadcrumbExtra({ label: String(detail.label) })
+      } else {
+        setBreadcrumbExtra(null)
+      }
+    }
+    window.addEventListener('echoai_breadcrumb_override', handleBreadcrumbOverride)
+    return () => window.removeEventListener('echoai_breadcrumb_override', handleBreadcrumbOverride)
+  }, [])
   const normalizedPath = location.pathname.replace(/\/+$/, '')
   const isHomePage = normalizedPath === '/home'
   const isAppointmentPage =
@@ -241,7 +255,10 @@ function Layout({ children }) {
     }
   }, [location.pathname, location.search])
 
-  const breadcrumbs = buildBreadcrumbs(location.pathname, location.search, reportPatientDisplayId)
+  const baseBreadcrumbs = buildBreadcrumbs(location.pathname, location.search, reportPatientDisplayId)
+  const breadcrumbs = breadcrumbExtra?.label
+    ? [...baseBreadcrumbs, { label: breadcrumbExtra.label }]
+    : baseBreadcrumbs
 
   return (
     <div className="flex h-screen overflow-hidden bg-white text-slate-900 font-sans">

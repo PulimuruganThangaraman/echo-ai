@@ -403,6 +403,8 @@ def init_db():
         # Role group that last set priority ('doctor' | 'frontdesk'). Once a
         # doctor sets it, front desk can no longer change it.
         'priority_set_by': 'TEXT',
+        # UTC ISO timestamp recorded when the scan is marked completed.
+        'completed_at': 'TEXT',
     }
     existing_scan_columns = {
         row[1] for row in c.execute('PRAGMA table_info(scans)').fetchall()
@@ -838,7 +840,7 @@ def get_dashboard_stats():
         )
     '''
 
-    total_patients = c.execute('SELECT COUNT(*) FROM patients').fetchone()[0]
+    total_patients = c.execute(f'SELECT COUNT(*) FROM patients p WHERE {_REGISTERED_PATIENT_SQL_FILTER}').fetchone()[0]
     total_scans = c.execute(f'SELECT COUNT(*) FROM scans WHERE {active_scan_filter}').fetchone()[0]
     total_visits = c.execute(f'SELECT COUNT(*) FROM visits WHERE {active_visit_filter}').fetchone()[0]
     adult_echo = c.execute(f'SELECT COUNT(*) FROM scans WHERE scan_type = "Adult Echo" AND {active_scan_filter}').fetchone()[0]
@@ -1433,6 +1435,34 @@ def update_patient(patient_id: int, data: dict, request: Request = None):
 def delete_patient(patient_id: int):
     conn = get_db()
     cursor = conn.cursor()
+    completed_scan = conn.execute(
+        '''
+        SELECT 1 FROM scans
+        WHERE patient_id = ?
+          AND LOWER(COALESCE(status, '')) IN (
+              'completed', 'report completed', 'report finalized', 'report dispatch', 'report dispatched'
+          )
+        LIMIT 1
+        ''',
+        (patient_id,),
+    ).fetchone()
+    completed_report = conn.execute(
+        '''
+        SELECT 1 FROM clinical_reports
+        WHERE patient_id = ?
+          AND LOWER(COALESCE(status, '')) IN (
+              'completed', 'report completed', 'report finalized', 'report dispatch', 'report dispatched'
+          )
+        LIMIT 1
+        ''',
+        (patient_id,),
+    ).fetchone()
+    if completed_scan or completed_report:
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot delete a patient who has a completed or finalized report.",
+        )
     cursor.execute('DELETE FROM visits WHERE patient_id = ?', (patient_id,))
     cursor.execute('DELETE FROM scans WHERE patient_id = ?', (patient_id,))
     cursor.execute('DELETE FROM patients WHERE id = ?', (patient_id,))
@@ -1905,6 +1935,28 @@ def add_visit(patient_id: int, data: dict):
             ).fetchone()
             if recent_dup:
                 return {"success": True, "data": _map_visit_row(recent_dup)}
+
+            # Enforce one active appointment/visit per day per patient
+            visit_day = str(visit_date or '').strip()[:10]
+            if re.match(r'^\d{4}-\d{2}-\d{2}$', visit_day):
+                same_day_existing = conn.execute(
+                    '''
+                    SELECT id, s_no, visit_date FROM visits
+                    WHERE patient_id = ?
+                      AND substr(COALESCE(visit_date, ''), 1, 10) = ?
+                      AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled')
+                      AND id NOT IN (
+                          SELECT source_visit_id FROM visits WHERE source_visit_id IS NOT NULL
+                      )
+                    LIMIT 1
+                    ''',
+                    (patient_id, visit_day),
+                ).fetchone()
+                if same_day_existing:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"This patient already has an appointment/visit scheduled on {visit_day}. Only one appointment per day per patient is allowed."
+                    )
 
         visit_id = None
         for attempt in range(5):
@@ -2645,10 +2697,35 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
 
     current_raw = str(dict(scan).get('status') or '').strip().lower()
     current_norm = status_map.get(current_raw, 'Scan not started')
-    if current_norm != normalized_status or dict(scan).get('status') != normalized_status:
+    completed_stages = {
+        'Scan completed',
+        'Report in progress',
+        'Report completed',
+        'Report finalized',
+        'Report dispatch',
+    }
+    if current_norm in completed_stages and normalized_status in (
+        'Scan not started',
+        'Scan In Progress',
+        'Scan pending',
+    ):
+        conn.close()
+        raise HTTPException(
+            status_code=403,
+            detail="Once a scan is completed, its status cannot be changed back.",
+        )
+
+    existing_completed_at = dict(scan).get('completed_at')
+    completed_at_to_save = existing_completed_at
+    if normalized_status == 'Scan completed' and not existing_completed_at:
+        completed_at_to_save = _utc_now_iso()
+
+    if current_norm != normalized_status or dict(scan).get('status') != normalized_status or (
+        completed_at_to_save and completed_at_to_save != existing_completed_at
+    ):
         conn.execute(
-            'UPDATE scans SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-            (normalized_status, scan_id),
+            'UPDATE scans SET status = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            (normalized_status, completed_at_to_save, scan_id),
         )
         _sync_visit_status_for_scan(conn, dict(scan).get('visit_id'), normalized_status)
         _emit_clinical_study_notifications(
@@ -3780,12 +3857,6 @@ def get_report_images(
     visit_id: Optional[str] = Query(None),
 ):
     _require_clinical_media_role(request)
-    if visit_id:
-        check_conn = get_db()
-        is_locked = _is_visit_report_finalized(check_conn, visit_id)
-        check_conn.close()
-        if is_locked:
-            raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
     pid = str(patient_id or '').strip()
     if not pid:
         return {"success": True, "data": []}
@@ -3809,12 +3880,6 @@ def get_report_images(
 @app.delete('/api/report-images/{image_id}')
 def delete_report_image(image_id: int, request: Request):
     _require_clinical_media_role(request)
-    if visit_id:
-        check_conn = get_db()
-        is_locked = _is_visit_report_finalized(check_conn, visit_id)
-        check_conn.close()
-        if is_locked:
-            raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
     conn = get_db()
     _ensure_media_records_table(conn)
     row = conn.execute('SELECT * FROM media_records WHERE id = ?', (image_id,)).fetchone()

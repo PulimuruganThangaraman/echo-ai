@@ -141,6 +141,24 @@ export default function Patients() {
     return map
   }, [scans])
 
+  const completedPatientIds = useMemo(() => {
+    const completedSet = new Set([
+      'completed',
+      'report completed',
+      'report finalized',
+      'report dispatch',
+      'report dispatched',
+    ])
+    const ids = new Set()
+    scans.forEach((scan) => {
+      const st = String(scan?.status || '').trim().toLowerCase()
+      if (!completedSet.has(st)) return
+      if (scan.patient_id !== undefined && scan.patient_id !== null) ids.add(String(scan.patient_id))
+      if (scan.patient_display_id) ids.add(String(scan.patient_display_id))
+    })
+    return ids
+  }, [scans])
+
   const disciplineOptions = useMemo(() => {
     const found = new Set(standardDisciplines)
     scans.forEach((scan) => {
@@ -323,11 +341,17 @@ export default function Patients() {
                     </td>
 
                     {/* Gender */}
-                    <td className="py-3.5 px-4 whitespace-nowrap font-medium text-slate-600">
+                    <td className="py-3.5 px-4 whitespace-nowrap font-semibold">
                       {patient.gender === 'F' || String(patient.gender).toLowerCase().startsWith('f') ? (
-                        <span className="text-pink-600">Female</span>
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600">
+                          <span className="font-bold text-[13px] leading-none" aria-hidden="true">♀</span>
+                          <span>Female</span>
+                        </span>
                       ) : (
-                        <span className="text-blue-600">Male</span>
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600">
+                          <span className="font-bold text-[13px] leading-none" aria-hidden="true">♂</span>
+                          <span>Male</span>
+                        </span>
                       )}
                     </td>
 
@@ -368,7 +392,9 @@ export default function Patients() {
                         >
                           <Edit className="h-3.5 w-3.5" />
                         </button>
-                        {!currentUser.isFrontDesk && (
+                        {!currentUser.isFrontDesk &&
+                          !completedPatientIds.has(String(patient.id)) &&
+                          !completedPatientIds.has(String(patient.patient_id)) && (
                           <button
                             type="button"
                             onClick={() => handleDelete(patient.id)}

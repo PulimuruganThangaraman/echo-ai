@@ -1250,6 +1250,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             <Field
               label="Report title *"
               value={data.reportTitle}
+              disabled={isFinalized}
               onChange={(value) => {
                 setData((prev) => ({ ...prev, reportTitle: value }))
                 if (value?.trim()) setErrors((prev) => ({ ...prev, reportTitle: '' }))
@@ -1260,6 +1261,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             <Field
               label="Indication *"
               value={data.indication}
+              disabled={isFinalized}
               onChange={(value) => {
                 setData((prev) => ({ ...prev, indication: value }))
                 if (value?.trim()) setErrors((prev) => ({ ...prev, indication: '' }))

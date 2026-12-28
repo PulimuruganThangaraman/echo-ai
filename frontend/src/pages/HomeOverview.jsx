@@ -270,6 +270,8 @@ export default function HomeOverview() {
       now,
     })
     const list = eligible.filter((scan) => {
+      const normalizedStatus = getNormalizedScanStatus(scan, visitMap)
+      if (COMPLETED_STAGE_STATUSES.has(normalizedStatus)) return false
       if (!term) return true
       const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
       const name = formatPatientName(p).toLowerCase()
@@ -583,11 +585,11 @@ export default function HomeOverview() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
+            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Unfinished')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
+                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Unfinished')
               }
             }}
             className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"

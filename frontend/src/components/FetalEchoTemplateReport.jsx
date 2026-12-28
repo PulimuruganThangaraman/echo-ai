@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Printer, Edit, Eye, CheckCircle2, ArrowLeft, ChevronDown } from 'lucide-react'
 import { formatPatientAgeYearsAndMonths } from '../data/locationData'
+import { getCurrentUser } from '../api/authService'
 import {
   ADULT_DISCLAIMER, ADULT_TABS, adultBiometryFields, adultBiometrySections, adultDopplerSites, adultFindingSections, adultMModeFields, adultMModeSections, adultTdiSites,
 } from '../data/adultEchoFields'
@@ -51,7 +52,7 @@ export default function FetalEchoTemplateReport({
   const [zoom, setZoom] = useState(100)
   const [printOptionsOpen, setPrintOptionsOpen] = useState(false)
   const printOptionsRef = useRef(null)
-  const [printSections, setPrintSections] = useState({
+  const defaultPrintSections = {
     gestation: true,
     structural: true,
     biometry: true,
@@ -59,7 +60,23 @@ export default function FetalEchoTemplateReport({
     mMode: true,
     images: true,
     finalImpression: true,
-  })
+  }
+  const [printSections, setPrintSections] = useState(() => ({
+    ...defaultPrintSections,
+    ...(data?.printSections && typeof data.printSections === 'object' ? data.printSections : {}),
+  }))
+
+  useEffect(() => {
+    if (data?.printSections && typeof data.printSections === 'object') {
+      setPrintSections((prev) => ({
+        ...defaultPrintSections,
+        ...prev,
+        ...data.printSections,
+      }))
+    }
+  }, [data?.printSections])
+
+  const isFrontDeskViewer = Boolean(getCurrentUser()?.isFrontDesk)
 
   useEffect(() => {
     if (!printOptionsOpen) return
@@ -100,7 +117,14 @@ export default function FetalEchoTemplateReport({
       ]
 
   const togglePrintSection = (key) => {
-    setPrintSections((prev) => ({ ...prev, [key]: !prev[key] }))
+    if (isFrontDeskViewer) return
+    setPrintSections((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      if (typeof setData === 'function') {
+        setData((d) => ({ ...d, printSections: next }))
+      }
+      return next
+    })
   }
 
   const renderSectionEditIcon = (tab, label) => {
@@ -1593,6 +1617,7 @@ export default function FetalEchoTemplateReport({
         <div className="flex flex-wrap lg:flex-nowrap items-end justify-end gap-3">
           {footerTopRow}
 
+          {!isFrontDeskViewer && (
           <div className="relative shrink-0" ref={printOptionsRef}>
             <button
               type="button"
@@ -1634,6 +1659,7 @@ export default function FetalEchoTemplateReport({
               </div>
             )}
           </div>
+          )}
 
           <button
             type="button"

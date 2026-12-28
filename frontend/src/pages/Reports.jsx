@@ -107,13 +107,29 @@ export default function Reports() {
 
   const normalizeReportStatus = (rawStatus) => {
     const norm = String(rawStatus || '').trim().toLowerCase()
-    if (norm === 'completed') return 'Completed'
-    if (norm === 'pending sign-off' || norm === 'pending signoff' || norm === 'pending') {
-      return 'Pending Sign-off'
+    if (norm === 'report dispatch' || norm === 'report dispatched') return 'Report dispatch'
+    if (norm === 'report finalized') return 'Report finalized'
+    if (norm === 'report completed' || norm === 'completed') return 'Report completed'
+    if (
+      norm === 'pending sign-off' ||
+      norm === 'pending signoff' ||
+      norm === 'waiting for doctor sign' ||
+      norm === 'waiting for signature' ||
+      norm === 'pending'
+    ) {
+      return 'Waiting for Doctor Sign'
     }
-    if (norm === 'in progress' || norm === 'in-progress') return 'In Progress'
+    if (norm === 'report in progress') return 'Report in progress'
+    if (norm === 'in progress' || norm === 'in-progress') return 'Report in progress'
+    if (norm === 'scan completed') return 'Scan completed'
+    if (norm === 'scan pending') return 'Scan pending'
+    if (norm === 'scan in progress') return 'Scan In Progress'
+    if (norm === 'scan not started' || norm === 'not started' || norm === 'scheduled') return 'Scan not started'
     return 'Draft'
   }
+
+  const isReportPrintableStatus = (status) =>
+    status === 'Report completed' || status === 'Report finalized' || status === 'Report dispatch'
 
   const getEffectiveReportStatus = (scan) => {
     const matchedReport = getMatchedClinicalReport(scan)
@@ -151,9 +167,14 @@ export default function Reports() {
       const query = searchQuery.toLowerCase()
       const matchesSearch = !query || name.includes(query) || pid.includes(query)
       const matchesType = selectedScanType === 'All' || scan.scan_type === selectedScanType
+      const rowStatus = getEffectiveReportStatus(scan)
       const matchesStatus =
         selectedStatus === 'All' ||
-        getEffectiveReportStatus(scan) === selectedStatus
+        (selectedStatus === 'Unfinished'
+          ? !isReportPrintableStatus(rowStatus)
+          : selectedStatus === 'Pending'
+            ? rowStatus === 'Waiting for Doctor Sign'
+            : rowStatus === selectedStatus)
       return matchesSearch && matchesType && matchesStatus
     })
   }, [scans, patientMap, searchQuery, selectedScanType, selectedStatus])
@@ -220,7 +241,7 @@ export default function Reports() {
   }
 
   const openFrontDeskPrintPreview = async (scan) => {
-    if (getEffectiveReportStatus(scan) !== 'Completed') return
+    if (!isReportPrintableStatus(getEffectiveReportStatus(scan))) return
     const studyType = resolveStudyType(scan)
     if (!studyType) {
       setNavigationError(
@@ -285,6 +306,27 @@ export default function Reports() {
     }
   }
 
+  useEffect(() => {
+    if (printPreviewState) {
+      const p = printPreviewState.patient || {}
+      const label =
+        [p.salutation, p.first_name, p.middle_name, p.last_name].filter(Boolean).join(' ').trim() ||
+        p.patient_id ||
+        printPreviewState.scanType ||
+        'Report Preview'
+      window.dispatchEvent(
+        new CustomEvent('echoai_breadcrumb_override', {
+          detail: { label },
+        })
+      )
+    } else {
+      window.dispatchEvent(new CustomEvent('echoai_breadcrumb_override', { detail: null }))
+    }
+    return () => {
+      window.dispatchEvent(new CustomEvent('echoai_breadcrumb_override', { detail: null }))
+    }
+  }, [printPreviewState])
+
   if (printPreviewState) {
     return (
       <div className="w-full space-y-4 print:space-y-0">
@@ -342,13 +384,7 @@ export default function Reports() {
     <div className="w-full space-y-5">
       {/* Header section */}
       <div>
-        {/* <div className="flex items-center gap-2 text-teal-700 font-semibold text-xs uppercase tracking-wider">
-          <FileText className="w-4 h-4" /> Clinical Reports Hub
-        </div> */}
         <h1 className="mt-1 text-2xl font-bold text-slate-900">Echocardiography Reports</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Access, draft, review, and print Adult, Pediatric, and Fetal Echo reports.
-        </p>
       </div>
 
       {navigationError && (
@@ -383,15 +419,19 @@ export default function Reports() {
           </CustomSelect>
 
           <CustomSelect
-            className="h-9 min-w-[165px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+            className="h-9 min-w-[185px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
           >
             <option value="All">All Statuses</option>
+            <option value="Unfinished">Unfinished (In Progress / Scan Completed)</option>
+            <option value="Scan completed">Scan completed</option>
+            <option value="Report in progress">Report in progress</option>
+            <option value="Waiting for Doctor Sign">Waiting for Doctor Sign</option>
+            <option value="Report completed">Report completed</option>
+            <option value="Report finalized">Report finalized</option>
+            <option value="Report dispatch">Report dispatch</option>
             <option value="Draft">Draft</option>
-            <option value="In Progress">In Progress</option>
-            <option value="Pending Sign-off">Pending Sign-off</option>
-            <option value="Completed">Completed</option>
           </CustomSelect>
         </div>
       </div>
@@ -417,9 +457,10 @@ export default function Reports() {
                 const serialNumber = startIndex + index + 1
                 const name = `${p.salutation || ''} ${p.first_name || ''} ${p.last_name || ''}`.trim() || p.patient_id || 'Unknown'
                 const effectiveStatus = getEffectiveReportStatus(report)
-                const isComplete = effectiveStatus === 'Completed'
-                const isPendingSignOff = effectiveStatus === 'Pending Sign-off'
-                const isInProgress = effectiveStatus === 'In Progress'
+                const isComplete = isReportPrintableStatus(effectiveStatus)
+                const isPendingSignOff = effectiveStatus === 'Waiting for Doctor Sign'
+                const isInProgress = effectiveStatus === 'Report in progress' || effectiveStatus === 'Scan In Progress'
+                const isScanCompleted = effectiveStatus === 'Scan completed'
                 const dateStr = report.created_at ? new Date(report.created_at).toLocaleDateString() : '—'
 
                 return (
@@ -438,25 +479,27 @@ export default function Reports() {
                       <div className="text-xs text-slate-500">{resolvePatientDisplayId(p, report)}</div>
                     </td>
                     <td className="px-4 py-3.5">
-                      <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold border ${
+                      <span className={`inline-flex items-center text-xs font-bold ${
                         report.scan_type === 'Fetal Echo'
-                          ? 'bg-teal-50 text-teal-700 border-teal-200'
+                          ? 'text-teal-700'
                           : report.scan_type === 'Pediatric Echo'
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : 'bg-purple-50 text-purple-700 border-purple-200'
+                          ? 'text-blue-700'
+                          : 'text-purple-700'
                       }`}>
                         {report.scan_type || 'Echo Report'}
                       </span>
                     </td>
                     <td className="px-4 py-3.5">
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
+                      <span className={`inline-flex items-center text-xs font-semibold whitespace-nowrap ${
                         isComplete
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          ? 'text-emerald-700'
                           : isPendingSignOff
-                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          ? 'text-indigo-700'
+                          : isScanCompleted
+                          ? 'text-teal-700'
                           : isInProgress
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                          ? 'text-amber-700'
+                          : 'text-slate-600'
                       }`}>
                         {effectiveStatus}
                       </span>
@@ -468,20 +511,27 @@ export default function Reports() {
                     <td className="px-4 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
                         {isFrontDesk ? (
-                          isComplete ? (
-                            <button
-                              type="button"
-                              disabled={loadingPrintPreview}
-                              onClick={() => openFrontDeskPrintPreview(report)}
-                              title="Open print preview"
-                              className="inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer disabled:opacity-60"
-                            >
-                              <Printer className="h-3.5 w-3.5" />
-                              <span>Print</span>
-                            </button>
-                          ) : (
-                            <span className="text-xs text-slate-400 select-none">—</span>
-                          )
+                          <button
+                            type="button"
+                            disabled={!isComplete || loadingPrintPreview}
+                            onClick={() => {
+                              if (!isComplete) return
+                              openFrontDeskPrintPreview(report)
+                            }}
+                            title={
+                              isComplete
+                                ? 'Open print preview'
+                                : `Print available after report completion (Current: ${effectiveStatus})`
+                            }
+                            className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                              isComplete
+                                ? 'text-white bg-[#0b7a53] hover:bg-[#096444] cursor-pointer disabled:opacity-60'
+                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-70'
+                            }`}
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>Print</span>
+                          </button>
                         ) : (
                           <button
                             type="button"
@@ -495,13 +545,14 @@ export default function Reports() {
                                 ? 'Open report preview to print'
                                 : 'Mark Complete in Final Impression to enable printing'
                             }
-                            className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                            className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                               isCompleteChecked
-                                ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer'
-                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-60'
+                                ? 'text-white bg-[#0b7a53] hover:bg-[#096444] cursor-pointer'
+                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-70'
                             }`}
                           >
-                            Print
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>Print</span>
                           </button>
                         )}
                       </div>

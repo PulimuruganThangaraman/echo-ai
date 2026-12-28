@@ -29,6 +29,7 @@ import { formatISTDate, formatISTTime, parseTimestamp } from '../utils/dateTime'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import {
   getScanStatusOptionsForUser,
+  COMPLETED_STAGE_STATUSES,
   getNormalizedScanStatus,
   getScanStatusMeta,
   getScanPriority,
@@ -115,14 +116,14 @@ export default function Dashboard() {
   const navigate = useNavigate()
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
   const [stats, setStats] = useState({
-    total_patients: 101,
-    total_scans: 137,
-    total_visits: 142,
+    total_patients: 0,
+    total_scans: 0,
+    total_visits: 0,
     todays_visits: 0,
-    upcoming_visits: 22,
-    adult_echo: 81,
-    fetal_echo: 26,
-    pediatric_echo: 30,
+    upcoming_visits: 0,
+    adult_echo: 0,
+    fetal_echo: 0,
+    pediatric_echo: 0,
   })
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -242,6 +243,7 @@ export default function Dashboard() {
               priority_set_by: scan.priority_set_by,
               abnormal: scan.abnormal,
               status: scan.status,
+              completed_at: scan.completed_at || '',
             }
           })
 
@@ -329,7 +331,13 @@ export default function Dashboard() {
     )
 
     try {
-      await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
+      const res = await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
+      const updatedCompletedAt = res?.data?.completed_at || (targetStatus === 'Scan completed' ? new Date().toISOString() : scan.completed_at)
+      if (updatedCompletedAt) {
+        setRecentScans((list) =>
+          list.map((s) => (String(s.id) === String(scan.id) ? { ...s, completed_at: updatedCompletedAt } : s))
+        )
+      }
       showStatusToast('success', `Scan marked as ${targetStatus}.`)
     } catch (err) {
       setRecentScans((list) =>
@@ -347,31 +355,31 @@ export default function Dashboard() {
     {
       title: 'Total Patients',
       value: stats.total_patients,
-      change: '↑ 12 this week',
-      isPositive: true,
+      change: 'Registered patients',
+      isPositive: false,
       icon: Users,
       link: '/patients',
     },
     {
       title: 'Total Scans',
       value: stats.total_scans,
-      change: '↑ 18 this week',
-      isPositive: true,
+      change: 'Active echo scans',
+      isPositive: false,
       icon: Activity,
       link: '/visits?filter=scans',
     },
     {
       title: 'Total Visits',
       value: stats.total_visits,
-      change: '↑ 14 this week',
-      isPositive: true,
+      change: 'All active visits',
+      isPositive: false,
       icon: CalendarCheck,
       link: '/visits?filter=all',
     },
     {
       title: "Today's Visits",
       value: stats.todays_visits,
-      change: 'Same as yesterday',
+      change: 'Scheduled today',
       isPositive: false,
       icon: Clock,
       link: '/visits?filter=today',
@@ -387,24 +395,24 @@ export default function Dashboard() {
     {
       title: 'Adult Echo',
       value: stats.adult_echo,
-      change: '↑ 10 this week',
-      isPositive: true,
+      change: 'Adult studies',
+      isPositive: false,
       icon: Heart,
       link: '/visits?filter=Adult Echo',
     },
     {
       title: 'Fetal Echo',
       value: stats.fetal_echo,
-      change: '↑ 4 this week',
-      isPositive: true,
+      change: 'Fetal studies',
+      isPositive: false,
       icon: Baby,
       link: '/visits?filter=Fetal Echo',
     },
     {
       title: 'Pediatric Echo',
       value: stats.pediatric_echo,
-      change: '↑ 6 this week',
-      isPositive: true,
+      change: 'Pediatric studies',
+      isPositive: false,
       icon: Smile,
       link: '/visits?filter=Pediatric Echo',
     },
@@ -573,9 +581,6 @@ export default function Dashboard() {
                 {top10Scans.length} Scans
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Latest echo scans with AI analysis, clinical importance and detailed findings
-            </p>
           </div>
 
           {/* Right Side Controls Toolbar */}
@@ -769,7 +774,7 @@ export default function Dashboard() {
                     <div className="flex items-center gap-3">
                       <div
                         aria-hidden="true"
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1e3a8a] text-xs font-bold text-white shadow-2xs"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b7a53] text-xs font-bold text-white shadow-2xs"
                       >
                         {scan.initials}
                       </div>
@@ -784,15 +789,15 @@ export default function Dashboard() {
                     </div>
                   </td>
 
-                  {/* Scan Type Badge */}
+                  {/* Scan Type Text */}
                   <td className="py-3.5 px-4">
                     <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      className={`inline-flex items-center text-[11px] font-bold ${
                         scan.scanType === 'Adult Echo'
-                          ? 'bg-purple-100/70 text-purple-700'
+                          ? 'text-purple-700'
                           : scan.scanType === 'Fetal Echo'
-                          ? 'bg-pink-100/70 text-pink-700'
-                          : 'bg-orange-100/70 text-orange-700'
+                          ? 'text-pink-700'
+                          : 'text-orange-700'
                       }`}
                     >
                       {scan.scanType}
@@ -810,9 +815,9 @@ export default function Dashboard() {
                     {scan.aiSummary}
                   </td>
 
-                  {/* Clinical Importance Pill */}
+                  {/* Clinical Importance Text */}
                   <td className="py-3.5 px-4">
-                    <span className="inline-flex items-center rounded-full bg-emerald-50 px-3 py-0.5 text-[11px] font-semibold text-emerald-600 border border-emerald-200/50">
+                    <span className="inline-flex items-center text-[11px] font-semibold text-emerald-600">
                       {scan.importance}
                     </span>
                   </td>
@@ -838,38 +843,62 @@ export default function Dashboard() {
                     </button>
                   </td>
 
-                  {/* Status Dropdown */}
+                  {/* Status Dropdown (locked once Scan completed) */}
                   <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        if (statusUpdating === scan.id) return
-                        const rect = e.currentTarget.getBoundingClientRect()
-                        const menuHeight = 276
-                        const openUp = rect.bottom + menuHeight > window.innerHeight - 12
-                        const top = openUp
-                          ? Math.max(12, rect.top - menuHeight - 4)
-                          : Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - menuHeight - 12))
-                        setStatusMenuState((prev) =>
-                          prev?.scan?.id === scan.id
-                            ? null
-                            : {
-                              scan,
-                              top,
-                              left: Math.max(12, Math.min(rect.left, window.innerWidth - 208)),
+                    {(() => {
+                      const isStatusLocked = COMPLETED_STAGE_STATUSES.has(scanStatus)
+                      const completedTimeText = scan.completed_at
+                        ? formatISTTime(scan.completed_at).toLowerCase()
+                        : ''
+                      return (
+                        <div className="inline-flex flex-col items-start gap-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (isStatusLocked || statusUpdating === scan.id) return
+                              const rect = e.currentTarget.getBoundingClientRect()
+                              const menuHeight = 276
+                              const openUp = rect.bottom + menuHeight > window.innerHeight - 12
+                              const top = openUp
+                                ? Math.max(12, rect.top - menuHeight - 4)
+                                : Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - menuHeight - 12))
+                              setStatusMenuState((prev) =>
+                                prev?.scan?.id === scan.id
+                                  ? null
+                                  : {
+                                    scan,
+                                    top,
+                                    left: Math.max(12, Math.min(rect.left, window.innerWidth - 208)),
+                                  }
+                              )
+                            }}
+                            disabled={isStatusLocked || statusUpdating === scan.id}
+                            aria-haspopup={isStatusLocked ? undefined : 'listbox'}
+                            aria-expanded={isStatusLocked ? undefined : statusMenuState?.scan?.id === scan.id}
+                            title={
+                              isStatusLocked
+                                ? `Status locked after completion${completedTimeText ? ` (${completedTimeText})` : ''}`
+                                : 'Change scan status'
                             }
-                        )
-                      }}
-                      disabled={statusUpdating === scan.id}
-                      aria-haspopup="listbox"
-                      aria-expanded={statusMenuState?.scan?.id === scan.id}
-                      className={`echo-status-badge echo-status-tone-${statusMeta.tone} inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap`}
-                    >
-                      <StatusIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                    </button>
+                            className={`echo-status-badge echo-status-tone-${statusMeta.tone} inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
+                              isStatusLocked
+                                ? 'cursor-not-allowed opacity-90'
+                                : 'cursor-pointer disabled:cursor-wait disabled:opacity-60'
+                            }`}
+                          >
+                            <StatusIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
+                            {!isStatusLocked && <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />}
+                          </button>
+                          {isStatusLocked && completedTimeText && (
+                            <span className="pl-1 text-[10px] font-medium text-slate-400">
+                              Completed {completedTimeText}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </td>
 
                   {/* Actions: Schedule first, Report second */}
@@ -886,13 +915,32 @@ export default function Dashboard() {
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          navigate(
-                            `${scan.scanRoute}/${scan.id}?patientId=${scan.patientId}&visitId=${scan.visitId || ''}&scatter=true`
-                          )
-                        }
+                        onClick={() => {
+                          if (currentUser?.isFrontDesk) {
+                            navigate('/reports')
+                            return
+                          }
+                          const normalized = getNormalizedScanStatus(scan)
+                          const query = new URLSearchParams({
+                            patient: String(scan.patientId || ''),
+                            visit: String(scan.visitId || ''),
+                            type: String(scan.scanType || 'Adult Echo'),
+                            from: 'dashboard',
+                          })
+                          if (scan.id) query.set('scanId', String(scan.id))
+                          if (
+                            normalized === 'Report completed' ||
+                            normalized === 'Report finalized' ||
+                            normalized === 'Report dispatch'
+                          ) {
+                            query.set('tab', 'Preview')
+                          } else if (normalized === 'Waiting for Doctor Sign') {
+                            query.set('tab', 'Final Impression')
+                          }
+                          navigate(`/echo-studies?${query.toString()}`)
+                        }}
                         className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 text-[11px] font-semibold text-[#1f6b58] hover:bg-emerald-100/80 transition cursor-pointer whitespace-nowrap"
-                        title="Open Echo Report"
+                        title={currentUser?.isFrontDesk ? 'Open Reports Page' : 'Open Echo Report'}
                       >
                         <FileText className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]" />
                         <span>Report</span>
