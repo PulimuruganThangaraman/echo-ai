@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CustomSelect from '../components/CustomSelect'
 import CustomDatePicker from '../components/CustomDatePicker'
@@ -7,17 +7,16 @@ import {
   Baby,
   Calendar,
   CalendarCheck,
+  CheckCircle2,
   ChevronDown,
   Clock,
   Download,
-  Eye,
   FileText,
   Filter,
   Heart,
   Search,
   Smile,
   Users,
-  UserPlus,
   X,
   ChevronLeft,
   ChevronRight,
@@ -28,6 +27,13 @@ import { getCurrentUser } from '../api/authService'
 import { formatPatientAge } from '../data/locationData'
 import { formatISTDate, formatISTTime, parseTimestamp } from '../utils/dateTime'
 import { resolvePatientDisplayId } from '../utils/patientId'
+import {
+  SCAN_STATUS_OPTIONS,
+  getNormalizedScanStatus,
+  getScanStatusMeta,
+  getScanPriority,
+} from '../utils/scanStatus'
+import { formatApiError } from '../utils/apiError'
 
 const scanRoutes = {
   'Adult Echo': '/adult-echo-report',
@@ -127,6 +133,13 @@ export default function Dashboard() {
   const [isDateMenuOpen, setIsDateMenuOpen] = useState(false)
   const [recentScans, setRecentScans] = useState([])
   const [isLoadingScans, setIsLoadingScans] = useState(true)
+  const [priorityUpdating, setPriorityUpdating] = useState(null)
+  const [statusUpdating, setStatusUpdating] = useState(null)
+  const statusUpdatingRef = useRef(null)
+  const [statusMenuState, setStatusMenuState] = useState(null)
+  const statusMenuRef = useRef(null)
+  const [statusToast, setStatusToast] = useState(null)
+  const toastTimerRef = useRef(null)
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -135,6 +148,34 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!statusMenuState) return
+    const closeMenu = () => setStatusMenuState(null)
+    const handleScroll = (e) => {
+      if (statusMenuRef.current && e?.target instanceof Node && statusMenuRef.current.contains(e.target)) {
+        return
+      }
+      closeMenu()
+    }
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') closeMenu()
+    }
+    document.addEventListener('click', closeMenu)
+    document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('scroll', handleScroll, true)
+    return () => {
+      document.removeEventListener('click', closeMenu)
+      document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
+  }, [statusMenuState])
+
+  const fetchDashboardData = useCallback(() => {
     Promise.all([
       scanService.getDashboardStats(),
       scanService.getScans(),
@@ -157,7 +198,16 @@ export default function Dashboard() {
 
         const patients = asList(patientsResult)
         const patientLookup = buildPatientLookup(patients)
-        const scans = [...asList(scansResult)]
+        const uniqueScansById = new Map()
+        asList(scansResult).forEach((scan) => {
+          if (scan && scan.id !== undefined && scan.id !== null) {
+            const key = String(scan.id)
+            if (!uniqueScansById.has(key)) {
+              uniqueScansById.set(key, scan)
+            }
+          }
+        })
+        const scans = Array.from(uniqueScansById.values())
           .sort((left, right) => {
             const rightDate = new Date(right.scan_date || right.created_at || 0).getTime()
             const leftDate = new Date(left.scan_date || left.created_at || 0).getTime()
@@ -188,7 +238,10 @@ export default function Dashboard() {
               rawDate,
               aiSummary: scan.conclusion || scan.findings || 'No findings recorded.',
               importance: getClinicalImportance(scan),
-              confidence: scan.ai_confidence ?? 92,
+              priority: scan.priority,
+              priority_set_by: scan.priority_set_by,
+              abnormal: scan.abnormal,
+              status: scan.status,
             }
           })
 
@@ -197,6 +250,97 @@ export default function Dashboard() {
       .catch(() => setRecentScans([]))
       .finally(() => setIsLoadingScans(false))
   }, [])
+
+  useEffect(() => {
+    fetchDashboardData()
+    const handleSync = () => fetchDashboardData()
+    window.addEventListener('focus', handleSync)
+    window.addEventListener('echoai_scans_updated', handleSync)
+    window.addEventListener('echoai_visits_updated', handleSync)
+    window.addEventListener('echoai_patients_updated', handleSync)
+    return () => {
+      window.removeEventListener('focus', handleSync)
+      window.removeEventListener('echoai_scans_updated', handleSync)
+      window.removeEventListener('echoai_visits_updated', handleSync)
+      window.removeEventListener('echoai_patients_updated', handleSync)
+    }
+  }, [fetchDashboardData])
+
+  const showStatusToast = useCallback((type, message) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    const safeMessage =
+      typeof message === 'string'
+        ? message
+        : formatApiError(message, 'Could not complete action. Please try again.')
+    setStatusToast({ type, message: safeMessage })
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null)
+    }, 3000)
+  }, [])
+
+  const canChangePriority = (scan) => {
+    if (currentUser?.isFrontDesk) return scan.priority_set_by !== 'doctor'
+    return true
+  }
+
+  const handleTogglePriority = async (scan) => {
+    if (!canChangePriority(scan) || priorityUpdating === scan.id) return
+    const next = getScanPriority(scan).value === 'urgent' ? 'normal' : 'urgent'
+    const setBy = currentUser?.isFrontDesk ? 'frontdesk' : 'doctor'
+    const previous = { priority: scan.priority, priority_set_by: scan.priority_set_by }
+
+    setRecentScans((list) =>
+      list.map((s) => (s.id === scan.id ? { ...s, priority: next, priority_set_by: setBy } : s))
+    )
+    setPriorityUpdating(scan.id)
+    try {
+      const res = await scanService.updateScanPriority(scan.id, next, currentUser?.role)
+      if (res?.data) {
+        setRecentScans((list) =>
+          list.map((s) =>
+            s.id === res.data.id
+              ? { ...s, priority: res.data.priority, priority_set_by: res.data.priority_set_by }
+              : s
+          )
+        )
+      }
+    } catch (err) {
+      setRecentScans((list) =>
+        list.map((s) => (s.id === scan.id ? { ...s, ...previous } : s))
+      )
+      showStatusToast('error', formatApiError(err, 'Could not update priority. Please try again.'))
+    } finally {
+      setPriorityUpdating(null)
+    }
+  }
+
+  const handleSelectScanStatus = async (scan, targetStatus) => {
+    setStatusMenuState(null)
+    if (!scan || statusUpdatingRef.current === scan.id) return
+    const currentStatus = getNormalizedScanStatus(scan)
+    if (currentStatus === targetStatus) return
+
+    statusUpdatingRef.current = scan.id
+    setStatusUpdating(scan.id)
+    const previousStatus = scan.status
+
+    setRecentScans((list) =>
+      list.map((s) => (String(s.id) === String(scan.id) ? { ...s, status: targetStatus } : s))
+    )
+
+    try {
+      await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
+      showStatusToast('success', `Scan marked as ${targetStatus}.`)
+    } catch (err) {
+      setRecentScans((list) =>
+        list.map((s) => (String(s.id) === String(scan.id) ? { ...s, status: previousStatus } : s))
+      )
+      showStatusToast('error', formatApiError(err, 'Could not update scan status. Please try again.'))
+    } finally {
+      statusUpdatingRef.current = null
+      setStatusUpdating(null)
+    }
+  }
 
   // 8 KPI Cards (Design 1 – Clean Cards)
   const statCards = [
@@ -345,17 +489,24 @@ export default function Dashboard() {
 
   // Export Filtered Scans as CSV
   const handleExport = () => {
-    const headers = ['#', 'Patient Name', 'Patient ID', 'Scan Type', 'Date', 'Time', 'AI Findings', 'Importance']
-    const rows = top10Scans.map((s, idx) => [
-      idx + 1,
-      `"${s.patientName}"`,
-      `"${s.patientCode}"`,
-      `"${s.scanType}"`,
-      `"${s.dateTime}"`,
-      `"${s.timeStr}"`,
-      `"${s.aiSummary.replace(/"/g, '""')}"`,
-      `"${s.importance}"`,
-    ])
+    const headers = ['#', 'Patient Name', 'Patient ID', 'Scan Type', 'Date', 'Time', 'AI Findings', 'Importance', 'Priority', 'Status']
+    const rows = top10Scans.map((s, idx) => {
+      const { value: priority, byAi } = getScanPriority(s)
+      const priorityLabel = priority === 'urgent' ? (byAi ? 'Urgent by AI' : 'Urgent') : 'Normal'
+      const statusLabel = getNormalizedScanStatus(s)
+      return [
+        idx + 1,
+        `"${s.patientName}"`,
+        `"${s.patientCode}"`,
+        `"${s.scanType}"`,
+        `"${s.dateTime}"`,
+        `"${s.timeStr}"`,
+        `"${s.aiSummary.replace(/"/g, '""')}"`,
+        `"${s.importance}"`,
+        `"${priorityLabel}"`,
+        `"${statusLabel}"`,
+      ]
+    })
 
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
@@ -577,12 +728,22 @@ export default function Dashboard() {
                 <th className="py-3 px-4">DATE & TIME</th>
                 <th className="py-3 px-4">AI FINDINGS (SUMMARY)</th>
                 <th className="py-3 px-4">CLINICAL IMPORTANCE</th>
-                <th className="py-3 px-4">AI CONFIDENCE</th>
+                <th className="py-3 px-4">PRIORITY</th>
+                <th className="py-3 px-4">STATUS</th>
                 <th className="py-3 px-4 text-center">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
-              {top10Scans.map((scan, idx) => (
+              {top10Scans.map((scan, idx) => {
+                const { value: priority, byAi } = getScanPriority(scan)
+                const isUrgent = priority === 'urgent'
+                const editable = canChangePriority(scan)
+                const lockedTitle = 'Priority set by doctor; front desk cannot change it'
+                const scanStatus = getNormalizedScanStatus(scan)
+                const statusMeta = getScanStatusMeta(scanStatus)
+                const StatusIcon = statusMeta.icon
+
+                return (
                 <tr
                   key={scan.id}
                   onClick={() => {
@@ -656,52 +817,95 @@ export default function Dashboard() {
                     </span>
                   </td>
 
-                  {/* AI Confidence */}
-                  <td className="py-3.5 px-4 text-slate-400 font-medium">
-                    {scan.confidence}% (Estimated)
+                  {/* Priority */}
+                  <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePriority(scan)}
+                      disabled={!editable || priorityUpdating === scan.id}
+                      title={editable ? `Click to mark as ${isUrgent ? 'Normal' : 'Urgent'}` : lockedTitle}
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs transition whitespace-nowrap ${isUrgent
+                        ? 'border-rose-200/70 bg-rose-50 font-semibold text-rose-700'
+                        : 'border-transparent bg-slate-100 font-medium text-slate-600'
+                        } ${editable
+                          ? isUrgent
+                            ? 'cursor-pointer hover:bg-rose-100'
+                            : 'cursor-pointer hover:bg-slate-200'
+                          : 'cursor-not-allowed opacity-70'
+                        }`}
+                    >
+                      {isUrgent ? (byAi ? 'Urgent by AI' : 'Urgent') : 'Normal'}
+                    </button>
                   </td>
 
-                  {/* Action Icon Buttons */}
+                  {/* Status Dropdown */}
+                  <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (statusUpdating === scan.id) return
+                        const rect = e.currentTarget.getBoundingClientRect()
+                        const menuHeight = 276
+                        const openUp = rect.bottom + menuHeight > window.innerHeight - 12
+                        const top = openUp
+                          ? Math.max(12, rect.top - menuHeight - 4)
+                          : Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - menuHeight - 12))
+                        setStatusMenuState((prev) =>
+                          prev?.scan?.id === scan.id
+                            ? null
+                            : {
+                              scan,
+                              top,
+                              left: Math.max(12, Math.min(rect.left, window.innerWidth - 208)),
+                            }
+                        )
+                      }}
+                      disabled={statusUpdating === scan.id}
+                      aria-haspopup="listbox"
+                      aria-expanded={statusMenuState?.scan?.id === scan.id}
+                      className={`echo-status-badge echo-status-tone-${statusMeta.tone} inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap`}
+                    >
+                      <StatusIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    </button>
+                  </td>
+
+                  {/* Actions: Schedule first, Report second */}
                   <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-center gap-1.5">
-                      {currentUser.isFrontDesk ? (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/visits?patient=${scan.patientId}`)}
-                          className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-teal-800 hover:bg-teal-100 flex items-center gap-1 text-[11px] font-semibold transition cursor-pointer"
-                          title="Schedule / View Appointments"
-                        >
-                          <Calendar className="h-3.5 w-3.5 text-teal-600" />
-                          <span>Schedule</span>
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => navigate(`${scan.scanRoute}/${scan.id}?patientId=${scan.patientId}`)}
-                            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
-                            title="View Echo Report"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/visits?patient=${scan.patientId}`)}
-                            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
-                            title="View Patient Details"
-                          >
-                            <FileText className="h-4 w-4" />
-                          </button>
-                        </>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/visits?patient=${scan.patientId}`)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 text-[11px] font-semibold text-[#1f6b58] hover:bg-emerald-100/80 transition cursor-pointer whitespace-nowrap"
+                        title="Schedule / View Appointments"
+                      >
+                        <Calendar className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]" />
+                        <span>Schedule</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `${scan.scanRoute}/${scan.id}?patientId=${scan.patientId}&visitId=${scan.visitId || ''}&scatter=true`
+                          )
+                        }
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 text-[11px] font-semibold text-[#1f6b58] hover:bg-emerald-100/80 transition cursor-pointer whitespace-nowrap"
+                        title="Open Echo Report"
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]" />
+                        <span>Report</span>
+                      </button>
                     </div>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
 
               {!isLoadingScans && top10Scans.length === 0 && (
                 <tr>
-                  <td colSpan="8" className="px-4 py-10 text-center text-xs text-slate-500">
+                  <td colSpan="9" className="px-4 py-10 text-center text-xs text-slate-500">
                     No scans match the selected filters.
                   </td>
                 </tr>
@@ -742,6 +946,55 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {statusMenuState && statusMenuState.scan && (() => {
+        const menuScan = statusMenuState.scan
+        const currentMenuStatus = getNormalizedScanStatus(menuScan)
+        return (
+          <div
+            ref={statusMenuRef}
+            role="listbox"
+            aria-label="Change scan status"
+            style={{ top: `${statusMenuState.top}px`, left: `${statusMenuState.left}px` }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 w-48 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
+          >
+            {SCAN_STATUS_OPTIONS.map((opt) => {
+              const Icon = opt.icon
+              const isSelected = currentMenuStatus === opt.value
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectScanStatus(menuScan, opt.value)}
+                  className={`echo-status-option echo-status-tone-${opt.tone} ${isSelected ? 'is-selected font-semibold' : 'font-medium'} flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left cursor-pointer`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )
+      })()}
+
+      {statusToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg transition ${statusToast.type === 'error'
+            ? 'border-red-200 bg-red-50 text-red-700'
+            : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+        >
+          {statusToast.type !== 'error' && (
+            <CheckCircle2 className="h-4 w-4 fill-emerald-600 text-white shrink-0" />
+          )}
+          <span>{statusToast.message}</span>
+        </div>
+      )}
     </div>
   )
 }

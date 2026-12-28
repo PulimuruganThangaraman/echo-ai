@@ -47,6 +47,7 @@ import { referralDoctorService } from '../api/referralDoctorService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
+import { getNormalizedScanStatus } from '../utils/scanStatus'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import PatientDetailsModal from '../components/PatientDetailsModal'
 import BookAppointmentModal from '../components/BookAppointmentModal'
@@ -262,14 +263,24 @@ export default function Visits() {
   }, [loadReferralDoctors])
 
   const convertedVisitStatusBySourceId = useMemo(() => {
+    const scansByVisitId = new Map()
+    allClinicScans.forEach((s) => {
+      if (s.visit_id !== undefined && s.visit_id !== null) {
+        const k = String(s.visit_id)
+        if (!scansByVisitId.has(k)) scansByVisitId.set(k, [])
+        scansByVisitId.get(k).push(s)
+      }
+    })
     const map = new Map()
     allVisits.forEach((v) => {
       if (v.source_visit_id !== null && v.source_visit_id !== undefined && v.source_visit_id !== '') {
-        map.set(String(v.source_visit_id), v.appointment_status || 'Not Started')
+        const linkedScans = scansByVisitId.get(String(v.id)) || []
+        const scanStatus = linkedScans.length > 0 ? getNormalizedScanStatus(linkedScans[0]) : ''
+        map.set(String(v.source_visit_id), scanStatus || v.appointment_status || 'Not Started')
       }
     })
     return map
-  }, [allVisits])
+  }, [allVisits, allClinicScans])
 
   // Map visit count for every patient across the entire system
   const visitCountsByPatient = useMemo(() => {
@@ -766,15 +777,51 @@ export default function Visits() {
 
     const scansByVisitId = new Map()
     allClinicScans.forEach((s) => {
-      if (s.visit_id) scansByVisitId.set(String(s.visit_id), s)
+      if (s.visit_id !== undefined && s.visit_id !== null) {
+        const k = String(s.visit_id)
+        if (!scansByVisitId.has(k)) scansByVisitId.set(k, [])
+        scansByVisitId.get(k).push(s)
+      }
+    })
+
+    const convertedVisitBySourceId = new Map()
+    allVisits.forEach((av) => {
+      if (av.source_visit_id !== null && av.source_visit_id !== undefined && av.source_visit_id !== '') {
+        convertedVisitBySourceId.set(String(av.source_visit_id), av)
+      }
     })
 
     return sourceVisits.map((v) => {
       const p = patientMap.get(String(v.patient_id))
       const dateInfo = parseVisitDate(v.visit_date)
-      const matchedScan = scansByVisitId.get(String(v.id))
+      const convertedVisit = convertedVisitBySourceId.get(String(v.id))
+      const ownScans = scansByVisitId.get(String(v.id)) || []
+      const effectiveScans =
+        ownScans.length > 0
+          ? ownScans
+          : (convertedVisit ? scansByVisitId.get(String(convertedVisit.id)) || [] : [])
+      const matchedScan = effectiveScans[0] || null
 
-      let rawScanType = matchedScan?.scan_type || v.scan_type || ''
+      // Combine all selected scan/appointment types without discarding secondary selections
+      const typeSet = new Set()
+      const addTypeTokens = (raw) => {
+        String(raw || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .forEach((t) => {
+            if (t.toLowerCase() === 'consultation') typeSet.add('Doctor Consultation')
+            else typeSet.add(t)
+          })
+      }
+      addTypeTokens(v.scan_type)
+      addTypeTokens(v.visit_type)
+      effectiveScans.forEach((s) => addTypeTokens(s.scan_type))
+      if (String(v.appointment_type || '').trim().toLowerCase() === 'both') {
+        typeSet.add('Doctor Consultation')
+      }
+
+      let rawScanType = Array.from(typeSet).join(' / ')
       if (!rawScanType && !v.isPatientOnly) {
         const vt = (v.visit_type || '').toLowerCase()
         if (vt.includes('fetal')) rawScanType = 'Fetal Echo'
@@ -787,15 +834,19 @@ export default function Visits() {
 
       const isConsultation =
         !v.isPatientOnly &&
-        (String(v.visit_type || '').toLowerCase() === 'consultation' ||
+        typeSet.size <= 1 &&
+        (typeSet.has('Doctor Consultation') ||
+          String(v.visit_type || '').toLowerCase() === 'consultation' ||
           String(v.visit_type || '').toLowerCase().includes('consult')) &&
-        !matchedScan
+        effectiveScans.length === 0
 
       const scanType = v.isPatientOnly
         ? 'Not Scheduled'
         : isConsultation
           ? 'Doctor Consultation'
           : rawScanType
+
+      const matchedScanStatus = matchedScan ? getNormalizedScanStatus(matchedScan) : ''
 
       const patientName = p
         ? `${p.salutation || ''} ${p.first_name || ''} ${p.last_name || ''}`.trim()
@@ -834,10 +885,13 @@ export default function Visits() {
         registrationDateText: formatISTDateTime(regRaw),
         scanType,
         isConsultation,
+        matchedScan,
+        matchedScanStatus,
+        scanId: matchedScan?.id || null,
         dateInfo,
       }
     })
-  }, [sourceVisits, patients, patient, allClinicScans])
+  }, [sourceVisits, patients, patient, allClinicScans, allVisits])
 
   const filterCounts = useMemo(() => {
     let today = 0
@@ -987,9 +1041,13 @@ export default function Visits() {
       )
     }
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+      <span
+        title={scanType || 'Echo Scan'}
+        aria-label={scanType || 'Echo Scan'}
+        className="inline-flex max-w-[190px] items-center gap-1.5 text-xs font-semibold text-slate-700"
+      >
         {withIcon && <Activity className="h-3.5 w-3.5 text-slate-600 shrink-0" />}
-        <span>{scanType || 'Echo Scan'}</span>
+        <span className="truncate">{scanType || 'Echo Scan'}</span>
       </span>
     )
   }
@@ -1596,11 +1654,7 @@ export default function Visits() {
                         ? (visit.isPatientOnly
                             ? 'N/A'
                             : (visit.visit_number ?? Math.max(1, filteredVisits.length - ((currentPage - 1) * pageSize + index))))
-                        : activeFilter.toLowerCase().trim() === 'today'
-                          ? (currentPage - 1) * pageSize + index + 1
-                          : visit.isPatientOnly
-                            ? 'N/A'
-                            : (visit.s_no ?? visit.id)}
+                        : (currentPage - 1) * pageSize + index + 1}
                     </td>
 
                     {/* 2. ID (Actual unique Patient ID) */}
@@ -1688,15 +1742,18 @@ export default function Visits() {
                       >
                         {(() => {
                           const rawStatus = String(visit.appointment_status || '').trim()
-                          const normalizedStatus =
-                            !rawStatus || rawStatus.toLowerCase() === 'scheduled'
-                              ? 'Not Started'
-                              : rawStatus
+                          const isCancelledOrDraft = ['cancelled', 'canceled', 'draft'].includes(rawStatus.toLowerCase())
+                          const normalizedStatus = isCancelledOrDraft
+                            ? rawStatus
+                            : (visit.matchedScanStatus ||
+                              (!rawStatus || rawStatus.toLowerCase() === 'scheduled'
+                                ? 'Not Started'
+                                : rawStatus))
                           const lower = normalizedStatus.toLowerCase()
                           const badgeClass =
-                            lower === 'completed'
+                            ['completed', 'scan completed', 'report completed', 'report finalized', 'report dispatch'].includes(lower)
                               ? 'bg-[#e9f3f0] text-[#1f6b58] border-[#cde3db]'
-                              : lower === 'cancelled'
+                              : lower === 'cancelled' || lower === 'canceled'
                                 ? 'bg-red-50 text-red-700 border-red-200'
                                 : 'bg-slate-100 text-slate-700 border-slate-200'
                           return (
@@ -1738,10 +1795,11 @@ export default function Visits() {
                           const linkedStatus = convertedVisitStatusBySourceId.get(String(visit.id))
                           const ownStatus = String(visit.appointment_status || '').trim()
                           const ownLower = ownStatus.toLowerCase()
+                          const scanStatus = visit.matchedScanStatus || ''
                           const resolvedSyncedStatus =
                             linkedStatus ||
                             (ownStatus && !['scheduled', 'draft', 'cancelled', 'canceled'].includes(ownLower)
-                              ? ownStatus
+                              ? (scanStatus || ownStatus)
                               : '')
 
                           if (resolvedSyncedStatus) {

@@ -27,12 +27,18 @@ export const scanService = {
   createScan: async (scanData) => {
     const response = await api.post('/scans', scanData);
     invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+    }
     return response.data;
   },
 
   updateScan: async (id, scanData) => {
     const response = await api.put(`/scans/${id}`, scanData);
     invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+    }
     return response.data;
   },
 
@@ -81,6 +87,9 @@ export const scanService = {
     deleteScan: async (id) => {
     const response = await api.delete(`/scans/${id}`);
     invalidateDashboardStats();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+    }
     return response.data;
   },
 

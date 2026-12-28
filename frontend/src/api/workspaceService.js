@@ -15,9 +15,30 @@ export const workspaceService = {
 
   getReports: async (params = {}) => (await api.get('/clinical-reports', { params })).data,
   getReport: async (id) => (await api.get(`/clinical-reports/${id}`)).data,
-  createReport: async (data) => (await api.post('/clinical-reports', data)).data,
-  updateReport: async (id, data) => (await api.put(`/clinical-reports/${id}`, data)).data,
-  deleteReport: async (id) => (await api.delete(`/clinical-reports/${id}`)).data,
+  createReport: async (data) => {
+    const res = (await api.post('/clinical-reports', data)).data
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_reports_updated'))
+      window.dispatchEvent(new Event('echoai_scans_updated'))
+    }
+    return res
+  },
+  updateReport: async (id, data) => {
+    const res = (await api.put(`/clinical-reports/${id}`, data)).data
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_reports_updated'))
+      window.dispatchEvent(new Event('echoai_scans_updated'))
+    }
+    return res
+  },
+  deleteReport: async (id) => {
+    const res = (await api.delete(`/clinical-reports/${id}`)).data
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_reports_updated'))
+      window.dispatchEvent(new Event('echoai_scans_updated'))
+    }
+    return res
+  },
 
   getTemplates: async () => (await api.get('/report-templates')).data,
   createTemplate: async (data) => (await api.post('/report-templates', data)).data,
