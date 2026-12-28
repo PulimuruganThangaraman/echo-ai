@@ -841,8 +841,14 @@ def get_dashboard_stats():
     pediatric_echo = c.execute('SELECT COUNT(*) FROM scans WHERE scan_type = "Pediatric Echo"').fetchone()[0]
     
     today_str = date.today().isoformat()
-    todays_visits = c.execute('SELECT COUNT(*) FROM visits WHERE visit_date LIKE ?', (f"{today_str}%",)).fetchone()[0]
-    upcoming_visits = c.execute('SELECT COUNT(*) FROM visits WHERE date(visit_date) > date("now")', ()).fetchone()[0]
+    todays_visits = c.execute(
+        "SELECT COUNT(*) FROM visits WHERE visit_date LIKE ? AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled', 'draft')",
+        (f"{today_str}%",),
+    ).fetchone()[0]
+    upcoming_visits = c.execute(
+        "SELECT COUNT(*) FROM visits WHERE date(visit_date) > date('now') AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled', 'draft')",
+        (),
+    ).fetchone()[0]
     
     conn.close()
     
@@ -2024,16 +2030,15 @@ def cancel_visit(visit_id: int):
         (visit_id,),
     )
     patient_id = existing['patient_id']
-    if appointment_status is not None:
-        if existing_visit and existing_visit['source_visit_id']:
-            cursor.execute(
-                'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-                (appointment_status, existing_visit['source_visit_id']),
-            )
-        cursor.execute(
-            'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?',
-            (appointment_status, visit_id),
+    if existing['source_visit_id']:
+        conn.execute(
+            "UPDATE visits SET appointment_status = 'Cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (existing['source_visit_id'],),
         )
+    conn.execute(
+        "UPDATE visits SET appointment_status = 'Cancelled', updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?",
+        (visit_id,),
+    )
 
     pname = _patient_display_name(conn, patient_id)
     scan_type = existing['scan_type'] or existing['visit_type'] or 'Appointment'
@@ -2148,31 +2153,37 @@ def delete_visit(patient_id: int, visit_id: int):
     conn = get_db()
     cursor = conn.cursor()
 
-    existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
-    if appointment_status is not None:
-        if existing_visit and existing_visit['source_visit_id']:
-            cursor.execute(
-                'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-                (appointment_status, existing_visit['source_visit_id']),
-            )
-        cursor.execute(
-            'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?',
-            (appointment_status, visit_id),
-        )
+    try:
+        existing_visit = conn.execute(
+            'SELECT * FROM visits WHERE id = ? AND patient_id = ?',
+            (visit_id, patient_id),
+        ).fetchone()
+        if not existing_visit:
+            raise HTTPException(status_code=404, detail="Appointment not found")
 
-    pname = _patient_display_name(conn, patient_id)
-    scan_type = (existing_visit['scan_type'] or 'Echo') if existing_visit else 'Echo'
-    cursor.execute('DELETE FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id))
-    _create_notification(
-        conn, target_role='front_desk', category='Appointment',
-        title='Patient Appointment Cancelled',
-        message=f"{pname}'s {scan_type} appointment was cancelled/removed.",
-        priority='normal', patient_id=str(patient_id), visit_id=str(visit_id),
-        link=f"/visits?patient={patient_id}", event_key=f"visit_deleted:{visit_id}",
-    )
-    conn.commit()
-    conn.close()
-    return {"success": True, "message": "Visit deleted successfully"}
+        cursor.execute(
+            'UPDATE visits SET source_visit_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?',
+            (visit_id,),
+        )
+        cursor.execute(
+            'DELETE FROM clinical_reports WHERE scan_id IN (SELECT id FROM scans WHERE visit_id = ?)',
+            (visit_id,),
+        )
+        cursor.execute('DELETE FROM scans WHERE visit_id = ?', (visit_id,))
+        cursor.execute('DELETE FROM media_records WHERE visit_id = ?', (str(visit_id),))
+        _ensure_notifications_table(conn)
+        cursor.execute('DELETE FROM notifications WHERE visit_id = ?', (str(visit_id),))
+        cursor.execute('DELETE FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id))
+        conn.commit()
+        return {"success": True, "message": "Appointment deleted successfully", "deleted_visit_id": visit_id}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Unable to delete appointment: {e}")
+    finally:
+        conn.close()
 
 def _map_scan_row(scan_row):
     if not scan_row:
@@ -3814,7 +3825,7 @@ def _sync_role_notifications(conn, target_role: str):
     if target_role == 'front_desk':
         # 1. Upcoming appointment reminders (today / next 48 hours)
         upcoming = conn.execute(
-            "SELECT * FROM visits WHERE visit_date IS NOT NULL AND date(visit_date) >= date(?) AND date(visit_date) <= date(?, '+2 days') ORDER BY visit_date ASC LIMIT 20",
+            "SELECT * FROM visits WHERE visit_date IS NOT NULL AND date(visit_date) >= date(?) AND date(visit_date) <= date(?, '+2 days') AND LOWER(COALESCE(appointment_status, '')) NOT IN ('cancelled', 'canceled', 'draft') ORDER BY visit_date ASC LIMIT 20",
             (today_str, today_str),
         ).fetchall()
         for v in upcoming:

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   AlertCircle,
@@ -201,6 +201,62 @@ export function BookAppointmentForm({
   const altInputRef = useRef(null)
   const [scanTypeOpen, setScanTypeOpen] = useState(false)
   const scanTypeRef = useRef(null)
+  const [outsideAttemptFeedback, setOutsideAttemptFeedback] = useState(false)
+  const outsideFeedbackTimerRef = useRef(null)
+  const audioCtxRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (outsideFeedbackTimerRef.current) {
+        clearTimeout(outsideFeedbackTimerRef.current)
+      }
+      if (audioCtxRef.current && typeof audioCtxRef.current.close === 'function') {
+        audioCtxRef.current.close().catch(() => {})
+      }
+    }
+  }, [])
+
+  const playSoftRejectSound = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext
+      if (!AudioCtx) return
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx()
+      }
+      const ctx = audioCtxRef.current
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {})
+      }
+      const now = ctx.currentTime
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(320, now)
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.11)
+      gain.gain.setValueAtTime(0.06, now)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(now)
+      osc.stop(now + 0.12)
+    } catch {
+      // Ignore audio errors when playback is blocked or unsupported
+    }
+  }, [])
+
+  const triggerOutsideClickFeedback = useCallback(() => {
+    playSoftRejectSound()
+    if (outsideFeedbackTimerRef.current) {
+      clearTimeout(outsideFeedbackTimerRef.current)
+    }
+    setOutsideAttemptFeedback(false)
+    requestAnimationFrame(() => {
+      setOutsideAttemptFeedback(true)
+      outsideFeedbackTimerRef.current = setTimeout(() => {
+        setOutsideAttemptFeedback(false)
+      }, 380)
+    })
+  }, [playSoftRejectSound])
 
   // Reset / initialize when modal opens
   useEffect(() => {
@@ -822,10 +878,15 @@ export function BookAppointmentForm({
 
   const cardContent = (
     <div
+      onClick={(e) => e.stopPropagation()}
       className={
         isPage
           ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]'
-          : 'flex h-[90vh] max-h-[820px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl'
+          : `flex h-[90vh] max-h-[820px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl transition-[border-color,box-shadow] duration-150 ${
+              outsideAttemptFeedback
+                ? 'modal-nudge-shake border-amber-400 ring-2 ring-amber-200/80'
+                : 'border-slate-200'
+            }`
       }
     >
         {/* Fixed Header */}
@@ -1714,7 +1775,10 @@ export function BookAppointmentForm({
       aria-modal="true"
       aria-labelledby="book-appointment-wizard-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose?.()
+        if (e.target === e.currentTarget) {
+          e.stopPropagation()
+          triggerOutsideClickFeedback()
+        }
       }}
     >
       {cardContent}

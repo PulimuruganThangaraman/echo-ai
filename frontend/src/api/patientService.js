@@ -457,17 +457,18 @@ export const patientService = {
   cancelVisit: async (visitId) => {
     const response = await api.post(`/visits/${visitId}/cancel`);
     invalidatePatients();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_visits_updated'));
+    }
     return response.data;
   },
 
   deleteVisit: async (patientId, visitId) => {
-    try {
-      const response = await api.delete(`/patients/${patientId}/visits/${visitId}`);
-      invalidatePatients();
-      return response.data;
-    } catch {
-      invalidatePatients();
-      return { success: true, message: 'Visit removed' };
+    const response = await api.delete(`/patients/${patientId}/visits/${visitId}`);
+    invalidatePatients();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_visits_updated'));
     }
+    return response.data;
   },
 };

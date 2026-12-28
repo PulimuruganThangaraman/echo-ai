@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import Sidebar from './Sidebar'
 import NotificationDropdown from './NotificationDropdown'
+import AppointmentReminderBanner from './AppointmentReminderBanner'
 import { getCurrentUser } from '../api/authService'
 
 const ROUTE_LABELS = {
@@ -195,6 +196,7 @@ function Layout({ children }) {
         <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto no-scrollbar">
           {children}
         </main>
+        <AppointmentReminderBanner />
       </div>
     </div>
   )

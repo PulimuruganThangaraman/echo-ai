@@ -95,15 +95,16 @@ function Sidebar() {
       .toLowerCase()
 
     if (fromSource === 'reports') return '/reports'
-    if (fromSource === 'appointment') return currentUser.isFrontDesk ? '/appointments' : '/visits'
-    if (fromSource === 'visits') return '/visits'
+    if (fromSource === 'appointment' || fromSource === 'visits') {
+      return currentUser.isFrontDesk ? '/appointments' : '/visits'
+    }
     if (fromSource === 'patients') return '/patients'
     if (fromSource === 'new-patient') return '/patients/new'
     if (fromSource === 'home') return '/home'
     if (fromSource === 'dashboard') return '/dashboard'
 
     if (currentPath === '/echo-studies' && params.get('visit')) {
-      return '/visits'
+      return currentUser.isFrontDesk ? '/appointments' : '/visits'
     }
     return '/reports'
   }
@@ -124,6 +125,14 @@ function Sidebar() {
       return (
         currentPath === '/patients' ||
         (currentPath.startsWith('/patients/') && !currentPath.startsWith('/patients/new'))
+      )
+    }
+    if (itemPath === '/appointments' || itemPath === '/visits') {
+      return (
+        currentPath === '/appointments' ||
+        currentPath.startsWith('/appointments/') ||
+        currentPath === '/visits' ||
+        currentPath.startsWith('/visits/')
       )
     }
     if (itemPath === '/dashboard') {

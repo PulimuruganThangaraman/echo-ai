@@ -2,6 +2,9 @@ import { CalendarCheck, CheckCircle2, Edit3, FileText, Plus } from 'lucide-react
 import { formatPatientAge } from '../data/locationData'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import CustomSelect from './CustomSelect'
+import CustomDatePicker from './CustomDatePicker'
+import CustomTimePicker from './CustomTimePicker'
+import { getDisabledPastTimeSlots, getISTCurrentTimeStr, getISTTodayDateStr } from '../utils/dateTime'
 
 /**
  * Shared inline Selected Patient Record + Schedule New Appointment (Add Visit) section
@@ -25,6 +28,10 @@ export default function PatientVisitScheduler({
   hideHeader = false,
 }) {
   if (!patient) return null
+
+  const visitDatePart = (visitData?.visit_date || '').split('T')[0] || getISTTodayDateStr()
+  const visitTimePart = ((visitData?.visit_date || '').split('T')[1] || getISTCurrentTimeStr()).slice(0, 5)
+  const disabledTimeSlots = getDisabledPastTimeSlots(visitDatePart)
 
   return (
     <>
@@ -98,19 +105,38 @@ export default function PatientVisitScheduler({
 
         <form
           onSubmit={(e) => addVisit(e, !currentUser?.isFrontDesk && !currentUser?.isClinician)}
-          className="grid gap-3 px-5 py-4 xl:grid-cols-[175px_0.85fr_1.55fr_0.9fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end"
+          className="grid gap-3 px-5 py-4 xl:grid-cols-[360px_0.85fr_1.55fr_0.9fr_auto] md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-end"
         >
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
               {currentUser?.isFrontDesk ? 'Visit Date and Time *' : 'Appointment date & time *'}
             </label>
-            <input
-              required
-              type="datetime-local"
-              className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-              value={visitData.visit_date}
-              onChange={(e) => setVisitData({ ...visitData, visit_date: e.target.value })}
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <CustomDatePicker
+                min={getISTTodayDateStr()}
+                value={visitDatePart}
+                onChange={(e) => {
+                  const nextDate = e.target.value
+                  setVisitData((prev) => ({
+                    ...prev,
+                    visit_date: nextDate ? `${nextDate}T${visitTimePart || '09:00'}` : '',
+                  }))
+                }}
+                className="border-slate-200 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100"
+              />
+              <CustomTimePicker
+                value={visitTimePart}
+                disabledSlots={disabledTimeSlots}
+                onChange={(e) => {
+                  const nextTime = e.target.value
+                  setVisitData((prev) => ({
+                    ...prev,
+                    visit_date: `${visitDatePart || getISTTodayDateStr()}T${nextTime}`,
+                  }))
+                }}
+                className="border-slate-200 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100"
+              />
+            </div>
           </div>
 
           <div>

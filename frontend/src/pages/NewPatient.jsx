@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Save,
@@ -26,7 +26,8 @@ import { referralDoctorService } from '../api/referralDoctorService'
 import AddableSelect from '../components/AddableSelect'
 import CustomSelect from '../components/CustomSelect'
 import CustomDatePicker from '../components/CustomDatePicker'
-import { getISTTodayDateStr } from '../utils/dateTime'
+import CustomTimePicker from '../components/CustomTimePicker'
+import { getDisabledPastTimeSlots, getISTCurrentTimeStr, getISTTodayDateStr } from '../utils/dateTime'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
@@ -155,8 +156,17 @@ function NewPatient() {
   }, [])
 
   const getInitialVisitDate = () => {
-    const now = new Date()
-    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+    const todayStr = getISTTodayDateStr()
+    const nowStr = getISTCurrentTimeStr()
+    const [hStr, mStr] = nowStr.split(':')
+    const totalMins = Number(hStr) * 60 + Number(mStr)
+    const nextSlotMins = Math.ceil((totalMins + 1) / 15) * 15
+    if (nextSlotMins >= 8 * 60 && nextSlotMins <= 17 * 60 + 45) {
+      const sh = String(Math.floor(nextSlotMins / 60)).padStart(2, '0')
+      const sm = String(nextSlotMins % 60).padStart(2, '0')
+      return `${todayStr}T${sh}:${sm}`
+    }
+    return `${todayStr}T${nowStr}`
   }
 
   const [newVisitInput, setNewVisitInput] = useState({
@@ -167,6 +177,20 @@ function NewPatient() {
     notes: '',
   })
   const [scanTypeManuallySelected, setScanTypeManuallySelected] = useState(false)
+
+  const visitDatePart = (newVisitInput.visit_date || '').split('T')[0] || getISTTodayDateStr()
+  const visitTimePart = ((newVisitInput.visit_date || '').split('T')[1] || getISTCurrentTimeStr()).slice(0, 5)
+
+  const disabledVisitTimeSlots = useMemo(() => getDisabledPastTimeSlots(visitDatePart), [visitDatePart])
+
+  const isVisitDateTimeInPast = (dtStr) => {
+    if (!dtStr || !dtStr.includes('T')) return false
+    const [dPart, tPart] = dtStr.split('T')
+    const todayStr = getISTTodayDateStr()
+    if (dPart < todayStr) return true
+    if (dPart === todayStr && (tPart || '').slice(0, 5) < getISTCurrentTimeStr()) return true
+    return false
+  }
 
   const applyAgeBasedScanTypeSuggestion = useCallback(({ dob = '', age = '', unit = 'Years' }) => {
     const suggested = suggestScanTypeFromPatient({ dob, age, unit })
@@ -647,6 +671,16 @@ function NewPatient() {
       }
       return
     }
+    if (visits.length === 0 && newVisitInput.visit_date && isVisitDateTimeInPast(newVisitInput.visit_date)) {
+      setVisitFormError('Appointment date and time cannot be in the past.')
+      setSubmitError('Appointment date and time cannot be in the past.')
+      const el = document.getElementById('visit-date-input')
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus?.()
+      }
+      return
+    }
     const mode = e.nativeEvent.submitter?.value === 'reporting'
       ? 'reporting'
       : e.nativeEvent.submitter?.value === 'schedule'
@@ -671,6 +705,10 @@ function NewPatient() {
     setVisitFormError('')
 
     const visitDate = newVisitInput.visit_date || getInitialVisitDate()
+    if (isVisitDateTimeInPast(visitDate)) {
+      setVisitFormError('Appointment date and time cannot be in the past.')
+      return
+    }
     const selectedTmpl = templates.find((t) => String(t.id) === String(newVisitInput.report_template_id))
     const entryScanType = newVisitInput.scan_type || selectedTmpl?.scan_type || 'Adult Echo'
     const entryReferralDoctor = newVisitInput.referral_doctor || formData.family_doctor || ''
@@ -1252,20 +1290,43 @@ function NewPatient() {
                 )}
 
                 {/* Form Row: Visit date and time, Scan type, Report template (non-FrontDesk), Referral Doctor / Institute, Visit notes, Add visit button */}
-                <div className={`grid gap-3 border-b border-slate-200 bg-slate-50 p-4 ${currentUser.isFrontDesk ? 'xl:grid-cols-[180px_170px_1.4fr_1fr_auto]' : 'xl:grid-cols-[180px_140px_1fr_1.3fr_1fr_auto]'} md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-start`}>
+                <div className={`grid gap-3 border-b border-slate-200 bg-slate-50 p-4 ${currentUser.isFrontDesk ? 'xl:grid-cols-[360px_160px_1.3fr_1fr_auto]' : 'xl:grid-cols-[340px_140px_1fr_1.2fr_1fr_auto]'} md:grid-cols-2 lg:grid-cols-3 grid-cols-1 items-start`}>
                   <div>
                     <div className="mb-1 flex min-h-[20px] items-center">
                       <label className="block text-xs font-medium text-slate-600">
                         Visit date and time *
                       </label>
                     </div>
-                    <input
-                      id="visit-date-input"
-                      type="datetime-local"
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
-                      value={newVisitInput.visit_date}
-                      onChange={(e) => setNewVisitInput({ ...newVisitInput, visit_date: e.target.value })}
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <CustomDatePicker
+                        id="visit-date-input"
+                        min={getISTTodayDateStr()}
+                        value={visitDatePart}
+                        onChange={(e) => {
+                          const nextDate = e.target.value
+                          setVisitFormError('')
+                          setNewVisitInput((prev) => ({
+                            ...prev,
+                            visit_date: nextDate ? `${nextDate}T${visitTimePart || '09:00'}` : '',
+                          }))
+                        }}
+                        className="border-slate-200 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100"
+                      />
+                      <CustomTimePicker
+                        id="visit-time-input"
+                        value={visitTimePart}
+                        disabledSlots={disabledVisitTimeSlots}
+                        onChange={(e) => {
+                          const nextTime = e.target.value
+                          setVisitFormError('')
+                          setNewVisitInput((prev) => ({
+                            ...prev,
+                            visit_date: `${visitDatePart || getISTTodayDateStr()}T${nextTime}`,
+                          }))
+                        }}
+                        className="border-slate-200 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100"
+                      />
+                    </div>
                   </div>
 
                   <div>

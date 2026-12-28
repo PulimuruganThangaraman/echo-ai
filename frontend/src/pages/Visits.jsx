@@ -110,6 +110,9 @@ export default function Visits() {
   const [cancelConfirmVisit, setCancelConfirmVisit] = useState(null)
   const [cancellingVisit, setCancellingVisit] = useState(false)
   const [cancelError, setCancelError] = useState('')
+  const [deleteConfirmVisit, setDeleteConfirmVisit] = useState(null)
+  const [deletingVisit, setDeletingVisit] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [convertToVisitConfirm, setConvertToVisitConfirm] = useState(null)
   const [convertingToVisitRecord, setConvertingToVisitRecord] = useState(null)
   const [appointmentCategory, setAppointmentCategory] = useState('Scan') // 'Scan' | 'Doctor'
@@ -851,9 +854,12 @@ export default function Visits() {
 
     enrichedVisits.forEach((v) => {
       if (v.isPatientOnly) return
-      if (String(v.appointment_status || '').trim().toLowerCase() === 'cancelled') cancelled++
-      if (v.dateInfo.isToday) today++
-      if (v.dateInfo.isUpcoming) upcoming++
+      const isCancelled = ['cancelled', 'canceled'].includes(
+        String(v.appointment_status || '').trim().toLowerCase()
+      )
+      if (isCancelled) cancelled++
+      if (v.dateInfo.isToday && !isCancelled) today++
+      if (v.dateInfo.isUpcoming && !isCancelled) upcoming++
       if (v.scanType === 'Adult Echo') adult++
       if (v.scanType === 'Fetal Echo') fetal++
       if (v.scanType === 'Pediatric Echo') pediatric++
@@ -895,10 +901,13 @@ export default function Visits() {
     return enrichedVisits.filter((v) => {
       // 1. Dashboard card / pill filter
       const af = activeFilter.toLowerCase().trim()
+      const isCancelled = ['cancelled', 'canceled'].includes(
+        String(v.appointment_status || '').trim().toLowerCase()
+      )
       if (af === 'today') {
-        if (!v.dateInfo.isToday) return false
+        if (!v.dateInfo.isToday || isCancelled) return false
       } else if (af === 'upcoming') {
-        if (!v.dateInfo.isUpcoming) return false
+        if (!v.dateInfo.isUpcoming || isCancelled) return false
       } else if (af === 'adult echo' || af === 'adult') {
         if (v.scanType !== 'Adult Echo') return false
       } else if (af === 'fetal echo' || af === 'fetal') {
@@ -1162,7 +1171,7 @@ export default function Visits() {
           }}
           patients={patients}
           patientOptions={patientOptions}
-          initialPatientId={schedulePatientId || selectedPatient}
+          initialPatientId={schedulePatientId || selectedPatient || patientParam}
           initialCategory={appointmentCategory}
           referralOptions={referralOptions}
           consultantDoctors={consultantDoctors}
@@ -1368,7 +1377,7 @@ export default function Visits() {
                 <h1 className="text-xl font-bold tracking-tight text-slate-900 truncate">
                   {selectedPatient && patient
                     ? `Visits for ${patient.first_name || ''} ${patient.last_name || ''}`.trim()
-                    : 'Appointments & Visits Directory'}
+                    : 'Appointments'}
                 </h1>
               )}
               {selectedPatient && (
@@ -1552,8 +1561,9 @@ export default function Visits() {
                 const isRegistered = Boolean(
                   visit.isRegisteredPatient ?? getPatientRegistrationState(visit.patient, visit).isRegistered
                 )
-                const isCancelled =
-                  String(visit.appointment_status || '').trim().toLowerCase() === 'cancelled'
+                const isCancelled = ['cancelled', 'canceled'].includes(
+                  String(visit.appointment_status || '').trim().toLowerCase()
+                )
                 const handleRowAction = () => {
                   if (isRegistered && !isCancelled) {
                     setSchedulePatientId(String(visit.patient?.id || visit.patient_id || ''))
@@ -1588,10 +1598,12 @@ export default function Visits() {
                         handleRowAction()
                       }
                     }}
-                    className="cursor-pointer hover:bg-[#eef7f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0b7a53] transition group"
+                    className={`cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0b7a53] transition group ${
+                      isCancelled ? 'bg-rose-50/45 hover:bg-rose-50/75' : 'hover:bg-[#eef7f4]'
+                    }`}
                   >
                     {/* 1. V.No (Patient-specific sequential) / A.No (Appointments Directory) */}
-                    <td className="py-3 px-4 text-center font-semibold text-slate-700 whitespace-nowrap">
+                    <td className={`py-3 px-4 text-center font-semibold text-slate-700 whitespace-nowrap ${isCancelled ? 'border-l-[3px] border-l-rose-400' : ''}`}>
                       {isPatientVisitsPage
                         ? (visit.isPatientOnly
                             ? 'N/A'
@@ -1693,12 +1705,18 @@ export default function Visits() {
                               ? 'Not Started'
                               : rawStatus
                           const lower = normalizedStatus.toLowerCase()
+                          if (lower === 'cancelled' || lower === 'canceled') {
+                            return (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-rose-700">
+                                <XCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                                <span>CANCELLED</span>
+                              </span>
+                            )
+                          }
                           const badgeClass =
                             lower === 'completed'
                               ? 'bg-[#e9f3f0] text-[#1f6b58] border-[#cde3db]'
-                              : lower === 'cancelled'
-                                ? 'bg-red-50 text-red-700 border-red-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                              : 'bg-slate-100 text-slate-700 border-slate-200'
                           return (
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}
@@ -1714,8 +1732,9 @@ export default function Visits() {
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isCancelled ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">
-                            Cancelled
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-rose-700">
+                            <XCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                            <span>CANCELLED</span>
                           </span>
                         ) : !isRegistered ? (
                           <button
@@ -1746,12 +1765,18 @@ export default function Visits() {
 
                           if (resolvedSyncedStatus) {
                             const statusLower = resolvedSyncedStatus.toLowerCase()
+                            if (statusLower === 'cancelled' || statusLower === 'canceled') {
+                              return (
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-rose-700">
+                                  <XCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                                  <span>CANCELLED</span>
+                                </span>
+                              )
+                            }
                             const badgeClass =
                               statusLower === 'completed' || statusLower === 'scan completed' || statusLower === 'report completed' || statusLower === 'report finalized' || statusLower === 'report dispatch'
                                 ? 'bg-[#e9f3f0] text-[#1f6b58] border-[#cde3db]'
-                                : statusLower === 'cancelled'
-                                  ? 'bg-red-50 text-red-700 border-red-200'
-                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
                             return (
                               <span
                                 className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}
@@ -1947,7 +1972,7 @@ export default function Visits() {
         }}
         patients={patients}
         patientOptions={patientOptions}
-        initialPatientId={schedulePatientId || selectedPatient}
+        initialPatientId={schedulePatientId || selectedPatient || patientParam}
         initialCategory={appointmentCategory}
         conversionVisit={convertingToVisitRecord}
         referralOptions={referralOptions}
@@ -2195,22 +2220,38 @@ export default function Visits() {
               </button>
             )}
 
-            {!menuVisit.isPatientOnly && !isCancelled && (
+            {!menuVisit.isPatientOnly && (
               <>
                 <div className="my-1 border-t border-slate-100" />
+
+                {!isCancelled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = contextMenuState.visit
+                      setContextMenuState(null)
+                      setCancelError('')
+                      setCancelConfirmVisit(v)
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    <span>Cancel Appointment</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={() => {
                     const v = contextMenuState.visit
                     setContextMenuState(null)
-                    setCancelError('')
-                    setCancelConfirmVisit(v)
+                    setDeleteError('')
+                    setDeleteConfirmVisit(v)
                   }}
                   className="flex w-full items-center gap-2.5 px-3.5 py-2 text-red-600 hover:bg-red-50 font-semibold transition cursor-pointer"
                 >
-                  <XCircle className="h-3.5 w-3.5" />
-                  <span>Cancel Appointment</span>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
                 </button>
               </>
             )}
@@ -2309,6 +2350,103 @@ export default function Visits() {
               >
                 <XCircle className="h-3.5 w-3.5" />
                 <span>{cancellingVisit ? 'Cancelling…' : 'Confirm Cancellation'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Appointment Confirmation Modal */}
+      {deleteConfirmVisit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-appointment-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingVisit) {
+              setDeleteConfirmVisit(null)
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-red-600 border border-red-200">
+                  <Trash2 className="h-4 w-4" />
+                </div>
+                <h2 id="delete-appointment-modal-title" className="text-sm font-bold text-slate-900">
+                  Delete Appointment?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={deletingVisit}
+                onClick={() => setDeleteConfirmVisit(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-600">
+              <p className="leading-relaxed">
+                Are you sure you want to permanently delete this appointment? This action cannot be undone and will remove the appointment record from the database.
+              </p>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Patient Name</span>
+                  <span className="font-bold text-slate-900">{deleteConfirmVisit.patientName}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Appointment ID</span>
+                  <span className="font-semibold text-slate-800">{deleteConfirmVisit.id}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Scan / Type</span>
+                  <span className="font-semibold text-slate-800">{deleteConfirmVisit.scanType}</span>
+                </div>
+              </div>
+
+              {deleteError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700 font-medium">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-white">
+              <button
+                type="button"
+                disabled={deletingVisit}
+                onClick={() => setDeleteConfirmVisit(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Keep Appointment
+              </button>
+              <button
+                type="button"
+                disabled={deletingVisit}
+                onClick={async () => {
+                  if (deletingVisit) return
+                  setDeleteError('')
+                  setDeletingVisit(true)
+                  try {
+                    await patientService.deleteVisit(deleteConfirmVisit.patient_id, deleteConfirmVisit.id)
+                    setDeleteConfirmVisit(null)
+                    await refreshDirectoryData()
+                    setStatus('Appointment deleted permanently.')
+                  } catch (err) {
+                    setDeleteError(err?.response?.data?.detail || err?.message || 'Failed to delete appointment')
+                  } finally {
+                    setDeletingVisit(false)
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{deletingVisit ? 'Deleting…' : 'Confirm Delete'}</span>
               </button>
             </div>
           </div>

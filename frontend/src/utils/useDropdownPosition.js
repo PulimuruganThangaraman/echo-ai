@@ -39,7 +39,7 @@ function getAncestorVerticalBounds(triggerEl, viewportHeight, margin) {
     try {
       const style = window.getComputedStyle(parent)
       const overflowY = style.overflowY
-      if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden') {
+      if (overflowY === 'auto' || overflowY === 'scroll') {
         const pRect = parent.getBoundingClientRect()
         top = Math.max(top, pRect.top + 4)
         bottom = Math.min(bottom, pRect.bottom - 4)

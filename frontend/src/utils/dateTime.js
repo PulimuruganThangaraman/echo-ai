@@ -177,3 +177,19 @@ export function resolveRegistrationTimestamp(patient, visit) {
   if (regDate) return regDate
   return visit?.visit_date || null
 }
+
+/**
+ * Return 15-minute HH:MM slots (08:00..17:45) that are already in the past for today's IST date.
+ */
+export function getDisabledPastTimeSlots(dateStr) {
+  if (!dateStr || dateStr !== getISTTodayDateStr()) return []
+  const nowTimeStr = getISTCurrentTimeStr()
+  const disabled = []
+  for (let h = 8; h <= 17; h++) {
+    for (let m = 0; m < 60; m += 15) {
+      const slot = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+      if (slot < nowTimeStr) disabled.push(slot)
+    }
+  }
+  return disabled
+}
