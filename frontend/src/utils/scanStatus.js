@@ -20,6 +20,21 @@ export const SCAN_STATUS_OPTIONS = [
   { value: 'Report dispatch', label: 'Report dispatch', icon: Send, tone: 'slate' },
 ]
 
+export const FRONT_DESK_ALLOWED_STATUS_VALUES = new Set([
+  'Scan not started',
+  'Scan In Progress',
+  'Scan pending',
+  'Scan completed',
+])
+
+export const FRONT_DESK_SCAN_STATUS_OPTIONS = SCAN_STATUS_OPTIONS.filter((opt) =>
+  FRONT_DESK_ALLOWED_STATUS_VALUES.has(opt.value)
+)
+
+export function getScanStatusOptionsForUser(user) {
+  return user?.isFrontDesk ? FRONT_DESK_SCAN_STATUS_OPTIONS : SCAN_STATUS_OPTIONS
+}
+
 export const COMPLETED_STAGE_STATUSES = new Set([
   'Scan completed',
   'Report in progress',

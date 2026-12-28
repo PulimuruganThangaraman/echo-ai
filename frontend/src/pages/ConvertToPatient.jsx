@@ -5,6 +5,7 @@ import { patientService } from '../api/patientService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { getCurrentUser } from '../api/authService'
 import { ConvertToPatientForm } from '../components/ConvertToPatientModal'
+import BookAppointmentModal from '../components/BookAppointmentModal'
 
 const DEFAULT_REFERRAL_OPTIONS = [
   'Self',
@@ -47,6 +48,7 @@ export default function ConvertToPatient() {
   const [loading, setLoading] = useState(!location.state?.visitRecord)
   const [loadError, setLoadError] = useState('')
   const [referralOptions, setReferralOptions] = useState(DEFAULT_REFERRAL_OPTIONS)
+  const [pendingConversion, setPendingConversion] = useState(null)
 
   useEffect(() => {
     const handleUserUpdate = () => setCurrentUser(getCurrentUser())
@@ -168,6 +170,9 @@ export default function ConvertToPatient() {
         consultantDoctors={CONSULTANT_DOCTORS}
         currentUser={currentUser}
         onClose={() => navigate('/appointments')}
+        onBeforeConvert={(pendingData) => {
+          setPendingConversion(pendingData)
+        }}
         onConverted={(convertedPatient) => {
           const assignedId = convertedPatient?.patient_id || ''
           window.dispatchEvent(new Event('echoai_visits_updated'))
@@ -181,6 +186,32 @@ export default function ConvertToPatient() {
           })
         }}
       />
+
+      {pendingConversion && (
+        <BookAppointmentModal
+          open
+          onClose={() => setPendingConversion(null)}
+          conversionVisit={visitRecord}
+          pendingPatientConversion={pendingConversion}
+          referralOptions={referralOptions}
+          consultantDoctors={CONSULTANT_DOCTORS}
+          currentUser={currentUser}
+          onConverted={({ patient: convertedPatient }) => {
+            const assignedId = convertedPatient?.patient_id || ''
+            setPendingConversion(null)
+            window.dispatchEvent(new Event('echoai_visits_updated'))
+            window.dispatchEvent(new Event('echoai_patients_updated'))
+            window.dispatchEvent(new Event('echoai_scans_updated'))
+            navigate('/appointments', {
+              state: {
+                statusMessage: assignedId
+                  ? `Converted to registered patient (${assignedId}) and created visit successfully.`
+                  : 'Converted to registered patient and created visit successfully.',
+              },
+            })
+          }}
+        />
+      )}
     </div>
   )
 }

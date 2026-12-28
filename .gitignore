@@ -61,6 +61,9 @@ frontend/build/
 *.sqlite
 *.sqlite3
 *.db
+*.db-wal
+*.db-shm
+backend/echo.db
 
 # Migrations
 backend/migrations/versions/

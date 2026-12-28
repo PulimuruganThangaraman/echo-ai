@@ -1079,8 +1079,15 @@ def create_patient(data: dict):
         try:
             conn.execute('BEGIN IMMEDIATE')
             candidate_id, seq_num, id_mode, prefix, _ = _compute_next_patient_id(conn)
-            use_auto = auto_generate_id and (not requested_patient_id or (id_mode != 'Manual ID' and attempt > 0))
-            patient_id = candidate_id if use_auto else requested_patient_id
+            use_auto = auto_generate_id and (not requested_patient_id or id_mode != 'Manual ID')
+            if use_auto and requested_patient_id:
+                req_exists = conn.execute(
+                    'SELECT 1 FROM patients WHERE UPPER(patient_id) = UPPER(?)',
+                    (requested_patient_id,),
+                ).fetchone()
+                patient_id = candidate_id if req_exists else requested_patient_id
+            else:
+                patient_id = candidate_id if use_auto else requested_patient_id
 
             if not use_auto:
                 dup = conn.execute(

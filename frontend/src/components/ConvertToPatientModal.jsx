@@ -18,6 +18,7 @@ import { patientService } from '../api/patientService'
 import { workspaceService } from '../api/workspaceService'
 import { COUNTRY_STATES, getCitiesForState } from '../data/locationData'
 import { getISTTodayDateStr } from '../utils/dateTime'
+import { findDuplicatePatients } from '../utils/duplicatePatient'
 import CustomSelect from './CustomSelect'
 import CustomDatePicker from './CustomDatePicker'
 import BillingInsuranceFields, { PAYMENT_METHODS, validateBillingInsurance } from './BillingInsuranceFields'
@@ -186,6 +187,7 @@ export function ConvertToPatientForm({
   consultantDoctors = DEFAULT_CONSULTANT_DOCTORS,
   currentUser = null,
   onClose,
+  onBeforeConvert,
   onConverted,
 }) {
   const [activeStep, setActiveStep] = useState(0)
@@ -195,6 +197,8 @@ export function ConvertToPatientForm({
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
   const [loadingId, setLoadingId] = useState(false)
+  const [duplicateWarningMatches, setDuplicateWarningMatches] = useState([])
+  const [pendingSavePayload, setPendingSavePayload] = useState(null)
   const submittingRef = useRef(false)
   const contactInputRef = useRef(null)
   const altInputRef = useRef(null)
@@ -435,7 +439,29 @@ export function ConvertToPatientForm({
     setActiveStep((prev) => Math.max(prev - 1, 0))
   }
 
-  const handleSave = async () => {
+  const proceedWithPayload = async (targetPid, payload) => {
+    if (onBeforeConvert && !visitRecord.isPatientOnly) {
+      onBeforeConvert({
+        targetPatientId: targetPid,
+        payload,
+        previewPatient: {
+          ...(visitRecord.patient || {}),
+          ...payload,
+          id: targetPid,
+          registration_date: visitRecord.patient?.registration_date || new Date().toISOString(),
+        },
+      })
+      submittingRef.current = false
+      setSaving(false)
+      return
+    }
+
+    const res = await patientService.convertToPatientVisit(targetPid, payload)
+    onConverted?.(res?.data || null)
+    onClose?.()
+  }
+
+  const handleSave = async (bypassDuplicateCheck = false) => {
     if (submittingRef.current || saving) return
     setSubmitError('')
     if (!validateAll()) return
@@ -503,9 +529,23 @@ export function ConvertToPatientForm({
         performed_by: currentUser?.name,
       }
 
-      const res = await patientService.convertToPatientVisit(targetPid, payload)
-      onConverted?.(res?.data || null)
-      onClose?.()
+      if (!bypassDuplicateCheck) {
+        try {
+          const allRes = await patientService.getPatients()
+          const matches = findDuplicatePatients(allRes?.data || [], payload, targetPid)
+          if (matches.length > 0) {
+            setDuplicateWarningMatches(matches)
+            setPendingSavePayload({ targetPid, payload })
+            submittingRef.current = false
+            setSaving(false)
+            return
+          }
+        } catch {
+          // Proceed if lookup fails
+        }
+      }
+
+      await proceedWithPayload(targetPid, payload)
     } catch (err) {
       setSubmitError(err?.response?.data?.detail || err?.message || 'Unable to convert patient record')
     } finally {
@@ -534,11 +574,11 @@ export function ConvertToPatientForm({
           <div>
             {isPage ? (
               <h1 id="convert-to-patient-modal-title" className="text-base font-bold text-slate-900">
-                Convert to Patient
+                {!visitRecord.isPatientOnly ? 'Convert to Patient & Visit' : 'Convert to Patient'}
               </h1>
             ) : (
               <h2 id="convert-to-patient-modal-title" className="text-base font-bold text-slate-900">
-                Convert to Patient
+                {!visitRecord.isPatientOnly ? 'Convert to Patient & Visit' : 'Convert to Patient'}
               </h2>
             )}
             <p className="text-xs text-slate-500">
@@ -847,6 +887,27 @@ export function ConvertToPatientForm({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <FormField label="State" required error={errors.state}>
+                <CustomSelect
+                  searchable
+                  searchPlaceholder="Search state (e.g. Tamil Nadu, TN)..."
+                  emptyMessage="No matching state found"
+                  value={form.state}
+                  error={errors.state}
+                  options={INDIAN_STATE_OPTIONS}
+                  onChange={(e) => {
+                    const nextState = e.target.value
+                    updateField('state', nextState)
+                    const nextCities = nextState ? getCitiesForState(nextState, 'India') : []
+                    const currCity = String(form.city || '').trim().toLowerCase()
+                    if (currCity && nextCities.length > 0 && !nextCities.some((c) => c.toLowerCase() === currCity)) {
+                      updateField('city', '')
+                    }
+                  }}
+                  className={inputClass(errors.state)}
+                />
+              </FormField>
+
               {(() => {
                 const stateCities = form.state ? getCitiesForState(form.state, 'India') : []
                 const currentCity = String(form.city || '').trim()
@@ -881,27 +942,6 @@ export function ConvertToPatientForm({
                   </FormField>
                 )
               })()}
-
-              <FormField label="State" required error={errors.state}>
-                <CustomSelect
-                  searchable
-                  searchPlaceholder="Search state (e.g. Tamil Nadu, TN)..."
-                  emptyMessage="No matching state found"
-                  value={form.state}
-                  error={errors.state}
-                  options={INDIAN_STATE_OPTIONS}
-                  onChange={(e) => {
-                    const nextState = e.target.value
-                    updateField('state', nextState)
-                    const nextCities = nextState ? getCitiesForState(nextState, 'India') : []
-                    const currCity = String(form.city || '').trim().toLowerCase()
-                    if (currCity && nextCities.length > 0 && !nextCities.some((c) => c.toLowerCase() === currCity)) {
-                      updateField('city', '')
-                    }
-                  }}
-                  className={inputClass(errors.state)}
-                />
-              </FormField>
 
               <FormField label="Pincode" required error={errors.pincode}>
                 <input
@@ -1145,7 +1185,7 @@ export function ConvertToPatientForm({
             <button
               type="button"
               disabled={saving || loadingId}
-              onClick={handleSave}
+              onClick={() => handleSave(false)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -1157,22 +1197,117 @@ export function ConvertToPatientForm({
     </div>
   )
 
+  const duplicateWarningModal = duplicateWarningMatches.length > 0 && pendingSavePayload && (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Duplicate patient warning"
+    >
+      <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-amber-200 bg-amber-50 px-5 py-3.5">
+          <div className="flex items-center gap-2 text-amber-800">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+            <h3 className="text-sm font-bold">Possible Duplicate Patient</h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDuplicateWarningMatches([])
+              setPendingSavePayload(null)
+            }}
+            className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 cursor-pointer"
+            aria-label="Close duplicate warning"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-5 space-y-3 text-xs text-slate-700">
+          <p className="leading-relaxed">
+            An existing registered patient matches the name, date of birth, or phone number you entered. Please verify before continuing.
+          </p>
+          <div className="space-y-1.5">
+            {duplicateWarningMatches.slice(0, 3).map((m) => (
+              <div
+                key={m.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11px]"
+              >
+                <span className="font-semibold text-slate-900">
+                  {[m.salutation, m.first_name, m.last_name].filter(Boolean).join(' ')}
+                </span>
+                <span className="font-mono font-semibold text-[#1f6b58]">
+                  {m.patient_id || '#'}
+                </span>
+                <span className="text-slate-600">
+                  {m.mobile || m.phone1 || '—'}
+                  {m.dob ? ` · DOB: ${m.dob}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-white">
+          <button
+            type="button"
+            onClick={() => {
+              setDuplicateWarningMatches([])
+              setPendingSavePayload(null)
+            }}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+          >
+            Cancel &amp; Review
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const saved = pendingSavePayload
+              setDuplicateWarningMatches([])
+              setPendingSavePayload(null)
+              if (!saved) return
+              submittingRef.current = true
+              setSaving(true)
+              try {
+                await proceedWithPayload(saved.targetPid, saved.payload)
+              } catch (err) {
+                setSubmitError(err?.response?.data?.detail || err?.message || 'Unable to convert patient record')
+              } finally {
+                submittingRef.current = false
+                setSaving(false)
+              }
+            }}
+            className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
+          >
+            Proceed Anyway
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
   if (isPage) {
-    return cardContent
+    return (
+      <>
+        {cardContent}
+        {duplicateWarningModal}
+      </>
+    )
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-5 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="convert-to-patient-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose?.()
-      }}
-    >
-      {cardContent}
-    </div>
+    <>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-5 backdrop-blur-[1px]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="convert-to-patient-modal-title"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !saving) onClose?.()
+        }}
+      >
+        {cardContent}
+      </div>
+      {duplicateWarningModal}
+    </>
   )
 }
 

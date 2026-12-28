@@ -28,7 +28,7 @@ import { formatPatientAge } from '../data/locationData'
 import { formatISTDate, formatISTTime, parseTimestamp } from '../utils/dateTime'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import {
-  SCAN_STATUS_OPTIONS,
+  getScanStatusOptionsForUser,
   getNormalizedScanStatus,
   getScanStatusMeta,
   getScanPriority,
@@ -959,7 +959,7 @@ export default function Dashboard() {
             onClick={(e) => e.stopPropagation()}
             className="fixed z-50 w-48 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
           >
-            {SCAN_STATUS_OPTIONS.map((opt) => {
+            {getScanStatusOptionsForUser(currentUser).map((opt) => {
               const Icon = opt.icon
               const isSelected = currentMenuStatus === opt.value
               return (

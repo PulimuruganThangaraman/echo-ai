@@ -28,6 +28,7 @@ import CustomSelect from '../components/CustomSelect'
 import CustomDatePicker from '../components/CustomDatePicker'
 import CustomTimePicker from '../components/CustomTimePicker'
 import { getDisabledPastTimeSlots, getISTCurrentTimeStr, getISTTodayDateStr } from '../utils/dateTime'
+import { findDuplicatePatients } from '../utils/duplicatePatient'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
@@ -587,6 +588,7 @@ function NewPatient() {
 
   const [confirmModalOpen, setConfirmModalOpen] = useState(false)
   const [pendingSubmitMode, setPendingSubmitMode] = useState('save')
+  const [duplicateMatches, setDuplicateMatches] = useState([])
 
   const executeSave = async () => {
     if (isSubmitting) return
@@ -688,6 +690,18 @@ function NewPatient() {
         : 'save'
     setSubmitError('')
     setPendingSubmitMode(mode)
+    try {
+      const allRes = await patientService.getPatients()
+      const matches = findDuplicatePatients(allRes?.data || [], {
+        first_name: formData.first_name,
+        last_name: formData.last_name,
+        dob: formData.dob,
+        mobile: formData.mobile || formData.phone1,
+      })
+      setDuplicateMatches(matches)
+    } catch {
+      setDuplicateMatches([])
+    }
     setConfirmModalOpen(true)
   }
 
@@ -1618,6 +1632,40 @@ function NewPatient() {
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-sm">
+              {duplicateMatches.length > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-900">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-xs font-bold">
+                        Possible Duplicate Patient Detected ({duplicateMatches.length})
+                      </p>
+                      <p className="text-[11px] text-amber-800">
+                        An existing registered patient matches the name, date of birth, or phone number you entered. Please verify before creating a new record.
+                      </p>
+                      <div className="mt-1.5 space-y-1">
+                        {duplicateMatches.slice(0, 3).map((m) => (
+                          <div
+                            key={m.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white/80 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <span className="font-semibold text-slate-900">
+                              {[m.salutation, m.first_name, m.last_name].filter(Boolean).join(' ')}
+                            </span>
+                            <span className="font-mono font-semibold text-[#1f6b58]">
+                              {m.patient_id || '#'}
+                            </span>
+                            <span className="text-slate-600">
+                              {m.mobile || m.phone1 || '—'}
+                              {m.dob ? ` · DOB: ${m.dob}` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               {/* Basic Information */}
               <div className="rounded-lg border border-slate-200 bg-slate-50/40 p-4">
                 <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">

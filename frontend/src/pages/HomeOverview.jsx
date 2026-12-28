@@ -14,8 +14,9 @@ import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
 import NotificationDropdown from '../components/NotificationDropdown'
+import PatientDetailsModal from '../components/PatientDetailsModal'
 import {
-  SCAN_STATUS_OPTIONS,
+  getScanStatusOptionsForUser,
   COMPLETED_STAGE_STATUSES,
   getNormalizedScanStatus,
   getScanStatusMeta,
@@ -78,6 +79,7 @@ export default function HomeOverview() {
   const statusUpdatingRef = useRef(null)
   const [statusMenuState, setStatusMenuState] = useState(null)
   const statusMenuRef = useRef(null)
+  const [previewVisitRecord, setPreviewVisitRecord] = useState(null)
   const [statusToast, setStatusToast] = useState(null)
   const toastTimerRef = useRef(null)
 
@@ -290,8 +292,31 @@ export default function HomeOverview() {
   }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
 
   const handleReviewScan = (scan) => {
+    const patient = patientMap.get(String(scan.patient_id)) || null
+    const visit =
+      scan.visit_id !== undefined && scan.visit_id !== null
+        ? visitMap.get(String(scan.visit_id)) || null
+        : null
     if (currentUser?.isFrontDesk || scan.isConsultation) {
-      navigate(`/visits?patient=${scan.patient_id}`)
+      setPreviewVisitRecord({
+        ...(visit || {}),
+        id: visit?.id ?? scan.visit_id ?? scan.id,
+        patient_id: scan.patient_id,
+        patient: patient || visit?.patient || {},
+        patientName:
+          [patient?.salutation, patient?.first_name, patient?.middle_name, patient?.last_name]
+            .filter(Boolean)
+            .join(' ')
+            .trim() ||
+          scan.patientName ||
+          'Unknown patient',
+        patientDisplayId: patient?.patient_id || scan.patient_display_id || '#',
+        patientMobile: patient?.mobile || patient?.phone1 || '',
+        scanType: scan.scan_type || visit?.scan_type || visit?.visit_type || 'Echo Scan',
+        scan_type: scan.scan_type || visit?.scan_type || 'Echo Scan',
+        scanStatus: getNormalizedScanStatus(scan, visitMap),
+        appointment_status: visit?.appointment_status || getNormalizedScanStatus(scan, visitMap),
+      })
       return
     }
     const isCompleted = String(scan?.status || '').trim().toLowerCase() === 'completed'
@@ -733,7 +758,7 @@ export default function HomeOverview() {
             onClick={(e) => e.stopPropagation()}
             className="fixed z-50 w-48 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
           >
-            {SCAN_STATUS_OPTIONS.map((opt) => {
+            {getScanStatusOptionsForUser(currentUser).map((opt) => {
               const Icon = opt.icon
               const isSelected = currentMenuStatus === opt.value
               return (
@@ -753,6 +778,31 @@ export default function HomeOverview() {
           </div>
         )
       })()}
+      {previewVisitRecord && (
+        <PatientDetailsModal
+          open
+          initialTab="overview"
+          visitRecord={previewVisitRecord}
+          isFrontDesk={Boolean(currentUser?.isFrontDesk)}
+          onClose={() => setPreviewVisitRecord(null)}
+          onEditPatient={(pid) => {
+            setPreviewVisitRecord(null)
+            navigate(`/patients/${pid}/edit`)
+          }}
+          onScheduleAppointment={(pid) => {
+            setPreviewVisitRecord(null)
+            navigate(`/appointments?patient=${encodeURIComponent(String(pid))}&addVisit=1`)
+          }}
+          onOpenReport={(v) => {
+            setPreviewVisitRecord(null)
+            navigate(
+              `/echo-studies?patient=${v.patient_id}&visit=${v.id || ''}&type=${encodeURIComponent(
+                v.scanType || v.scan_type || 'Adult Echo'
+              )}`
+            )
+          }}
+        />
+      )}
       {statusToast && (
         <div
           role="status"

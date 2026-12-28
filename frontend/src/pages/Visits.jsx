@@ -1808,7 +1808,7 @@ export default function Visits() {
                             className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
                           >
                             <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                            <span>Convert to Patient</span>
+                            <span>Convert to Patient &amp; Visit</span>
                           </button>
                         ) : (() => {
                           const linkedStatus = convertedVisitStatusBySourceId.get(String(visit.id))

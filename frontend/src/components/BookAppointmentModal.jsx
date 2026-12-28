@@ -33,7 +33,7 @@ import {
 import SearchableSelect from './SearchableSelect'
 import CustomSelect from './CustomSelect'
 import CustomDatePicker from './CustomDatePicker'
-import CustomTimePicker from './CustomTimePicker'
+import CustomTimePicker, { getAvailableTimeSlots } from './CustomTimePicker'
 import BillingInsuranceFields, { validateBillingInsurance } from './BillingInsuranceFields'
 import { getPatientRegistrationState, PENDING_PATIENT_ID } from '../utils/patientId'
 
@@ -179,6 +179,7 @@ export function BookAppointmentForm({
   initialPatientId = '',
   initialCategory = 'Scan',
   conversionVisit = null,
+  pendingPatientConversion = null,
   referralOptions = ['Self'],
   consultantDoctors = [],
   currentUser,
@@ -191,6 +192,7 @@ export function BookAppointmentForm({
   const [activeSectionIdx, setActiveSectionIdx] = useState(0)
   const [selectedExistingId, setSelectedExistingId] = useState('')
   const [form, setForm] = useState(() => createInitialFormState(defaultDoctor))
+  const [allVisitsForSlots, setAllVisitsForSlots] = useState([])
   const [errors, setErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -322,11 +324,113 @@ export function BookAppointmentForm({
         }
       })
       .catch(() => { })
+
+    patientService
+      .getAllVisits()
+      .then((res) => {
+        const visitsList = Array.isArray(res?.data) ? res.data : []
+        setAllVisitsForSlots(visitsList)
+        if (!conversionVisit && base.appointment_date) {
+          const dateBooked = visitsList
+            .filter((v) => {
+              const status = String(v.appointment_status || '').trim().toLowerCase()
+              if (status === 'cancelled' || status === 'canceled') return false
+              const dtStr = String(v.visit_date || '')
+              return dtStr.slice(0, 10) === base.appointment_date
+            })
+            .map((v) => {
+              const parts = String(v.visit_date || '').split('T')
+              return parts[1] ? parts[1].slice(0, 5) : ''
+            })
+            .filter(Boolean)
+          const { all: available } = getAvailableTimeSlots({
+            selectedDate: base.appointment_date,
+            bookedSlots: dateBooked,
+            hidePastSlots: true,
+          })
+          setForm((prev) => ({
+            ...prev,
+            appointment_time: available.length > 0 ? available[0].value : '',
+          }))
+        }
+      })
+      .catch(() => {
+        setAllVisitsForSlots([])
+        if (!conversionVisit && base.appointment_date) {
+          const { all: available } = getAvailableTimeSlots({
+            selectedDate: base.appointment_date,
+            bookedSlots: [],
+            hidePastSlots: true,
+          })
+          setForm((prev) => ({
+            ...prev,
+            appointment_time: available.length > 0 ? available[0].value : '',
+          }))
+        }
+      })
   }, [open, initialPatientId, initialCategory, defaultDoctor, conversionVisit])
+
+  // Populate form when previewing pending patient conversion data (combined Patient + Visit flow)
+  useEffect(() => {
+    if (!open || !pendingPatientConversion?.previewPatient) return
+    const p = pendingPatientConversion.previewPatient
+    const genderNormalized =
+      p.gender === 'M' ? 'Male' : p.gender === 'F' ? 'Female' : p.gender || ''
+    setForm((prev) => ({
+      ...prev,
+      patient_id: p.patient_id || PENDING_PATIENT_ID,
+      registration_date: p.registration_date || prev.registration_date,
+      registration_display: formatISTDateTime(resolveRegistrationTimestamp(p)) || prev.registration_display,
+      salutation: p.salutation || prev.salutation,
+      first_name: capitalizeFirstChar(p.first_name || prev.first_name),
+      last_name: capitalizeFirstChar(p.last_name || prev.last_name),
+      gender: genderNormalized || prev.gender,
+      dob: p.dob || prev.dob,
+      blood_group: p.blood_group || prev.blood_group,
+      emergency_contact_relation: p.emergency_contact_relation || prev.emergency_contact_relation || 'Self',
+      mobile: normalizeLocalIndianPhone(p.mobile || p.phone1 || prev.mobile).slice(0, 10),
+      phone2: normalizeLocalIndianPhone(p.phone2 || prev.phone2).slice(0, 10),
+      email: p.email || prev.email,
+      street: p.street || p.address || prev.street,
+      address_line_2: p.address_line_2 || p.area || prev.address_line_2,
+      city: p.district_city || p.city || prev.city,
+      state: p.state || prev.state,
+      pincode: p.zip_code || p.pincode || prev.pincode,
+      allergies: p.allergies || prev.allergies,
+      current_medicines: p.current_medicines || prev.current_medicines,
+      chronic_conditions: p.chronic_conditions || prev.chronic_conditions,
+      referral_doctor: p.family_doctor || p.referred_by || prev.referral_doctor || 'Self',
+      insurance_provider: p.insurance_provider || prev.insurance_provider,
+      policy_number: p.policy_number || prev.policy_number,
+      policy_start_date: p.policy_start_date || prev.policy_start_date,
+      policy_expiry_date: p.policy_expiry_date || prev.policy_expiry_date,
+    }))
+  }, [open, pendingPatientConversion])
+
+  const bookedSlotsForDate = useMemo(() => {
+    const selected = String(form.appointment_date || '').slice(0, 10)
+    if (!selected) return []
+    const excludeId = conversionVisit?.id !== undefined && conversionVisit?.id !== null
+      ? String(conversionVisit.id)
+      : ''
+    return allVisitsForSlots
+      .filter((v) => {
+        if (excludeId && String(v.id) === excludeId) return false
+        const status = String(v.appointment_status || '').trim().toLowerCase()
+        if (status === 'cancelled' || status === 'canceled') return false
+        const dtStr = String(v.visit_date || '')
+        return dtStr.slice(0, 10) === selected
+      })
+      .map((v) => {
+        const parts = String(v.visit_date || '').split('T')
+        return parts[1] ? parts[1].slice(0, 5) : ''
+      })
+      .filter(Boolean)
+  }, [allVisitsForSlots, form.appointment_date, conversionVisit?.id])
 
   // Populate form when an existing patient is selected
   useEffect(() => {
-    if (!open || !selectedExistingId) return
+    if (!open || !selectedExistingId || pendingPatientConversion) return
     const localMatch = patients.find((p) => String(p.id) === String(selectedExistingId))
     const applyPatient = (p) => {
       if (!p) return
@@ -772,7 +876,14 @@ export function BookAppointmentForm({
       }
 
       let savedPatient
-      if (selectedExistingId && existingPatientRecord) {
+      if (pendingPatientConversion?.targetPatientId && pendingPatientConversion?.payload) {
+        // Combined fresh-appointment flow: register patient once right now upon acknowledgement, then create the visit below.
+        const convertRes = await patientService.convertToPatientVisit(
+          pendingPatientConversion.targetPatientId,
+          pendingPatientConversion.payload
+        )
+        savedPatient = convertRes?.data
+      } else if (selectedExistingId && existingPatientRecord) {
         // Existing patient: never overwrite saved patient record; only create a linked appointment.
         savedPatient = existingPatientRecord
       } else {
@@ -1362,27 +1473,48 @@ export function BookAppointmentForm({
                       min={getTodayDateStr()}
                       value={form.appointment_date}
                       error={errors.appointment_date}
-                      onChange={(e) => updateField('appointment_date', e.target.value)}
+                      onChange={(e) => {
+                        const nextDate = e.target.value
+                        updateField('appointment_date', nextDate)
+                        if (!isConversionMode && nextDate) {
+                          const dateBooked = allVisitsForSlots
+                            .filter((v) => {
+                              const status = String(v.appointment_status || '').trim().toLowerCase()
+                              if (status === 'cancelled' || status === 'canceled') return false
+                              return String(v.visit_date || '').slice(0, 10) === nextDate
+                            })
+                            .map((v) => {
+                              const parts = String(v.visit_date || '').split('T')
+                              return parts[1] ? parts[1].slice(0, 5) : ''
+                            })
+                            .filter(Boolean)
+                          const { all: available } = getAvailableTimeSlots({
+                            selectedDate: nextDate,
+                            bookedSlots: dateBooked,
+                            hidePastSlots: true,
+                          })
+                          const currentStillValid = available.some(
+                            (slot) => slot.value === String(form.appointment_time || '').slice(0, 5)
+                          )
+                          if (!currentStillValid) {
+                            updateField('appointment_time', available.length > 0 ? available[0].value : '')
+                          }
+                        }
+                      }}
                       className={inputClass(errors.appointment_date)}
                     />
                   </FormField>
 
                   <FormField label="Appointment Time" required error={errors.appointment_time}>
-                    {isNewUnregisteredBooking ? (
-                      <CustomTimePicker
-                        value={form.appointment_time}
-                        error={errors.appointment_time}
-                        onChange={(e) => updateField('appointment_time', e.target.value)}
-                        className={inputClass(errors.appointment_time)}
-                      />
-                    ) : (
-                      <input
-                        type="time"
-                        value={form.appointment_time}
-                        onChange={(e) => updateField('appointment_time', e.target.value)}
-                        className={inputClass(errors.appointment_time)}
-                      />
-                    )}
+                    <CustomTimePicker
+                      value={form.appointment_time}
+                      selectedDate={form.appointment_date}
+                      bookedSlots={bookedSlotsForDate}
+                      hidePastSlots={!isConversionMode}
+                      error={errors.appointment_time}
+                      onChange={(e) => updateField('appointment_time', e.target.value)}
+                      className={inputClass(errors.appointment_time)}
+                    />
                   </FormField>
 
                   <FormField label="Consultant Doctor" required error={errors.assigned_doctor}>
@@ -1504,19 +1636,6 @@ export function BookAppointmentForm({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <FormField label="City" required error={errors.city}>
-                    <input
-                      type="text"
-                      placeholder="Enter city"
-                      readOnly={isConversionMode}
-                      disabled={isConversionMode}
-                      tabIndex={isConversionMode ? -1 : undefined}
-                      value={form.city}
-                      onChange={(e) => updateField('city', e.target.value)}
-                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.city)}
-                    />
-                  </FormField>
-
                   <FormField label="State" required error={errors.state}>
                     <CustomSelect
                       disabled={isConversionMode}
@@ -1530,6 +1649,19 @@ export function BookAppointmentForm({
                         <option key={st} value={st}>{st}</option>
                       ))}
                     </CustomSelect>
+                  </FormField>
+
+                  <FormField label="City" required error={errors.city}>
+                    <input
+                      type="text"
+                      placeholder="Enter city"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.city}
+                      onChange={(e) => updateField('city', e.target.value)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.city)}
+                    />
                   </FormField>
 
                   <FormField label="Pincode" required error={errors.pincode}>

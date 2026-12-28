@@ -76,7 +76,7 @@ export function computeDropdownPosition({
 
   const openUpward =
     placement !== 'bottom' &&
-    spaceBelow < Math.min(maxMenuHeight, 160) &&
+    spaceBelow < maxMenuHeight &&
     spaceAbove > spaceBelow
 
   const width = Math.max(rect.width, minWidth)
