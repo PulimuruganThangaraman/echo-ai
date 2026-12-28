@@ -441,6 +441,7 @@ export const patientService = {
     invalidatePatients();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('echoai_visits_updated'));
+      window.dispatchEvent(new Event('echoai_scans_updated'));
     }
     return response.data;
   },
@@ -450,6 +451,7 @@ export const patientService = {
     invalidatePatients();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('echoai_visits_updated'));
+      window.dispatchEvent(new Event('echoai_scans_updated'));
     }
     return response.data;
   },
@@ -459,6 +461,7 @@ export const patientService = {
     invalidatePatients();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('echoai_visits_updated'));
+      window.dispatchEvent(new Event('echoai_scans_updated'));
     }
     return response.data;
   },
@@ -468,6 +471,7 @@ export const patientService = {
     invalidatePatients();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('echoai_visits_updated'));
+      window.dispatchEvent(new Event('echoai_scans_updated'));
     }
     return response.data;
   },

@@ -1,9 +1,13 @@
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import Sidebar from './Sidebar'
 import NotificationDropdown from './NotificationDropdown'
 import AppointmentReminderBanner from './AppointmentReminderBanner'
 import { getCurrentUser } from '../api/authService'
+import { patientService } from '../api/patientService'
+import { scanService } from '../api/scanService'
+import { resolvePatientDisplayId } from '../utils/patientId'
 
 const ROUTE_LABELS = {
   home: 'Home',
@@ -38,7 +42,7 @@ function formatSegmentLabel(segment) {
     .join(' ')
 }
 
-function buildBreadcrumbs(pathname, search) {
+function buildBreadcrumbs(pathname, search, reportPatientDisplayId = '') {
   const segments = pathname.split('/').filter(Boolean)
   if (segments.length === 0 || (segments.length === 1 && segments[0] === 'home')) {
     return [{ label: 'Home', to: '/home' }]
@@ -99,7 +103,7 @@ function buildBreadcrumbs(pathname, search) {
       (fromParam !== 'reports' && Boolean(params.get('visit')))
     const appointmentRoute = fromParam === 'visits' ? '/visits' : '/appointments'
     crumbs.push(openedFromAppointment ? { label: 'Appointment', to: appointmentRoute } : { label: 'Reports', to: '/reports' })
-    crumbs.push({ label: 'Report' })
+    crumbs.push({ label: reportPatientDisplayId || 'Report' })
     return crumbs
   }
 
@@ -112,7 +116,7 @@ function buildBreadcrumbs(pathname, search) {
     const openedFromAppointment = Boolean(params.get('visit')) || fromParam === 'appointment'
     const appointmentRoute = fromParam === 'visits' ? '/visits' : '/appointments'
     crumbs.push(openedFromAppointment ? { label: 'Appointment', to: appointmentRoute } : { label: 'Reports', to: '/reports' })
-    crumbs.push({ label: formatSegmentLabel(first) })
+    crumbs.push({ label: reportPatientDisplayId || formatSegmentLabel(first) })
     return crumbs
   }
 
@@ -158,6 +162,7 @@ function buildBreadcrumbs(pathname, search) {
 
 function Layout({ children }) {
   const location = useLocation()
+  const [reportPatientDisplayId, setReportPatientDisplayId] = useState('')
   const normalizedPath = location.pathname.replace(/\/+$/, '')
   const isHomePage = normalizedPath === '/home'
   const isAppointmentPage =
@@ -165,7 +170,78 @@ function Layout({ children }) {
     normalizedPath.startsWith('/visits/') ||
     normalizedPath === '/appointments' ||
     normalizedPath.startsWith('/appointments/')
-  const breadcrumbs = buildBreadcrumbs(location.pathname, location.search)
+
+  useEffect(() => {
+    const segments = location.pathname.split('/').filter(Boolean)
+    const first = segments[0]
+    const isReportRoute =
+      first === 'echo-studies' ||
+      first === 'adult-echo-report' ||
+      first === 'fetal-echo-report' ||
+      first === 'pediatric-echo-report'
+
+    if (!isReportRoute) {
+      setReportPatientDisplayId('')
+      return
+    }
+
+    const params = new URLSearchParams(location.search || '')
+    const patientParam = String(
+      params.get('patient') || params.get('patientId') || params.get('patient_id') || ''
+    ).trim()
+    const scanIdParam =
+      first !== 'echo-studies' && segments[1] && /^\d+$/.test(segments[1])
+        ? segments[1]
+        : String(params.get('scan') || params.get('scanId') || '').trim()
+
+    if (patientParam && !/^\d+$/.test(patientParam)) {
+      setReportPatientDisplayId(patientParam)
+      return
+    }
+
+    let cancelled = false
+    const resolveId = async () => {
+      try {
+        if (patientParam) {
+          const res = await patientService.getPatient(patientParam)
+          const patient = res?.data
+          if (!cancelled && patient) {
+            const disp = resolvePatientDisplayId(patient)
+            setReportPatientDisplayId(disp && disp !== '#' ? disp : '')
+            return
+          }
+        }
+        if (scanIdParam) {
+          const scanRes = await scanService.getScan(scanIdParam)
+          const scan = scanRes?.data
+          if (!cancelled && scan) {
+            if (scan.patient_display_id && scan.patient_display_id !== '#') {
+              setReportPatientDisplayId(scan.patient_display_id)
+              return
+            }
+            if (scan.patient_id) {
+              const pRes = await patientService.getPatient(scan.patient_id)
+              if (!cancelled && pRes?.data) {
+                const disp = resolvePatientDisplayId(pRes.data, scan)
+                setReportPatientDisplayId(disp && disp !== '#' ? disp : '')
+                return
+              }
+            }
+          }
+        }
+        if (!cancelled) setReportPatientDisplayId('')
+      } catch {
+        if (!cancelled) setReportPatientDisplayId('')
+      }
+    }
+
+    resolveId()
+    return () => {
+      cancelled = true
+    }
+  }, [location.pathname, location.search])
+
+  const breadcrumbs = buildBreadcrumbs(location.pathname, location.search, reportPatientDisplayId)
 
   return (
     <div className="flex h-screen overflow-hidden bg-white text-slate-900 font-sans">
