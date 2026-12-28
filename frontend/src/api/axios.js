@@ -31,6 +31,15 @@ api.interceptors.request.use(
     if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
       delete config.headers['Content-Type'];
     }
+    try {
+      const rawUser = localStorage.getItem('echoai_user') || sessionStorage.getItem('echoai_user');
+      if (rawUser && config.headers && !config.headers['X-User-Role'] && !config.headers['x-user-role']) {
+        const parsed = JSON.parse(rawUser);
+        if (parsed?.role) {
+          config.headers['X-User-Role'] = parsed.role;
+        }
+      }
+    } catch {}
     return config;
   },
   (error) => {

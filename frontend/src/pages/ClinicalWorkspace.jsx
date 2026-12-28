@@ -966,12 +966,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
   const isFinalized = Boolean(data.isFinalized || data.finalized)
 
-  useEffect(() => {
-    if (isFinalized && activeTab !== 'Preview') {
-      setActiveTab('Preview')
-    }
-  }, [isFinalized, activeTab])
-
   const handleConfirmFinalization = async () => {
     if (isFinalizing || savingRef.current || isFinalized || !isDoctor) return
     setIsFinalizing(true)
@@ -1179,7 +1173,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${overallStatusBadgeClass}`}
             title="Overall report status"
           >
-            {overallReportStatus}
+            {overallReportStatus === 'In Progress' ? 'Report In Progress' : overallReportStatus}
           </span>
           <button
             type="button"
@@ -1228,7 +1222,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               <input
                 type="text"
                 readOnly
-                className="field-control bg-slate-50 text-slate-700 cursor-default"
+                className="field-control !bg-slate-100 !text-slate-700 cursor-default"
                 value={
                   patient
                     ? (patient.patient_id || String(patient.id || ''))
@@ -1242,7 +1236,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               <input
                 type="text"
                 readOnly
-                className="field-control bg-slate-50 text-slate-700 cursor-default"
+                className="field-control !bg-slate-100 !text-slate-700 cursor-default"
                 value={(() => {
                   const currentVisit = visits.find((v) => String(v.id) === String(visitId))
                   if (currentVisit?.visit_date) {
@@ -1282,10 +1276,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           items={tabsByType[scanType] || FETAL_LAYOUT_TABS}
           value={activeTab}
           onChange={(nextTab) => {
-            if (isFinalized && nextTab !== 'Preview') return
             setActiveTab(nextTab)
           }}
-          isTabDisabled={(tab) => isFinalized && tab !== 'Preview'}
         />
       </div>
       <fieldset disabled={isFinalized} className="contents">
@@ -1453,6 +1445,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           />
         )}
 
+      </fieldset>
         {/* Fetal Images */}
         {usesFetalLayout(scanType) && activeTab === 'Images' && (
           <ReportImagesTab
@@ -1461,14 +1454,22 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             images={reportImages}
             setImages={setReportImages}
             selectedImageIds={data.selectedImageIds}
-            onSelectedImageIdsChange={(ids) => setData((prev) => ({ ...prev, selectedImageIds: ids }))}
+            onSelectedImageIdsChange={(ids) => {
+              if (isFinalized) return
+              setData((prev) => ({ ...prev, selectedImageIds: ids }))
+            }}
             currentUser={currentUser}
             loading={loadingImages}
+            readOnly={isFinalized}
             viewOptions={usesMomFields(scanType) ? pediatricImageViews : null}
             imageMeta={data.imageMeta}
-            onImageMetaChange={(update) => setData((prev) => ({ ...prev, imageMeta: update(prev.imageMeta || {}) }))}
+            onImageMetaChange={(update) => {
+              if (isFinalized) return
+              setData((prev) => ({ ...prev, imageMeta: update(prev.imageMeta || {}) }))
+            }}
           />
         )}
+      <fieldset disabled={isFinalized} className="contents">
 
         {/* Fetal Final Impression */}
         {usesFetalLayout(scanType) && (activeTab === 'Final Impression' || activeTab === 'Impression') && (
@@ -1545,8 +1546,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           doctors={doctors}
           facilitySettings={facilitySettings}
           images={reportImages}
-          onNavigateTab={isFinalized ? null : (tab) => setActiveTab(normalizeTabName(tab, scanType))}
-          onPrevious={isFinalized ? null : (currentIndex > 0 ? handlePrevious : null)}
+          onNavigateTab={(tab) => setActiveTab(normalizeTabName(tab, scanType))}
+          onPrevious={currentIndex > 0 ? handlePrevious : null}
           footerTopRow={
             <>
               <div className="w-full sm:w-44 shrink-0">
@@ -1983,13 +1984,15 @@ function Impression({
           <div className="mt-3">
             <IcdCommentsInput
               value={data.icdComments}
-              onChange={(entries) =>
+              disabled={isFinalized}
+              onChange={(entries) => {
+                if (isFinalized) return
                 setData((prev) => ({
                   ...prev,
                   icdComments: entries,
                   icdCode: entries.map((item) => item.code).filter(Boolean).join(', '),
                 }))
-              }
+              }}
             />
           </div>
           <div className="mt-3">
@@ -3167,7 +3170,7 @@ function ReferralLetter({ data, setData, doctors, patient }) {
   )
 }
 
-function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, facilitySettings = null, images = [], onNavigateTab, onPrevious, footerTopRow = null }) {
+export function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, facilitySettings = null, images = [], onNavigateTab, onPrevious, footerTopRow = null }) {
   if (usesFetalLayout(scanType)) {
     return (
       <FetalEchoTemplateReport

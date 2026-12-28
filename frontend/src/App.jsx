@@ -168,7 +168,7 @@ function App() {
           <Navigate to="/dashboard" replace />
         } />
         <Route path="/reports" element={
-          <ClinicalPage><Reports /></ClinicalPage>
+          <ProtectedPage><Reports /></ProtectedPage>
         } />
         <Route path="/crm" element={
           <Navigate to="/dashboard" replace />

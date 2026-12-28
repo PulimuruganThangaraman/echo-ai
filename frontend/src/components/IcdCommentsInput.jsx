@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Search, Trash2, X } from 'lucide-react'
 import { normalizeIcdEntries, searchIcd10Codes } from '../data/icd10Codes'
 
-export default function IcdCommentsInput({ value, onChange, label = 'ICD Comments' }) {
+export default function IcdCommentsInput({ value, onChange, label = 'ICD Comments', disabled = false }) {
   const [query, setQuery] = useState('')
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const containerRef = useRef(null)
@@ -21,10 +21,12 @@ export default function IcdCommentsInput({ value, onChange, label = 'ICD Comment
   }, [])
 
   const emitEntries = (nextEntries) => {
+    if (disabled) return
     onChange(nextEntries)
   }
 
   const handleSelectSuggestion = (item) => {
+    if (disabled) return
     const exists = entries.some(
       (entry) => entry.code && entry.code.toUpperCase() === item.code.toUpperCase()
     )
@@ -36,6 +38,7 @@ export default function IcdCommentsInput({ value, onChange, label = 'ICD Comment
   }
 
   const handleAddCustom = () => {
+    if (disabled) return
     const trimmed = query.trim()
     if (!trimmed) return
     const match = trimmed.match(/^([A-Z]\d{2}(?:\.[A-Z0-9]+)?)\s*[-–:\s]\s*(.+)$/i)
@@ -69,8 +72,9 @@ export default function IcdCommentsInput({ value, onChange, label = 'ICD Comment
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
+              disabled={disabled}
               value={query}
-              onFocus={() => setDropdownOpen(true)}
+              onFocus={() => !disabled && setDropdownOpen(true)}
               onChange={(e) => {
                 setQuery(e.target.value)
                 setDropdownOpen(true)

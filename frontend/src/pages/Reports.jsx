@@ -8,16 +8,22 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Printer,
+  X,
 } from 'lucide-react'
+import { getCurrentUser } from '../api/authService'
 import { patientService } from '../api/patientService'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 import CustomSelect from '../components/CustomSelect'
+import { ReportPreview } from './ClinicalWorkspace'
 
 export default function Reports() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const [currentUser, setCurrentUser] = useState(() => getCurrentUser())
+  const isFrontDesk = Boolean(currentUser?.isFrontDesk)
   const [scans, setScans] = useState([])
   const [patients, setPatients] = useState([])
   const [clinicalReports, setClinicalReports] = useState([])
@@ -28,6 +34,14 @@ export default function Reports() {
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [navigationError, setNavigationError] = useState('')
+  const [printPreviewState, setPrintPreviewState] = useState(null)
+  const [loadingPrintPreview, setLoadingPrintPreview] = useState(false)
+
+  useEffect(() => {
+    const handleUserUpdate = () => setCurrentUser(getCurrentUser())
+    window.addEventListener('echoai_user_updated', handleUserUpdate)
+    return () => window.removeEventListener('echoai_user_updated', handleUserUpdate)
+  }, [])
 
   const fetchRegisteredReports = useCallback(() => {
     Promise.all([
@@ -176,6 +190,7 @@ export default function Reports() {
   }
 
   const openReport = (scan, { preview = false } = {}) => {
+    if (isFrontDesk) return
     const studyType = resolveStudyType(scan)
     if (!studyType) {
       setNavigationError(
@@ -202,6 +217,125 @@ export default function Reports() {
       query.set('tab', 'Preview')
     }
     navigate(`/echo-studies?${query.toString()}`)
+  }
+
+  const openFrontDeskPrintPreview = async (scan) => {
+    if (getEffectiveReportStatus(scan) !== 'Completed') return
+    const studyType = resolveStudyType(scan)
+    if (!studyType) {
+      setNavigationError(
+        `Unable to open print preview${scan?.id ? ` #${scan.id}` : ''}: unrecognized study type (${scan?.scan_type || 'none'}).`,
+      )
+      return
+    }
+    setNavigationError('')
+    setLoadingPrintPreview(true)
+    try {
+      const matchedReport = getMatchedClinicalReport(scan)
+      const [visitsRes, usersRes, settingsRes, imagesRes] = await Promise.all([
+        patientService.getVisits(scan.patient_id).catch(() => ({ data: [] })),
+        workspaceService.list('users').catch(() => ({ data: [] })),
+        workspaceService.getSettings().catch(() => ({ data: null })),
+        workspaceService.getReportImages(scan.patient_id, scan.visit_id || '', currentUser).catch(() => ({ data: [] })),
+      ])
+
+      let parsedData = {}
+      const parseFindings = (raw) => {
+        if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+          try {
+            return JSON.parse(raw)
+          } catch {}
+        }
+        return {}
+      }
+      parsedData = {
+        ...parseFindings(scan.findings),
+        ...(scan.adult_echo_report || {}),
+        ...(scan.pediatric_echo_report || {}),
+        ...(scan.fetal_echo_report || {}),
+        ...parseFindings(matchedReport?.findings),
+        ...(matchedReport?.data || {}),
+      }
+
+      const visitList = Array.isArray(visitsRes?.data) ? visitsRes.data : []
+      const visitObj = visitList.find((v) => String(v.id) === String(scan.visit_id)) || null
+      const p = patientMap.get(scan.patient_id) || null
+      const docs = (Array.isArray(usersRes?.data) ? usersRes.data : []).filter(
+        (u) => !String(u.user_type || u.role || '').toLowerCase().includes('front'),
+      )
+
+      setPrintPreviewState({
+        scanType: studyType,
+        data: {
+          ...parsedData,
+          isFinalized: true,
+          finalized: true,
+          is_finalized: true,
+          reportCompleted: true,
+        },
+        patient: p,
+        patientId: scan.patient_id,
+        visit: visitObj,
+        doctors: docs,
+        facilitySettings: settingsRes?.data || settingsRes || null,
+        images: Array.isArray(imagesRes?.data) ? imagesRes.data : [],
+      })
+    } finally {
+      setLoadingPrintPreview(false)
+    }
+  }
+
+  if (printPreviewState) {
+    return (
+      <div className="w-full space-y-4 print:space-y-0">
+        <div className="no-print print:hidden flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div>
+            <h1 className="text-base font-bold text-slate-900">
+              {printPreviewState.scanType} — Print Preview
+            </h1>
+            <p className="text-xs text-slate-500">
+              Read-only completed report output
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-3.5 py-2 text-xs font-semibold text-white transition cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPrintPreviewState(null)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              aria-label="Close print preview"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Close</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="w-full print:p-0">
+          <ReportPreview
+            scanType={printPreviewState.scanType}
+            data={printPreviewState.data}
+            setData={() => {}}
+            patient={printPreviewState.patient}
+            patientId={printPreviewState.patientId}
+            patients={patients}
+            visit={printPreviewState.visit}
+            doctors={printPreviewState.doctors}
+            facilitySettings={printPreviewState.facilitySettings}
+            images={printPreviewState.images}
+            onNavigateTab={null}
+            onPrevious={null}
+          />
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -289,7 +423,13 @@ export default function Reports() {
                 const dateStr = report.created_at ? new Date(report.created_at).toLocaleDateString() : '—'
 
                 return (
-                  <tr key={report.id} className="hover:bg-slate-50 transition cursor-pointer" onClick={() => openReport(report)}>
+                  <tr
+                    key={report.id}
+                    className={`hover:bg-slate-50 transition ${isFrontDesk ? '' : 'cursor-pointer'}`}
+                    onClick={() => {
+                      if (!isFrontDesk) openReport(report)
+                    }}
+                  >
                     <td className="px-4 py-3.5 text-xs font-semibold text-slate-500 tabular-nums">
                       {serialNumber}
                     </td>
@@ -327,26 +467,43 @@ export default function Reports() {
                     <td className="px-4 py-3.5 text-xs text-slate-500">{dateStr}</td>
                     <td className="px-4 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
-                        <button
-                          type="button"
-                          disabled={!isCompleteChecked}
-                          onClick={() => {
-                            if (!isCompleteChecked) return
-                            openReport(report, { preview: true })
-                          }}
-                          title={
-                            isCompleteChecked
-                              ? 'Open report preview to print'
-                              : 'Mark Complete in Final Impression to enable printing'
-                          }
-                          className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                            isCompleteChecked
-                              ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer'
-                              : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-60'
-                          }`}
-                        >
-                          Print
-                        </button>
+                        {isFrontDesk ? (
+                          isComplete ? (
+                            <button
+                              type="button"
+                              disabled={loadingPrintPreview}
+                              onClick={() => openFrontDeskPrintPreview(report)}
+                              title="Open print preview"
+                              className="inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer disabled:opacity-60"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>Print</span>
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400 select-none">—</span>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!isCompleteChecked}
+                            onClick={() => {
+                              if (!isCompleteChecked) return
+                              openReport(report, { preview: true })
+                            }}
+                            title={
+                              isCompleteChecked
+                                ? 'Open report preview to print'
+                                : 'Mark Complete in Final Impression to enable printing'
+                            }
+                            className={`inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                              isCompleteChecked
+                                ? 'text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer'
+                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-60'
+                            }`}
+                          >
+                            Print
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

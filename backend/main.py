@@ -2500,8 +2500,40 @@ def _is_report_finalized(row) -> bool:
             pass
     return False
 
+def _extract_caller_role(request: Request = None, data: dict = None) -> str:
+    headers = getattr(request, 'headers', {}) if request else {}
+    header_role = (
+        headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role')
+        if hasattr(headers, 'get') else ''
+    )
+    body_role = data.get('role') if isinstance(data, dict) else ''
+    nested_role = (
+        data.get('data', {}).get('role')
+        if isinstance(data, dict) and isinstance(data.get('data'), dict) else ''
+    )
+    return str(body_role or header_role or nested_role or '').strip()
+
+
+def _is_visit_report_finalized(conn, visit_id) -> bool:
+    vid_str = str(visit_id or '').strip()
+    if not vid_str or not vid_str.isdigit():
+        return False
+    vid = int(vid_str)
+    for s in conn.execute('SELECT * FROM scans WHERE visit_id = ?', (vid,)).fetchall():
+        if _is_report_finalized(s):
+            return True
+        linked = conn.execute('SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1', (s['id'],)).fetchone()
+        if _is_report_finalized(linked):
+            return True
+    return False
+
+
 @app.put('/api/scans/{scan_id}')
-def update_scan(scan_id: int, data: dict):
+def update_scan(scan_id: int, data: dict, request: Request = None):
+    caller_role = _extract_caller_role(request, data)
+    if is_frontdesk_role(caller_role):
+        raise HTTPException(status_code=403, detail="Unauthorized: Front Desk cannot edit clinical scans or reports.")
+
     conn = get_db()
     cursor = conn.cursor()
 
@@ -2741,8 +2773,16 @@ def update_visit_priority(visit_id: int, data: dict, request: Request):
 
 
 @app.delete('/api/scans/{scan_id}')
-def delete_scan(scan_id: int):
+def delete_scan(scan_id: int, request: Request = None):
+    caller_role = _extract_caller_role(request)
+    if is_frontdesk_role(caller_role):
+        raise HTTPException(status_code=403, detail="Unauthorized: Front Desk cannot delete clinical scans or reports.")
     conn = get_db()
+    existing_scan = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    linked_report = conn.execute('SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1', (scan_id,)).fetchone()
+    if _is_report_finalized(existing_scan) or _is_report_finalized(linked_report):
+        conn.close()
+        raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
     cursor = conn.cursor()
     cursor.execute('DELETE FROM scans WHERE id = ?', (scan_id,))
     conn.commit()
@@ -3253,12 +3293,9 @@ def save_zscore_references(data: dict, request: Request = None):
 @app.post('/api/clinical-reports')
 def create_report(data: dict, request: Request = None):
     headers = getattr(request, 'headers', {}) if request else {}
-    caller_role = (
-        data.get('role')
-        or (headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role') if hasattr(headers, 'get') else '')
-        or (data.get('data', {}).get('role') if isinstance(data.get('data'), dict) else '')
-        or ''
-    )
+    caller_role = _extract_caller_role(request, data)
+    if is_frontdesk_role(caller_role):
+        raise HTTPException(status_code=403, detail="Unauthorized: Front Desk cannot create or edit clinical reports.")
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
     findings_dict = {}
     if isinstance(data.get('findings'), str) and data.get('findings', '').strip().startswith('{'):
@@ -3331,12 +3368,9 @@ def create_report(data: dict, request: Request = None):
 @app.put('/api/clinical-reports/{report_id}')
 def update_report(report_id: int, data: dict, request: Request = None):
     headers = getattr(request, 'headers', {}) if request else {}
-    caller_role = (
-        data.get('role')
-        or (headers.get('x-user-role') or headers.get('X-User-Role') or headers.get('role') if hasattr(headers, 'get') else '')
-        or (data.get('data', {}).get('role') if isinstance(data.get('data'), dict) else '')
-        or ''
-    )
+    caller_role = _extract_caller_role(request, data)
+    if is_frontdesk_role(caller_role):
+        raise HTTPException(status_code=403, detail="Unauthorized: Front Desk cannot create or edit clinical reports.")
     status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '')
     report_done = data.get('data', {}).get('reportDone') if isinstance(data.get('data'), dict) else ''
     findings_dict = {}
@@ -3411,8 +3445,15 @@ def update_report(report_id: int, data: dict, request: Request = None):
     return {"success": True, "data": dict(updated)}
 
 @app.delete('/api/clinical-reports/{report_id}')
-def delete_report(report_id: int):
+def delete_report(report_id: int, request: Request = None):
+    caller_role = _extract_caller_role(request)
+    if is_frontdesk_role(caller_role):
+        raise HTTPException(status_code=403, detail="Unauthorized: Front Desk cannot delete clinical reports.")
     conn = get_db()
+    existing_report = conn.execute('SELECT * FROM clinical_reports WHERE id = ?', (report_id,)).fetchone()
+    if _is_report_finalized(existing_report):
+        conn.close()
+        raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
     cursor = conn.cursor()
     cursor.execute('DELETE FROM clinical_reports WHERE id = ?', (report_id,))
     conn.commit()
@@ -3619,6 +3660,12 @@ async def upload_media(
     caption: str = Form(''),
 ):
     _require_clinical_media_role(request)
+    if visit_id:
+        check_conn = get_db()
+        is_locked = _is_visit_report_finalized(check_conn, visit_id)
+        check_conn.close()
+        if is_locked:
+            raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
 
     original_name = os.path.basename(file.filename or 'image').strip() or 'image'
     _, ext = os.path.splitext(original_name.lower())
@@ -3726,6 +3773,12 @@ def get_report_images(
     visit_id: Optional[str] = Query(None),
 ):
     _require_clinical_media_role(request)
+    if visit_id:
+        check_conn = get_db()
+        is_locked = _is_visit_report_finalized(check_conn, visit_id)
+        check_conn.close()
+        if is_locked:
+            raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
     pid = str(patient_id or '').strip()
     if not pid:
         return {"success": True, "data": []}
@@ -3749,12 +3802,21 @@ def get_report_images(
 @app.delete('/api/report-images/{image_id}')
 def delete_report_image(image_id: int, request: Request):
     _require_clinical_media_role(request)
+    if visit_id:
+        check_conn = get_db()
+        is_locked = _is_visit_report_finalized(check_conn, visit_id)
+        check_conn.close()
+        if is_locked:
+            raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
     conn = get_db()
     _ensure_media_records_table(conn)
     row = conn.execute('SELECT * FROM media_records WHERE id = ?', (image_id,)).fetchone()
     if not row:
         conn.close()
         raise HTTPException(status_code=404, detail="Image not found")
+    if _is_visit_report_finalized(conn, row['visit_id']):
+        conn.close()
+        raise HTTPException(status_code=403, detail="This report has been finalized and is permanently read-only.")
 
     stored_name = (row['stored_filename'] or '').strip() if 'stored_filename' in row.keys() else ''
     if stored_name and re.fullmatch(r'[A-Za-z0-9._-]+', stored_name):

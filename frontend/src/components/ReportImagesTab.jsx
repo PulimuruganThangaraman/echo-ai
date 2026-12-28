@@ -64,6 +64,7 @@ export default function ReportImagesTab({
   viewOptions = null,
   imageMeta = {},
   onImageMetaChange,
+  readOnly = false,
 }) {
   const fileInputRef = useRef(null)
   const selectAllRef = useRef(null)
@@ -101,12 +102,12 @@ export default function ReportImagesTab({
   }, [someSelected])
 
   const handleToggleSelectAll = (checked) => {
-    if (!onSelectedImageIdsChange) return
+    if (readOnly || !onSelectedImageIdsChange) return
     onSelectedImageIdsChange(checked ? allImageKeys : [])
   }
 
   const handleToggleImage = (img) => {
-    if (!onSelectedImageIdsChange) return
+    if (readOnly || !onSelectedImageIdsChange) return
     const key = getReportImageKey(img)
     if (!key) return
     const next = new Set(selectedSet)
@@ -119,7 +120,7 @@ export default function ReportImagesTab({
   }
 
   const handleFiles = async (fileList) => {
-    if (uploadingRef.current) return
+    if (readOnly || uploadingRef.current) return
     const files = Array.from(fileList || [])
     if (files.length === 0) return
 
@@ -196,7 +197,7 @@ export default function ReportImagesTab({
   }
 
   const handleRemoveImage = async (img) => {
-    if (!img?.id) return
+    if (readOnly || !img?.id) return
     setDeletingId(img.id)
     try {
       await workspaceService.deleteReportImage(img.id, currentUser)
@@ -238,7 +239,7 @@ export default function ReportImagesTab({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={!patientId || isUploading}
+            disabled={!patientId || isUploading || readOnly}
             className="primary-button inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Upload className="h-4 w-4" />
@@ -255,6 +256,7 @@ export default function ReportImagesTab({
         </div>
 
         {/* Drag & Drop Upload Zone */}
+        {!readOnly && (
         <div
           onDragOver={(e) => {
             e.preventDefault()
@@ -287,6 +289,7 @@ export default function ReportImagesTab({
             Source: Local Computer Storage · Multiple images supported per visit
           </p>
         </div>
+        )}
 
         {/* Validation / Upload Errors */}
         {uploadErrors.length > 0 && (
@@ -408,15 +411,16 @@ export default function ReportImagesTab({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <label
-                          title={isSelected ? 'Deselect from report' : 'Select for report'}
-                          className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 hover:bg-slate-50 cursor-pointer"
+                          title={readOnly ? 'Read-only (finalized report)' : isSelected ? 'Deselect from report' : 'Select for report'}
+                          className={`inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 ${readOnly ? 'opacity-60 cursor-not-allowed' : 'hover:bg-slate-50 cursor-pointer'}`}
                         >
                           <input
                             type="checkbox"
                             checked={isSelected}
+                            disabled={readOnly}
                             onChange={() => handleToggleImage(img)}
                             aria-label={`Select ${img.name || 'image'} for report`}
-                            className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-600 cursor-pointer"
+                            className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-600 cursor-pointer disabled:cursor-not-allowed"
                           />
                         </label>
                         <button
@@ -430,9 +434,9 @@ export default function ReportImagesTab({
                         <button
                           type="button"
                           onClick={() => handleRemoveImage(img)}
-                          disabled={deletingId === img.id}
-                          title="Remove image"
-                          className="rounded-lg border border-red-200 bg-red-50/50 p-1.5 text-red-600 hover:bg-red-100 transition cursor-pointer disabled:opacity-50"
+                          disabled={deletingId === img.id || readOnly}
+                          title={readOnly ? 'Read-only (finalized report)' : 'Remove image'}
+                          className="rounded-lg border border-red-200 bg-red-50/50 p-1.5 text-red-600 hover:bg-red-100 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           {deletingId === img.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -444,6 +448,7 @@ export default function ReportImagesTab({
                     </div>
                     {viewOptions && (
                       <div className="space-y-2 border-t border-slate-100 p-3">
+                        <fieldset disabled={readOnly} className="contents">
                         {[
                           { name: 'view', label: 'Image View', type: 'select', options: viewOptions, addable: true, optionField: 'imageView' },
                           { name: 'description', label: 'Image Description' },
@@ -453,11 +458,13 @@ export default function ReportImagesTab({
                             key={name}
                             {...field}
                             value={imageMeta?.[imgKey]?.[name]}
-                            onChange={(value) =>
+                            onChange={(value) => {
+                              if (readOnly) return
                               onImageMetaChange((prev) => ({ ...prev, [imgKey]: { ...prev[imgKey], [name]: value } }))
-                            }
+                            }}
                           />
                         ))}
+                        </fieldset>
                       </div>
                     )}
                   </div>

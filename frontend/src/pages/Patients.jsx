@@ -344,16 +344,14 @@ export default function Patients() {
                     {/* Actions */}
                     <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1.5">
-                        {!currentUser.isFrontDesk && (
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/patients/${patient.id}/edit`)}
-                            className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
-                            title="Edit Phone, Email & Address"
-                          >
-                            <Edit className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/patients/${patient.id}/edit`)}
+                          className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                          title="Edit Patient Details"
+                        >
+                          <Edit className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </td>
                   </tr>

@@ -68,6 +68,7 @@ function Sidebar() {
       { path: '/appointments', icon: Calendar, label: 'Appointment' },
       { path: '/patients/new', icon: UserPlus, label: 'New Patient' },
       { path: '/patients', icon: Users, label: 'Patients' },
+      { path: '/reports', icon: FileText, label: 'Reports' },
       { path: '/billing-insurance', icon: Receipt, label: 'Billing' },
     ]
     : [
