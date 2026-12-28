@@ -25,6 +25,8 @@ import {
   computeHomeCardStats,
   formatShortPatientName,
   formatTimeOnly,
+  getAppointmentDate,
+  getTodayEligibleRecords,
   isActiveAppointment,
   isExcludedVisitForScans,
   isSameCalendarDay,
@@ -53,14 +55,6 @@ function formatPatientName(patient) {
     patient.patient_id ||
     'Unknown Patient'
   )
-}
-
-function getAppointmentDate(scan, visitMap) {
-  // Appointment time comes from the linked visit; fall back to the scan's own date.
-  const visit = scan.visit_id !== undefined && scan.visit_id !== null
-    ? visitMap.get(String(scan.visit_id))
-    : null
-  return parseScanDate(visit?.visit_date) || parseScanDate(scan.scan_date)
 }
 
 function isConsultationVisit(visit) {
@@ -253,6 +247,7 @@ export default function HomeOverview() {
     () =>
       computeHomeCardStats({
         uniqueScans,
+        consultationRows,
         uniqueVisits,
         visitMap,
         reports,
@@ -260,23 +255,19 @@ export default function HomeOverview() {
         supersededVisitIds,
         now,
       }),
-    [uniqueScans, uniqueVisits, visitMap, reports, patientMap, supersededVisitIds, now]
+    [uniqueScans, consultationRows, uniqueVisits, visitMap, reports, patientMap, supersededVisitIds, now]
   )
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
-    const today = new Date(now)
-    const list = [...uniqueScans, ...consultationRows].filter((scan) => {
-      if (scan.visit_id !== undefined && scan.visit_id !== null) {
-        const vidKey = String(scan.visit_id)
-        if (supersededVisitIds.has(vidKey)) return false
-        const linkedVisit = visitMap.get(vidKey)
-        if (linkedVisit && (scan.isConsultation ? !isActiveAppointment(linkedVisit) : isExcludedVisitForScans(linkedVisit))) {
-          return false
-        }
-      }
-      const apptDate = getAppointmentDate(scan, visitMap)
-      if (!apptDate || !isSameCalendarDay(apptDate, today)) return false
+    const eligible = getTodayEligibleRecords({
+      uniqueScans,
+      consultationRows,
+      visitMap,
+      supersededVisitIds,
+      now,
+    })
+    const list = eligible.filter((scan) => {
       if (!term) return true
       const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
       const name = formatPatientName(p).toLowerCase()

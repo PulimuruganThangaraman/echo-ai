@@ -7,7 +7,6 @@ function isFrontDeskRole(role) {
 }
 
 export const REMINDER_WINDOW_MS = 5 * 60 * 1000 // 5 minutes before scheduled time
-export const REMINDER_GRACE_AFTER_MS = 60 * 1000 // Keep "Starting now" visible for 60s after start
 
 const EXCLUDED_STATUSES = new Set([
   'cancelled',
@@ -99,7 +98,7 @@ export function getActiveAppointmentReminders({
 
     const scheduledMs = date.getTime()
     const remainingMs = scheduledMs - nowMs
-    if (remainingMs > REMINDER_WINDOW_MS || remainingMs < -REMINDER_GRACE_AFTER_MS) {
+    if (remainingMs > REMINDER_WINDOW_MS || remainingMs <= 0) {
       continue
     }
 

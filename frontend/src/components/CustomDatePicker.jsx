@@ -403,7 +403,15 @@ export default function CustomDatePicker({
         ref={triggerRef}
         onClick={(e) => {
           if (disabled) return
-          if (e.target === triggerRef.current) {
+          const isCalendarButton =
+            e.target instanceof Element && Boolean(e.target.closest('button[aria-label="Open calendar"]'))
+          if (isCalendarButton) return
+          setIsOpen(true)
+          const isInputEl =
+            e.target === dayRef.current ||
+            e.target === monthRef.current ||
+            e.target === yearRef.current
+          if (!isInputEl) {
             if (!segments.day) dayRef.current?.focus()
             else if (!segments.month) monthRef.current?.focus()
             else yearRef.current?.focus()
@@ -414,7 +422,7 @@ export default function CustomDatePicker({
         } ${
           disabled
             ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-75'
-            : 'hover:border-slate-300 cursor-text'
+            : 'hover:border-slate-300 cursor-pointer'
         } ${
           invalidError
             ? '!border-red-400 focus-within:!border-red-500 focus-within:ring-2 focus-within:ring-red-100'
@@ -489,7 +497,10 @@ export default function CustomDatePicker({
           aria-label="Open calendar"
           aria-haspopup="dialog"
           aria-expanded={isOpen}
-          onClick={() => !disabled && setIsOpen((prev) => !prev)}
+          onClick={(e) => {
+            e.stopPropagation()
+            if (!disabled) setIsOpen((prev) => !prev)
+          }}
           className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition ${
             disabled ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-slate-100'
           }`}

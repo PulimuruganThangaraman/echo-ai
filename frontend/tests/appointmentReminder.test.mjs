@@ -41,7 +41,7 @@ test('1. Appointment at 12:30 PM IST triggers reminder at 12:25 PM IST and not a
   assert.equal(resAtTrigger[0].scanType, 'Adult Echo')
 })
 
-test('2. Countdown decreases every second from 05:00 -> 04:59 -> 00:01 -> 00:00', () => {
+test('2. Countdown decreases every second and auto-dismisses when reaching 00:00', () => {
   assert.equal(formatCountdown(300_000), '05:00')
   assert.equal(formatCountdown(299_000), '04:59')
   assert.equal(formatCountdown(298_000), '04:58')
@@ -51,11 +51,14 @@ test('2. Countdown decreases every second from 05:00 -> 04:59 -> 00:01 -> 00:00'
   const visits = [
     { id: 10, patient_id: 1, visit_date: '2026-12-28T12:30', scan_type: 'Adult Echo', appointment_status: 'Scheduled' },
   ]
+  const at122959 = new Date('2026-12-28T12:29:59+05:30').getTime()
+  const oneSecLeft = getActiveAppointmentReminders({ visits, patientsMap, user: doctorUser, nowMs: at122959 })
+  assert.equal(oneSecLeft.length, 1)
+  assert.equal(oneSecLeft[0].countdownText, '00:01')
+
   const at1230 = new Date('2026-12-28T12:30:00+05:30').getTime()
-  const arrived = getActiveAppointmentReminders({ visits, patientsMap, user: doctorUser, nowMs: at1230 })
-  assert.equal(arrived.length, 1)
-  assert.equal(arrived[0].isArrived, true)
-  assert.equal(arrived[0].countdownText, '00:00')
+  const expired = getActiveAppointmentReminders({ visits, patientsMap, user: doctorUser, nowMs: at1230 })
+  assert.equal(expired.length, 0)
 })
 
 test('3. Front Desk and Doctor see their respective messages', () => {

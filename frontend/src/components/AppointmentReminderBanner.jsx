@@ -5,8 +5,12 @@ import { getCurrentUser } from '../api/authService'
 import { patientService } from '../api/patientService'
 import {
   getActiveAppointmentReminders,
+  getReminderDismissKey,
   getReminderUserKey,
+  isVisitEligibleForUser,
+  REMINDER_WINDOW_MS,
 } from '../utils/appointmentReminder'
+import { parseTimestamp } from '../utils/dateTime'
 
 const STORAGE_PREFIX = 'echoai_dismissed_appt_reminders:'
 
@@ -81,14 +85,6 @@ export default function AppointmentReminderBanner() {
     }
   }, [fetchReminderData])
 
-  // Single 1-second tick driving the live countdown from real wall-clock time
-  useEffect(() => {
-    const tick = setInterval(() => {
-      setNowMs(Date.now())
-    }, 1000)
-    return () => clearInterval(tick)
-  }, [])
-
   const patientsMap = useMemo(() => {
     const map = new Map()
     for (const p of patients) {
@@ -108,6 +104,40 @@ export default function AppointmentReminderBanner() {
       }),
     [visits, patientsMap, currentUser, dismissedKeys, nowMs]
   )
+
+  const hasActiveReminder = activeReminders.length > 0
+
+  // Run 1-second countdown interval only while a reminder is active; clean up on dismiss/expire
+  useEffect(() => {
+    if (hasActiveReminder) {
+      const tick = setInterval(() => {
+        setNowMs(Date.now())
+      }, 1000)
+      return () => clearInterval(tick)
+    }
+
+    // When no reminder is active, wake up when the next upcoming appointment enters the 5-min window
+    let soonestDelayMs = Infinity
+    const now = Date.now()
+    for (const visit of visits) {
+      if (!isVisitEligibleForUser(visit, currentUser)) continue
+      if (dismissedKeys.has(getReminderDismissKey(visit))) continue
+      const { date, dateOnly } = parseTimestamp(visit.visit_date)
+      if (!date || dateOnly) continue
+      const triggerAt = date.getTime() - REMINDER_WINDOW_MS
+      const remainingToStart = date.getTime() - now
+      if (remainingToStart > 0) {
+        const delay = Math.max(0, triggerAt - now)
+        if (delay < soonestDelayMs) soonestDelayMs = delay
+      }
+    }
+    if (!Number.isFinite(soonestDelayMs)) return undefined
+
+    const wakeTimer = setTimeout(() => {
+      setNowMs(Date.now())
+    }, Math.min(soonestDelayMs, 60000))
+    return () => clearTimeout(wakeTimer)
+  }, [hasActiveReminder, visits, currentUser, dismissedKeys])
 
   const currentReminder = activeReminders[0] || null
   if (!currentReminder) return null

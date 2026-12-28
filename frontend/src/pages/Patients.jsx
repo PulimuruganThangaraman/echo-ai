@@ -346,12 +346,39 @@ export default function Patients() {
                       <div className="flex items-center justify-center gap-1.5">
                         <button
                           type="button"
+                          onClick={() =>
+                            navigate(
+                              currentUser.isFrontDesk
+                                ? `/patients/${patient.id}?addVisit=1`
+                                : `/patients/${patient.id}`
+                            )
+                          }
+                          className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 hover:text-[#1f6b58] transition cursor-pointer"
+                          title="Schedule / View Visits"
+                          aria-label={`Schedule or view visits for ${formatFullName(patient)}`}
+                        >
+                          <Calendar className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => navigate(`/patients/${patient.id}/edit`)}
-                          className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
-                          title="Edit Patient Details"
+                          className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 hover:text-[#1f6b58] transition cursor-pointer"
+                          title="Edit Phone, Email & Address"
+                          aria-label={`Edit ${formatFullName(patient)}`}
                         >
                           <Edit className="h-3.5 w-3.5" />
                         </button>
+                        {!currentUser.isFrontDesk && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(patient.id)}
+                            className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition cursor-pointer"
+                            title="Delete Patient"
+                            aria-label={`Delete ${formatFullName(patient)}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

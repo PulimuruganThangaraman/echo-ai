@@ -75,11 +75,42 @@ export function formatShortPatientName(patient) {
   )
 }
 
+export function getAppointmentDate(scan, visitMap) {
+  const visit =
+    scan.visit_id !== undefined && scan.visit_id !== null && visitMap
+      ? visitMap.get(String(scan.visit_id))
+      : null
+  return parseScanDate(visit?.visit_date) || parseScanDate(scan.scan_date)
+}
+
+export function getTodayEligibleRecords({
+  uniqueScans = [],
+  consultationRows = [],
+  visitMap = new Map(),
+  supersededVisitIds = new Set(),
+  now = Date.now(),
+}) {
+  const today = new Date(now)
+  return [...uniqueScans, ...consultationRows].filter((scan) => {
+    if (scan.visit_id !== undefined && scan.visit_id !== null) {
+      const vidKey = String(scan.visit_id)
+      if (supersededVisitIds.has(vidKey)) return false
+      const linkedVisit = visitMap.get(vidKey)
+      if (linkedVisit && (scan.isConsultation ? !isActiveAppointment(linkedVisit) : isExcludedVisitForScans(linkedVisit))) {
+        return false
+      }
+    }
+    const apptDate = getAppointmentDate(scan, visitMap)
+    return Boolean(apptDate && isSameCalendarDay(apptDate, today))
+  })
+}
+
 /**
  * Computes the 4 Home page workflow summary card counts from persisted visits, scans, and reports.
  */
 export function computeHomeCardStats({
   uniqueScans = [],
+  consultationRows = [],
   uniqueVisits = [],
   visitMap = new Map(),
   reports = [],
@@ -100,46 +131,40 @@ export function computeHomeCardStats({
     return true
   })
 
-  // Group active scans by visit_id so 1 visit with multiple scan types counts as 1 Scheduled Appointment
-  const scansByVisitId = new Map()
-  activeVisitScans.forEach((s) => {
-    if (s.visit_id !== undefined && s.visit_id !== null && String(s.visit_id).trim() !== '') {
-      const k = String(s.visit_id)
-      if (!scansByVisitId.has(k)) scansByVisitId.set(k, [])
-      scansByVisitId.get(k).push(s)
-    }
+  // Card 1: Scheduled Appointments — count unique Today's Scans appointment records
+  // whose status is 'Scan not started' (exclude 'Scan In Progress', 'Scan pending', and completed stages).
+  const todayRecords = getTodayEligibleRecords({
+    uniqueScans,
+    consultationRows,
+    visitMap,
+    supersededVisitIds,
+    now,
   })
-
-  // Card 1: Scheduled Appointments
-  // Active visits whose scan workflow has not yet reached Scan completed
-  // (includes Scan not started, Scan In Progress, and Scan pending).
-  const scheduledAppointments = uniqueVisits
-    .filter((v) => {
-      if (!isActiveAppointment(v)) return false
-      if (supersededVisitIds.has(String(v.id))) return false
-      const linkedScans = scansByVisitId.get(String(v.id)) || []
-      if (linkedScans.length > 0) {
-        return linkedScans.some((s) => !COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap)))
-      }
-      const apptStatus = String(v.appointment_status || '').trim().toLowerCase()
-      return apptStatus !== 'completed'
-    })
-    .sort((a, b) => (parseScanDate(a.visit_date)?.getTime() || 0) - (parseScanDate(b.visit_date)?.getTime() || 0))
-
-  // Unlinked scans (no visit_id) before Scan completed also count toward Scheduled Appointments
-  const unlinkedScheduledScans = activeVisitScans.filter(
-    (s) =>
-      (s.visit_id === undefined || s.visit_id === null || String(s.visit_id).trim() === '') &&
-      !COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap))
+  const uniqueAppointmentKeys = new Set()
+  const scheduledVisitCandidates = []
+  todayRecords.forEach((rec) => {
+    const normStatus = getNormalizedScanStatus(rec, visitMap)
+    if (normStatus !== 'Scan not started') return
+    const hasVisit = rec.visit_id !== undefined && rec.visit_id !== null && String(rec.visit_id).trim() !== ''
+    const key = hasVisit ? `visit:${rec.visit_id}` : `scan:${rec.id}`
+    if (uniqueAppointmentKeys.has(key)) return
+    uniqueAppointmentKeys.add(key)
+    const linkedVisit = hasVisit ? visitMap.get(String(rec.visit_id)) : null
+    if (linkedVisit) scheduledVisitCandidates.push(linkedVisit)
+  })
+  scheduledVisitCandidates.sort(
+    (a, b) => (parseScanDate(a.visit_date)?.getTime() || 0) - (parseScanDate(b.visit_date)?.getTime() || 0)
   )
 
-  // Card 2: Pending Scans (0 for all statuses per workflow counting table)
+  // Card 2: Pending Scans (records that have entered the scan workflow and are not yet completed)
+  const pendingScans = activeVisitScans.filter((s) => {
+    const st = getNormalizedScanStatus(s, visitMap)
+    return st === 'Scan In Progress' || st === 'Scan pending'
+  })
   const doneScans = activeVisitScans.filter((s) =>
     COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap))
   )
-  const urgentCount = activeVisitScans.filter(
-    (s) => !COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap)) && Boolean(s.abnormal)
-  ).length
+  const urgentCount = pendingScans.filter((s) => Boolean(s.abnormal)).length
 
   // Index reports by scan_id (primary) and patient|scan_type (legacy fallback)
   const reportByScanId = new Map()
@@ -152,8 +177,8 @@ export function computeHomeCardStats({
   })
 
   // Cards 3 & 4:
-  // - Scan completed, Report in progress, Report completed -> 1 in both Waiting for Signature & Report to be Completed
-  // - Report finalized, Report dispatch (or finalized report data) -> 0 in both
+  // - Scan completed, Report in progress -> 1 in both Waiting for Signature & Report to be Completed
+  // - Report completed, Report finalized, Report dispatch (or finalized report data) -> 0 in all four cards
   let waitingSignOffCount = 0
   let reportsToCompleteCount = 0
 
@@ -169,27 +194,32 @@ export function computeHomeCardStats({
     const sd = parseReportData(s)
     const rd = parseReportData(linkedReport)
 
-    const isFinalized = Boolean(
+    const isReportDoneOrFinalized = Boolean(
       sd.isFinalized ||
       rd.isFinalized ||
+      normStatus === 'Report completed' ||
       normStatus === 'Report finalized' ||
       normStatus === 'Report dispatch'
     )
-    if (isFinalized) return
+    if (isReportDoneOrFinalized) return
 
     const isSigned = Boolean(sd.doctorSignedOff || rd.doctorSignedOff)
+    const isReportWritten = Boolean(sd.reportDone === 'Completed' || rd.reportDone === 'Completed')
     if (!isSigned) waitingSignOffCount += 1
-    reportsToCompleteCount += 1
+    if (!isReportWritten) reportsToCompleteCount += 1
   })
 
-  const nextVisit = scheduledAppointments[0] || null
+  const nextVisit =
+    scheduledVisitCandidates.find((v) => !COMPLETED_STAGE_STATUSES.has(String(v.appointment_status || ''))) ||
+    scheduledVisitCandidates[0] ||
+    null
   const nextPatient = nextVisit ? patientMap.get(String(nextVisit.patient_id)) : null
 
   return {
-    pendingLeft: 0,
-    todayTotal: activeVisitScans.length,
+    pendingLeft: pendingScans.length,
+    todayTotal: pendingScans.length + doneScans.length,
     doneCount: doneScans.length,
-    scheduledCount: scheduledAppointments.length + unlinkedScheduledScans.length,
+    scheduledCount: uniqueAppointmentKeys.size,
     nextVisitTime: nextVisit ? formatTimeOnly(nextVisit.visit_date) : null,
     nextVisitDate:
       nextVisit && !isSameCalendarDay(parseScanDate(nextVisit.visit_date), nowDate)
