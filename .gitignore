@@ -2,7 +2,7 @@
 node_modules/
 backend/venv/
 backend/__pycache__/
-
+GIT_COMMANDS.md
 # Build outputs
 frontend/dist/
 frontend/build/
