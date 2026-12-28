@@ -2212,7 +2212,7 @@ def _is_report_finalized(row) -> bool:
     if not row:
         return False
     row_dict = dict(row) if not isinstance(row, dict) else row
-    if str(row_dict.get('status') or '').strip().lower() == 'completed':
+    if row_dict.get('is_finalized') in (True, 1):
         return True
     raw_findings = row_dict.get('findings') or ''
     if isinstance(raw_findings, str) and raw_findings.strip().startswith('{'):
@@ -2795,6 +2795,9 @@ def delete_impression_template(template_id: int):
     return _delete_narrative_template('impression_templates', template_id, 'final impression')
 
 # Clinical Reports Endpoints
+# clinical_reports has no visit column; the visit comes from the linked scan (NULL when there is no scan).
+_REPORT_VISIT_SQL = '(SELECT s.visit_id FROM scans s WHERE s.id = cr.scan_id) AS visit_id'
+
 @app.get('/api/clinical-reports')
 def get_reports(
     patient_id: Optional[int] = Query(None),
@@ -2804,14 +2807,14 @@ def get_reports(
     conn = get_db()
     if registered_only:
         query = f'''
-            SELECT cr.* FROM clinical_reports cr
+            SELECT cr.*, {_REPORT_VISIT_SQL} FROM clinical_reports cr
             INNER JOIN patients p ON cr.patient_id = p.id
             WHERE {_REGISTERED_PATIENT_SQL_FILTER}
         '''
         prefix = 'cr.'
     else:
-        query = 'SELECT * FROM clinical_reports WHERE 1=1'
-        prefix = ''
+        query = f'SELECT cr.*, {_REPORT_VISIT_SQL} FROM clinical_reports cr WHERE 1=1'
+        prefix = 'cr.'
     params_list = []
 
     if patient_id is not None:
@@ -2922,21 +2925,18 @@ def create_report(data: dict, request: Request = None):
         or findings_dict.get('isFinalized')
         or findings_dict.get('finalized')
     )
-    status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '') or ('In Progress' if str(report_done).strip().lower() == 'in progress' else 'draft')
+    raw_status = data.get('status') or (data.get('data', {}).get('investigationStatus') if isinstance(data.get('data'), dict) else '')
     if is_finalized:
         status = 'Completed'
-    is_completed = is_finalized or status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+    elif str(raw_status or '').strip().lower() == 'completed':
+        status = 'In Progress'
+    else:
+        status = raw_status or ('In Progress' if str(report_done).strip().lower() in ('in progress', 'completed') else 'draft')
 
     if is_finalized and not is_doctor_role(caller_role):
         raise HTTPException(
             status_code=403,
             detail="Unauthorized: Only users with Doctor role can finalize a report."
-        )
-
-    if is_completed and not is_doctor_role(caller_role):
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Only users with Doctor role can mark report as Completed."
         )
 
     conn = get_db()
@@ -3006,18 +3006,13 @@ def update_report(report_id: int, data: dict, request: Request = None):
     )
     if is_finalized:
         status = 'Completed'
-    is_completed = is_finalized or status == 'Completed' or report_done == 'Completed' or bool(data.get('reportCompleted')) or bool(data.get('data', {}).get('reportCompleted') if isinstance(data.get('data'), dict) else False)
+    elif str(status or '').strip().lower() == 'completed':
+        status = 'In Progress'
 
     if is_finalized and not is_doctor_role(caller_role):
         raise HTTPException(
             status_code=403,
             detail="Unauthorized: Only users with Doctor role can finalize a report."
-        )
-
-    if is_completed and not is_doctor_role(caller_role):
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Only users with Doctor role can mark report as Completed."
         )
 
     conn = get_db()

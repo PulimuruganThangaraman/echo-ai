@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { workspaceService } from '../api/workspaceService'
+import { Field } from './WorkspaceUI'
 
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif']
 const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024 // 1 GB (1024 MB)
@@ -59,6 +60,10 @@ export default function ReportImagesTab({
   onSelectedImageIdsChange,
   currentUser,
   loading = false,
+  // Pass view options to collect a view, description and comments per image (saved with the report).
+  viewOptions = null,
+  imageMeta = {},
+  onImageMetaChange,
 }) {
   const fileInputRef = useRef(null)
   const selectAllRef = useRef(null)
@@ -200,6 +205,10 @@ export default function ReportImagesTab({
         const deletedKey = getReportImageKey(img)
         onSelectedImageIdsChange(selectedImageIds.filter((id) => String(id) !== deletedKey))
       }
+      onImageMetaChange?.((prev) => {
+        const { [getReportImageKey(img)]: _removed, ...rest } = prev
+        return rest
+      })
       if (previewImage?.id === img.id) {
         setPreviewImage(null)
       }
@@ -433,6 +442,24 @@ export default function ReportImagesTab({
                         </button>
                       </div>
                     </div>
+                    {viewOptions && (
+                      <div className="space-y-2 border-t border-slate-100 p-3">
+                        {[
+                          { name: 'view', label: 'Image View', type: 'select', options: viewOptions, addable: true, optionField: 'imageView' },
+                          { name: 'description', label: 'Image Description' },
+                          { name: 'comments', label: 'Image Comments' },
+                        ].map(({ name, ...field }) => (
+                          <Field
+                            key={name}
+                            {...field}
+                            value={imageMeta?.[imgKey]?.[name]}
+                            onChange={(value) =>
+                              onImageMetaChange((prev) => ({ ...prev, [imgKey]: { ...prev[imgKey], [name]: value } }))
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )
               })}

@@ -19,11 +19,32 @@ import {
 import { patientService } from '../api/patientService'
 import { referralDoctorService } from '../api/referralDoctorService'
 import { workspaceService } from '../api/workspaceService'
+import { scanService } from '../api/scanService'
 import { getCurrentUser } from '../api/authService'
 import {
-  adult2D, adultDoppler, adultEchoSections, adultNormalImpressionLines, splitImpressionLines, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
+  adult2D, adultDoppler, adultNormalImpressionLines, splitImpressionLines, aortic, echoSections, fetalBiometry, fetalDoppler, impressionFields,
   mMode, mModeFields, pediatricBiometry, pediatricDoppler, pisa,
 } from '../data/clinicalFields'
+import {
+  PEDIATRIC_TYPE, PED_TABS, pediatric2DKeys, pediatricAnatomySections, pediatricBodyKeys, pediatricDopplerKeys,
+  pediatricImageViews, pediatricMModeKeys, pediatricTabs,
+} from '../data/pediatricEchoFields'
+import {
+  ADULT_DISCLAIMER, ADULT_TABS, ADULT_TYPE, adultBiometryKeys, adultBodyKeys, adultDopplerKeys, adultFindingSections, adultMModeKeys, adultTabs,
+} from '../data/adultEchoFields'
+import {
+  adultHasContentBeyond, adultRetiredEntries, applyAdultNormals, calculateAdult, clearAdultData, migrateAdultData, selectAdultStudy,
+} from '../utils/adultEcho'
+import {
+  Adult2DMeasurements, AdultAnatomy, AdultMMode, AdultPatientInformation, AdultPulsedDoppler,
+} from '../components/AdultEchoTabs'
+import {
+  PED_SCHEMA_VERSION, applyPediatricNormals, calculatePediatric, clearPediatricData, hasContentBeyond,
+  migratePediatricData, selectPediatricStudy,
+} from '../utils/pediatricEcho'
+import {
+  Pediatric2DMeasurements, PediatricAnatomy, PediatricMMode, PediatricPatientInformation, PediatricPulsedDoppler, RetiredEntries,
+} from '../components/PediatricEchoTabs'
 
 // Adult and Pediatric reports use the same tabs, fields and preview as Fetal.
 const FETAL_LAYOUT_TABS = ['Gestation Details', 'Structural Details', 'Cardiac Biometry', 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview']
@@ -33,25 +54,21 @@ function usesFetalLayout(type) {
   return FETAL_LAYOUT_TYPES.has(type)
 }
 
-// Scan types whose structural/biometry/M-mode/doppler fields follow the EchoAI MOM (8 Dec) field list
-// instead of the fetal ones. Pediatric uses mm (per the MOM pediatric sheet); adult uses cm.
-const MOM_FIELD_TYPES = ['Adult Echo', 'Pediatric Echo']
+// Scan types whose fields follow the EchoAI MOM lists instead of the fetal ones: Adult (8 Dec) in
+// data/adultEchoFields.js, Pediatric (22 Dec) in data/pediatricEchoFields.js.
+const MOM_FIELD_TYPES = [ADULT_TYPE, PEDIATRIC_TYPE]
 const usesMomFields = (type) => MOM_FIELD_TYPES.includes(type)
-const momUnitFor = (type) => (type === 'Pediatric Echo' ? 'mm' : 'cm')
+const isPediatricType = (type) => type === PEDIATRIC_TYPE
 
-// Adult and Pediatric Echo tabs follow the EchoAI MOM (8 Dec) sections; only the biometry tab name differs.
-const ADULT_SITUS_TAB = 'Situs & Cardiac Connections'
-const ADULT_VALVES_TAB = 'Valves & Ventricular Function'
-const momTabs = (biometryTab) => ['Patient Information', ADULT_SITUS_TAB, ADULT_VALVES_TAB, biometryTab, 'Pulsed Doppler', 'M mode', 'Images', 'Final Impression', 'Preview']
-const MOM_BIOMETRY_TAB = { 'Adult Echo': 'Adult Biometry', 'Pediatric Echo': 'Pediatric Biometry' }
+const MOM_BIOMETRY_TAB = { [ADULT_TYPE]: ADULT_TABS.twoD, [PEDIATRIC_TYPE]: PED_TABS.twoD }
 
-const isBiometryTab = (tab) => ['Cardiac Biometry', 'Cardiometry', 'Biometry', 'Adult Biometry', 'Pediatric Biometry'].includes(tab)
-const isStructuralTab = (tab) => ['Structural Details', 'Echo details', ADULT_SITUS_TAB, ADULT_VALVES_TAB].includes(tab)
+const isBiometryTab = (tab) => ['Cardiac Biometry', 'Cardiometry', 'Biometry', 'Adult Biometry', 'Pediatric Biometry', PED_TABS.twoD].includes(tab)
+const isStructuralTab = (tab) => ['Structural Details', 'Echo details', 'Situs & Cardiac Connections', 'Valves & Ventricular Function', PED_TABS.anatomy].includes(tab)
 const biometryTabFor = (type) => MOM_BIOMETRY_TAB[type] || 'Cardiac Biometry'
 
 const tabsByType = {
-  'Adult Echo': momTabs(MOM_BIOMETRY_TAB['Adult Echo']),
-  'Pediatric Echo': momTabs(MOM_BIOMETRY_TAB['Pediatric Echo']),
+  [ADULT_TYPE]: adultTabs,
+  [PEDIATRIC_TYPE]: pediatricTabs,
   'Fetal Echo': FETAL_LAYOUT_TABS,
 }
 
@@ -65,9 +82,12 @@ function resolveWorkspaceStudyType(rawType, fallback = 'Adult Echo') {
 
 function normalizeTabName(tab, type) {
   if (usesMomFields(type)) {
-    if (tab === 'Gestation Details' || tab === 'LMP details') return 'Patient Information'
-    if (tab === 'Structural Details' || tab === 'Echo details') return ADULT_SITUS_TAB
+    if (tab === 'Gestation Details' || tab === 'LMP details') return PED_TABS.patient
+    if (isStructuralTab(tab)) return PED_TABS.anatomy
     if (isBiometryTab(tab)) return biometryTabFor(type)
+    if (tab === 'Doppler') return PED_TABS.doppler
+    if (['M mode', 'M-Mode'].includes(tab)) return PED_TABS.mMode
+    if (tab === 'Impression') return PED_TABS.impression
   }
   if (usesFetalLayout(type)) {
     if (tab === 'LMP details') return 'Gestation Details'
@@ -77,6 +97,14 @@ function normalizeTabName(tab, type) {
     if (tab === 'Impression') return 'Final Impression'
   }
   return tab
+}
+
+const FETAL_DISCLAIMER = 'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.'
+const PEDIATRIC_DISCLAIMER = 'Pediatric Echocardiography has inherent technical limitations related to patient cooperation, body habitus and acoustic windows. Subtle defects or evolving cardiac conditions cannot be completely excluded on a single study.'
+
+const defaultDisclaimer = (type) => {
+  if (isPediatricType(type)) return PEDIATRIC_DISCLAIMER
+  return type === ADULT_TYPE ? ADULT_DISCLAIMER : FETAL_DISCLAIMER
 }
 
 const emptyData = (type = 'Adult Echo') => ({
@@ -95,7 +123,7 @@ const emptyData = (type = 'Adult Echo') => ({
   headerComments: '',
   impression: '',
   recommendations: '',
-  disclaimer: 'Fetal Echocardiography has inherent technical limitations related to fetal lie, gestational age and acoustic windows. Subtle defects (certain holes/ valve lesions), lesions which evolve in-utero (like heart muscle diseases, arrhythmias) cannot be completely ruled out prenatally. This study evaluates fetal heart and does not exclude chromosomal or extracardiac abnormalities.',
+  disclaimer: defaultDisclaimer(type),
   auditorComments: '',
   rhythm: 'Normal',
   rhythmComments: '',
@@ -106,6 +134,7 @@ const emptyData = (type = 'Adult Echo') => ({
   investigationStatus: 'Draft',
   customMeasurements: [{ name: '', value: '', unit: 'mm' }],
   clips: [],
+  ...(isPediatricType(type) ? { pedSchemaVersion: PED_SCHEMA_VERSION } : {}),
 })
 
 const DEFAULT_BOILERPLATE_KEYS = new Set([
@@ -129,6 +158,8 @@ const DEFAULT_BOILERPLATE_KEYS = new Set([
   'patientDisplayId',
   'clips',
   'customMeasurements',
+  'pedSchemaVersion',
+  'visitId',
 ])
 
 function hasEnteredReportData(reportData = {}, images = []) {
@@ -208,6 +239,10 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [params, setParams] = useSearchParams()
   const initialScanType = resolveWorkspaceStudyType(params.get('type'), initialType)
   const [scanType, setScanType] = useState(initialScanType)
+  const isPediatric = isPediatricType(scanType)
+  const isAdult = scanType === ADULT_TYPE
+  // Adult/Pediatric: the scan that belongs to the selected visit (the URL may still name another visit's scan).
+  const [visitScanId, setVisitScanId] = useState('')
   const [activeTab, setActiveTab] = useState(() => {
     const requestedTab = params.get('tab')
     const validTabs = tabsByType[initialScanType] || FETAL_LAYOUT_TABS
@@ -238,6 +273,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [isFinalizing, setIsFinalizing] = useState(false)
   const [currentUser, setCurrentUser] = useState(() => getCurrentUser())
   const [zScoreRefs, setZScoreRefs] = useState({})
+  const [facilitySettings, setFacilitySettings] = useState(null)
 
   const isClinician = Boolean(currentUser?.isClinician)
   const isDoctor = !currentUser?.isFrontDesk && !isClinician && (
@@ -289,9 +325,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   }, [patients])
 
   useEffect(() => {
-    Promise.all([patientService.getPatients(), referralDoctorService.getReferralDoctors()])
-      .then(([p, d]) => { setPatients(p.data || []); setDoctors(d.data || []) })
-      .catch(() => { setPatients([]); setDoctors([]) })
+    Promise.all([patientService.getPatients(), referralDoctorService.getReferralDoctors(), workspaceService.getSettings()])
+      .then(([p, d, s]) => { setPatients(p.data || []); setDoctors(d.data || []); setFacilitySettings(s?.data || null) })
+      .catch(() => { setPatients([]); setDoctors([]); setFacilitySettings(null) })
   }, [])
 
   useEffect(() => {
@@ -302,12 +338,25 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   useEffect(() => {
     setSaved(false)
     setErrors({})
-    workspaceService.getReports({ patient_id: patientId || undefined, visit_id: visitId || undefined })
-      .then((result) => {
+    let cancelled = false
+    Promise.all([
+      workspaceService.getReports({ patient_id: patientId || undefined, visit_id: visitId || undefined }),
+      usesMomFields(scanType) && patientId ? scanService.getScansByPatient(patientId).catch(() => null) : null,
+    ])
+      .then(([result, scanResult]) => {
+        if (cancelled) return
         const urlScanId = params.get('scanId')
         const list = result.data || []
-        const match =
-          (urlScanId && list.find((report) => String(report.scan_id) === String(urlScanId))) ||
+        const selectStudy = isPediatric ? selectPediatricStudy : selectAdultStudy
+        const visitStudy = usesMomFields(scanType)
+          ? selectStudy({
+            reports: list, scans: scanResult?.data ?? null, urlScanId, visitId, visitCount: visits.length,
+          })
+          : null
+        if (visitStudy) setVisitScanId(visitStudy.scanId)
+        const match = visitStudy
+          ? visitStudy.report
+          : (urlScanId && list.find((report) => String(report.scan_id) === String(urlScanId))) ||
           list.find((report) => report.scan_type === scanType && (!urlScanId || !report.scan_id)) ||
           list.find((report) => report.scan_type === scanType)
         const defaultTitle = `${scanType} Report`
@@ -320,34 +369,41 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               parsedData = { ...parsedData, ...JSON.parse(match.findings) }
             } catch (e) { }
           }
-          const resolvedStatus = match.status || parsedData.investigationStatus || 'Draft'
-          const hasExplicitCompleted = typeof parsedData.reportCompleted === 'boolean'
-          const isCompletedStatus = hasExplicitCompleted
-            ? parsedData.reportCompleted
-            : String(resolvedStatus).toLowerCase() === 'completed' || parsedData.reportDone === 'Completed'
+          const resolvedReportVisitId = match.visit_id || parsedData.visitId
+          if (!visitId && resolvedReportVisitId) {
+            setVisitId(String(resolvedReportVisitId))
+          }
+          if (isPediatric) parsedData = migratePediatricData(parsedData)
+          if (isAdult) parsedData = migrateAdultData(parsedData)
           const isFinalizedRecord = Boolean(
-            parsedData.isFinalized ||
-            parsedData.finalized ||
-            parsedData.is_finalized ||
-            String(resolvedStatus).toLowerCase() === 'completed' ||
-            isCompletedStatus,
+            parsedData.isFinalized === true ||
+            parsedData.finalized === true ||
+            parsedData.is_finalized === true ||
+            match.is_finalized === 1 ||
+            match.is_finalized === true,
           )
+          const rawResolvedStatus = match.status || parsedData.investigationStatus || 'Draft'
+          const normalizedRawStatus = String(rawResolvedStatus).trim().toLowerCase()
+          const resolvedStatus = isFinalizedRecord
+            ? 'Completed'
+            : normalizedRawStatus === 'pending sign-off' || normalizedRawStatus === 'pending signoff'
+              ? 'Pending Sign-off'
+              : normalizedRawStatus === 'draft' && !hasEnteredReportData(parsedData, [])
+                ? 'Draft'
+                : 'In Progress'
           const mergedData = {
             ...emptyData(scanType),
             indication: parsedData.indication || selectedVisit?.notes || '',
             ...parsedData,
             reportTitle: parsedData.reportTitle || match.report_title || defaultTitle,
-            // Reports saved before the flag existed: the old tick set reportCompleted.
-            doctorSignedOff: parsedData.doctorSignedOff ?? Boolean(parsedData.reportCompleted),
+            doctorSignedOff: isFinalizedRecord ? true : Boolean(parsedData.doctorSignedOff),
             isFinalized: isFinalizedRecord,
-            reportCompleted: isFinalizedRecord ? true : isCompletedStatus,
-            reportDone: isFinalizedRecord
-              ? 'Completed'
-              : parsedData.reportDone === 'Completed'
-                ? 'In progress'
-                : parsedData.reportDone || 'Not completed',
-            investigationStatus: isFinalizedRecord ? 'Completed' : resolvedStatus,
+            finalized: isFinalizedRecord,
+            reportCompleted: isFinalizedRecord,
+            reportDone: parsedData.reportDone || (isFinalizedRecord ? 'Completed' : 'In progress'),
+            investigationStatus: resolvedStatus,
           }
+          if (!isFinalizedRecord && mergedData.disclaimer === FETAL_DISCLAIMER) mergedData.disclaimer = defaultDisclaimer(scanType)
           setData(mergedData)
           if (isFinalizedRecord) {
             setActiveTab('Preview')
@@ -360,6 +416,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           })
         }
       }).catch(() => {
+        if (cancelled) return
         setReportId('')
         const selectedVisit = visits.find((v) => String(v.id) === String(visitId))
         setData({
@@ -367,6 +424,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           indication: selectedVisit?.notes || '',
         })
       })
+    return () => { cancelled = true }
   }, [patientId, visitId, scanType, visits])
 
   // Sync visit notes into indication if indication is currently blank
@@ -453,6 +511,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   }, [visitId, visits, data.lmp, scanType])
 
   const calculated = useMemo(() => {
+    if (isPediatric) return calculatePediatric(data)
+    // A signed Adult report keeps exactly the values it was signed with.
+    if (isAdult) return data.isFinalized || data.finalized ? {} : calculateAdult(data)
     const next = {}
     const weight = Number(data.weight), height = Number(data.height)
     if (weight && height) next.bsa = Math.sqrt((weight * height) / 3600).toFixed(2)
@@ -570,8 +631,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       'Fetal Echocardiography did not reveal any major abnormality in the structure, function or rhythm of the Fetal heart',
     'Pediatric Echo':
       'NORMAL CARDIAC STRUCTURES AND CHAMBER DIMENSIONS FOR AGE.\nNORMAL BIVENTRICULAR CONTRACTILITY AND VALVULAR DYNAMICS.\nNO SHUNT OR OBSTRUCTION DEMONSTRATED.',
-    'Adult Echo':
-      'NO VALVAR REGURGITATION\nNORMAL LV AND RV CONTRACTILITY\nNO EVIDENCE OF PAH\nNO EFFUSION',
   }
 
   const currentScanIdParam = params.get('scanId') || ''
@@ -581,6 +640,28 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
 
   const handleToggleDefaultNormal = () => {
     if (isFinalized) return
+
+    if (usesMomFields(scanType)) {
+      const [hasOther, clear] = isPediatric ? [hasContentBeyond, clearPediatricData] : [adultHasContentBeyond, clearAdultData]
+      if (normalAppliedValues) {
+        if (
+          hasOther(data, normalAppliedValues) &&
+          !window.confirm('Clear all findings, measurements and comments on every tab of this report? Uploaded images are kept.')
+        ) return
+        setData((prev) => clear(prev))
+        setNormalAppliedValues(null)
+        setErrors({})
+        return
+      }
+      // Adult: the doctor writes the impression, so Default Normal fills the findings only.
+      const result = isPediatric
+        ? applyPediatricNormals(data, DEFAULT_NORMAL_IMPRESSION_BY_TYPE[scanType])
+        : applyAdultNormals(data)
+      setData(result.data)
+      setNormalAppliedValues(result.applied)
+      if (result.applied.impression) setErrors((prev) => ({ ...prev, impression: '' }))
+      return
+    }
 
     if (normalAppliedValues) {
       setData((prev) => {
@@ -598,10 +679,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             }
           })
         })
-        if (!usesMomFields(scanType)) {
-          updated.rhythm = ''
-          updated.rhythmComments = ''
-        }
+        updated.rhythm = ''
+        updated.rhythmComments = ''
         updated.impression = ''
         updated.headerComments = ''
         updated.footerComments = ''
@@ -625,8 +704,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       return
     }
 
-    const defaultImpression =
-      DEFAULT_NORMAL_IMPRESSION_BY_TYPE[scanType] || DEFAULT_NORMAL_IMPRESSION_BY_TYPE['Adult Echo']
+    const defaultImpression = DEFAULT_NORMAL_IMPRESSION_BY_TYPE[scanType]
     const applied = {}
     const updated = { ...data }
 
@@ -652,11 +730,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       })
     })
 
-    if (!usesMomFields(scanType)) {
-      updated.rhythm = 'Normal'
-      updated.rhythmComments = ''
-      applied.rhythm = 'Normal'
-    }
+    updated.rhythm = 'Normal'
+    updated.rhythmComments = ''
+    applied.rhythm = 'Normal'
 
     updated.impression = defaultImpression
     applied.impression = defaultImpression
@@ -808,7 +884,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     }
 
     if (usesMomFields(scanType) && (!scopeTab || scopeTab === 'Patient Information')) {
-      validateNonNegativeKeys(['height', 'weight'])
+      validateNonNegativeKeys(isPediatric ? pediatricBodyKeys : adultBodyKeys)
     }
 
     if (usesFetalLayout(scanType)) {
@@ -842,7 +918,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         }
       }
 
-      if (!scopeTab || scopeTab === 'M mode' || scopeTab === 'M-Mode') {
+      if (!scopeTab || normalizeTabName(scopeTab, scanType) === mModeTabFor(scanType) || scopeTab === 'M-Mode') {
         validateNonNegativeKeys(mModeKeysFor(scanType))
       }
     }
@@ -851,7 +927,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     if (!scopeTab || isStructuralTab(scopeTab)) {
       echoSectionsFor(scanType)
         // Adult/Pediatric split the sections over two tabs: only check the tab being saved.
-        .filter((section) => !scopeTab || !usesMomFields(scanType) || section.title === scopeTab)
+        .filter((section) => !scopeTab || isPediatric || !usesMomFields(scanType) || section.tab === scopeTab)
         .forEach((section) => {
           section.fields.forEach((field) => {
             const val = data[field.key]
@@ -866,10 +942,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         })
     }
 
-    const isCompleted = data.reportDone === 'Completed' || data.reportCompleted || data.doctorSignedOff
     if (
       (!scopeTab || scopeTab === 'Final Impression' || scopeTab === 'Impression') &&
-      (checkImpression || activeTab === 'Impression' || activeTab === 'Final Impression' || activeTab === 'Preview' || isCompleted)
+      (checkImpression || activeTab === 'Impression' || activeTab === 'Final Impression' || activeTab === 'Preview')
     ) {
       if (!data.primaryConsultant || !String(data.primaryConsultant).trim()) {
         newErrors.primaryConsultant = 'Primary consultant is required'
@@ -879,11 +954,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       }
       if (usesFetalLayout(scanType) && (!data.disclaimer || !String(data.disclaimer).trim())) {
         newErrors.disclaimer = 'Disclaimer is required'
-      }
-      if (isCompleted && !isDoctor) {
-        newErrors.reportDone = 'Only a Doctor can mark the report as Completed'
-      } else if (isCompleted && Object.keys(newErrors).length > 0) {
-        newErrors.reportDone = 'All mandatory fields and impression must be filled before marking report as Completed'
       }
     }
 
@@ -931,6 +1001,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       if (!scopeTab) {
         if ((validationErrors.lmp || validationErrors.edd || validationErrors.etDate || validationErrors.fetuses) && usesFetalLayout(scanType) && activeTab !== 'Gestation Details') {
           setActiveTab('Gestation Details')
+        } else if (usesMomFields(scanType) && pediatricBodyKeys.some((k) => validationErrors[k])) {
+          setActiveTab(PED_TABS.patient)
         } else if (
           usesFetalLayout(scanType) &&
           biometryKeysFor(scanType).some((k) => validationErrors[k]) &&
@@ -946,16 +1018,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         } else if (
           usesFetalLayout(scanType) &&
           mModeKeysFor(scanType).some((k) => validationErrors[k]) &&
-          activeTab !== 'M mode'
+          activeTab !== mModeTabFor(scanType)
         ) {
-          setActiveTab('M mode')
+          setActiveTab(mModeTabFor(scanType))
         } else {
           const hasEchoCommentError = errorKeys.some((k) => k.endsWith('Comment'))
-          const adultCommentTab = usesMomFields(scanType)
-            ? adultEchoSections.find((section) =>
-              section.fields.some((field) => validationErrors[`${field.key}Comment`])
-            )?.title
-            : null
+          const adultCommentTab = usesMomFields(scanType) ? PED_TABS.anatomy : null
           if (hasEchoCommentError && adultCommentTab) {
             if (activeTab !== adultCommentTab) setActiveTab(adultCommentTab)
           } else if (hasEchoCommentError && activeTab !== 'Structural Details' && activeTab !== 'Echo details') {
@@ -980,10 +1048,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         patientName: resolvedPatientName,
         patientDisplayId: resolvedPatientId,
         indication: data.indication || visits.find((v) => String(v.id) === String(visitId))?.notes || '',
+        ...(usesMomFields(scanType) ? { visitId: visitId || data.visitId || '' } : {}),
       }
       const hasData = hasEnteredReportData(data, reportImages)
       const isFinalizingNow = Boolean(finalize && isDoctor)
-      const isCompleted = isFinalizingNow || Boolean(isDoctor && fullData.reportCompleted)
+      const isFinalizedAfterSave = isFinalizingNow || Boolean(fullData.isFinalized || fullData.finalized)
+      const isCompleted = isFinalizedAfterSave
       const resolvedStatus =
         isClinician && submitForSignOff
           ? 'Pending Sign-off'
@@ -993,10 +1063,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               ? 'In Progress'
               : 'Draft'
 
-      fullData.isFinalized = isFinalizingNow ? true : Boolean(fullData.isFinalized)
+      fullData.isFinalized = isFinalizedAfterSave
+      fullData.finalized = isFinalizedAfterSave
+      if (isFinalizingNow && !fullData.finalizedAt) {
+        fullData.finalizedAt = new Date().toISOString()
+      }
       fullData.reportCompleted = isCompleted
       fullData.reportDone =
-        resolvedStatus === 'Completed'
+        fullData.reportDone === 'Completed'
           ? 'Completed'
           : resolvedStatus === 'Pending Sign-off'
             ? 'Pending Sign-off'
@@ -1010,7 +1084,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         patient_display_id: resolvedPatientId,
         patient_name: resolvedPatientName,
         visit_id: visitId,
-        scan_id: params.get('scanId') || undefined,
+        scan_id: (usesMomFields(scanType) ? visitScanId : params.get('scanId')) || undefined,
         scan_type: scanType,
         report_title: fullData.reportTitle || `${scanType} Report`,
         findings: JSON.stringify(fullData),
@@ -1061,16 +1135,16 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   }
 
   const overallReportStatus = useMemo(() => {
+    if (isFinalized) return 'Completed'
     const rawStatus = String(data.investigationStatus || '').trim().toLowerCase()
-    if (isFinalized || data.reportCompleted || rawStatus === 'completed' || data.reportDone === 'Completed') {
-      return 'Completed'
-    }
     if (rawStatus === 'pending sign-off' || rawStatus === 'pending signoff') {
       return 'Pending Sign-off'
     }
     if (
       rawStatus === 'in progress' ||
+      rawStatus === 'completed' ||
       data.reportDone === 'In progress' ||
+      data.reportDone === 'Completed' ||
       hasEnteredReportData(data, reportImages)
     ) {
       return 'In Progress'
@@ -1138,14 +1212,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </>
       }
     >
-      {isFinalized && (
+      {/* {isFinalized && (
         <div className="no-print mb-4 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-xs font-medium text-emerald-900 print:hidden">
           <Lock className="h-4 w-4 shrink-0 text-emerald-700" />
           <span>
             <strong>Finalized / Read-only:</strong> This report has been finalized and is permanently locked against further edits. You can view all tabs and print from Preview.
           </span>
         </div>
-      )}
+      )} */}
       <fieldset disabled={isFinalized} className="contents">
         <Section title="Patient Details" className={`mb-4 ${activeTab === 'Preview' ? 'no-print print:hidden' : ''}`}>
           <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]">
@@ -1165,25 +1239,19 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             </label>
             <label className="field-label">
               <span className="select-none">Visit</span>
-              <CustomSelect
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-                value={visitId}
-                onChange={(e) => {
-                  const newVisitId = e.target.value
-                  setVisitId(newVisitId)
-                  const newVisit = visits.find((v) => String(v.id) === String(newVisitId))
-                  if (newVisit?.notes) {
-                    setData((prev) => ({ ...prev, indication: newVisit.notes }))
+              <input
+                type="text"
+                readOnly
+                className="field-control bg-slate-50 text-slate-700 cursor-default"
+                value={(() => {
+                  const currentVisit = visits.find((v) => String(v.id) === String(visitId))
+                  if (currentVisit?.visit_date) {
+                    return new Date(currentVisit.visit_date).toLocaleString()
                   }
-                }}
-              >
-                <option value="">Select</option>
-                {visits.map((visit) => (
-                  <option key={visit.id} value={visit.id}>
-                    {visit.visit_date ? new Date(visit.visit_date).toLocaleString() : visit.id}
-                  </option>
-                ))}
-              </CustomSelect>
+                  return visitId ? `Visit #${visitId}` : ''
+                })()}
+                placeholder="Visit date & time"
+              />
             </label>
             <Field
               label="Report title *"
@@ -1300,38 +1368,36 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           </Section>
         )}
 
-        {usesMomFields(scanType) && activeTab === 'Patient Information' && (
-          <AdultPatientInformation
-            patient={patient}
-            visit={visits.find((v) => String(v.id) === String(visitId))}
-            data={{ ...data, ...calculated }}
-            setData={setData}
-            errors={errors}
-            setErrors={setErrors}
-          />
+        {isPediatric && activeTab === PED_TABS.patient && (
+          <PediatricPatientInformation data={{ ...data, ...calculated }} setData={setData} errors={errors} />
+        )}
+        {isPediatric && activeTab === PED_TABS.anatomy && (
+          <PediatricAnatomy data={data} setData={setData} errors={errors} setErrors={setErrors} />
+        )}
+        {isPediatric && activeTab === PED_TABS.twoD && (
+          <Pediatric2DMeasurements data={{ ...data, ...calculated }} setData={setData} errors={errors} />
+        )}
+        {isPediatric && activeTab === PED_TABS.doppler && (
+          <PediatricPulsedDoppler data={{ ...data, ...calculated }} setData={setData} errors={errors} />
+        )}
+        {isPediatric && activeTab === PED_TABS.mMode && (
+          <PediatricMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} />
         )}
 
-        {usesMomFields(scanType) && (activeTab === ADULT_SITUS_TAB || activeTab === ADULT_VALVES_TAB) && (
-          <div className="space-y-4">
-            {adultEchoSections
-              .filter((section) => section.title === activeTab)
-              .map((section) => (
-                <Section key={section.title} title={section.title}>
-                  <FindingGrid fields={section.fields} data={data} setData={setData} errors={errors} setErrors={setErrors} />
-                </Section>
-              ))}
-            {activeTab === ADULT_VALVES_TAB && (
-              <Section title="Additional Comments">
-                <Field
-                  type="textarea"
-                  rows={5}
-                  label="Additional comments"
-                  value={data.comments}
-                  onChange={(value) => setData((prev) => ({ ...prev, comments: value }))}
-                />
-              </Section>
-            )}
-          </div>
+        {isAdult && activeTab === ADULT_TABS.patient && (
+          <AdultPatientInformation data={{ ...data, ...calculated }} setData={setData} errors={errors} />
+        )}
+        {isAdult && activeTab === ADULT_TABS.anatomy && (
+          <AdultAnatomy data={data} setData={setData} errors={errors} setErrors={setErrors} />
+        )}
+        {isAdult && activeTab === ADULT_TABS.twoD && (
+          <Adult2DMeasurements data={{ ...data, ...calculated }} setData={setData} errors={errors} />
+        )}
+        {isAdult && activeTab === ADULT_TABS.doppler && (
+          <AdultPulsedDoppler data={{ ...data, ...calculated }} setData={setData} errors={errors} />
+        )}
+        {isAdult && activeTab === ADULT_TABS.mMode && (
+          <AdultMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} />
         )}
 
         {/* Structural Details / Echo details */}
@@ -1357,9 +1423,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         )}
 
         {/* Fetal Cardiac Biometry */}
-        {usesMomFields(scanType) && isBiometryTab(activeTab) && (
-          <AdultCardiometry data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
-        )}
         {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Cardiac Biometry' || activeTab === 'Cardiometry' || activeTab === 'Biometry') && (
           <FetalCardiometry
             data={{ ...data, ...calculated }}
@@ -1370,9 +1433,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         )}
 
         {/* Fetal Pulsed Doppler */}
-        {usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
-          <AdultPulsedDoppler data={data} setData={setData} errors={errors} />
-        )}
         {usesFetalLayout(scanType) && !usesMomFields(scanType) && (activeTab === 'Pulsed Doppler' || activeTab === 'Doppler') && (
           <FetalPulsedDoppler
             data={{ ...data, ...calculated }}
@@ -1384,9 +1444,6 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         )}
 
         {/* Fetal M Mode */}
-        {usesMomFields(scanType) && activeTab === 'M mode' && (
-          <AdultMMode data={{ ...data, ...calculated }} setData={setData} errors={errors} scanType={scanType} />
-        )}
         {usesFetalLayout(scanType) && !usesMomFields(scanType) && activeTab === 'M mode' && (
           <FetalMMode
             data={{ ...data, ...calculated }}
@@ -1407,6 +1464,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             onSelectedImageIdsChange={(ids) => setData((prev) => ({ ...prev, selectedImageIds: ids }))}
             currentUser={currentUser}
             loading={loadingImages}
+            viewOptions={usesMomFields(scanType) ? pediatricImageViews : null}
+            imageMeta={data.imageMeta}
+            onImageMetaChange={(update) => setData((prev) => ({ ...prev, imageMeta: update(prev.imageMeta || {}) }))}
           />
         )}
 
@@ -1427,6 +1487,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             onScatterNormal={handleToggleDefaultNormal}
             normalImpressionLines={usesMomFields(scanType) ? adultNormalImpressionLines : []}
             isMomWorkflow={usesMomFields(scanType)}
+            isPediatric={isPediatric}
           />
         )}
 
@@ -1467,7 +1528,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         {activeTab === 'Referral letter' && <ReferralLetter data={data} setData={setData} doctors={doctors} patient={patient} />}
       </fieldset>
       {activeTab === 'Preview' && (
-        <ReportPreview
+        <>
+          {saveError && (
+            <div role="alert" className="no-print mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700 print:hidden">
+              {saveError}
+            </div>
+          )}
+          <ReportPreview
           scanType={scanType}
           data={{ ...data, ...calculated }}
           setData={setData}
@@ -1476,6 +1543,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           patients={patients}
           visit={visits.find((v) => String(v.id) === String(visitId))}
           doctors={doctors}
+          facilitySettings={facilitySettings}
           images={reportImages}
           onNavigateTab={isFinalized ? null : (tab) => setActiveTab(normalizeTabName(tab, scanType))}
           onPrevious={isFinalized ? null : (currentIndex > 0 ? handlePrevious : null)}
@@ -1534,6 +1602,17 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
                       onChange={(val) => {
                         if (!isDoctor || isFinalized) return
                         if (val) {
+                          const { isValid, errors: validationErrors } = validateReport(true)
+                          if (!isValid) {
+                            const messages = Object.values(validationErrors).filter(Boolean)
+                            setSaveError(
+                              messages.length > 0
+                                ? `Please complete mandatory fields before finalizing: ${messages.join(', ')}.`
+                                : 'Please complete all required fields before finalizing.'
+                            )
+                            return
+                          }
+                          setSaveError('')
                           setFinalizeModalOpen(true)
                         }
                       }}
@@ -1549,6 +1628,12 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             </>
           }
         />
+        {saveError && (
+          <div role="alert" className="no-print mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700 print:hidden">
+            {saveError}
+          </div>
+        )}
+        </>
       )}
 
       {activeTab !== 'Preview' && (
@@ -1963,78 +2048,8 @@ function Impression({
   )
 }
 
-// ---- Adult Echo measurement tabs (fields per EchoAI MOM 8 Dec, adult echocardiography list) ----
+// ---- Measurement keys per report type ----
 
-const adultBodyFields = [
-  { key: 'height', label: 'Height', unit: 'cm' },
-  { key: 'weight', label: 'Weight', unit: 'kg' },
-  { key: 'bsa', label: 'BSA', unit: 'm²', readOnly: true },
-]
-
-// Biometry: Dimension (cm) + Z score
-const adultBiometryRows = [
-  { key: 'tvAnnulus', label: 'TV Annulus' },
-  { key: 'avAnnulus', label: 'AoV Annulus' },
-  { key: 'pvAnnulus', label: 'PV Annulus' },
-  { key: 'mpa', label: 'MPA' },
-  { key: 'rpa', label: 'RPA' },
-  { key: 'lpa', label: 'LPA' },
-  { key: 'aoSinus', label: 'Ao Sinus' },
-  { key: 'stj', label: 'STJ' },
-  { key: 'ascendingAo', label: 'AAO' },
-  { key: 'archProximal', label: 'Arch - Proximal' },
-  { key: 'archDistal', label: 'Arch - Distal' },
-]
-
-// M-Mode: Dimension (cm) + Z score
-const adultMModeRows = [
-  { key: 'rvidD', label: 'RVID d' },
-  { key: 'ivsD', label: 'IVS d' },
-  { key: 'ivsS', label: 'IVS s' },
-  { key: 'lvidD', label: 'LVID d' },
-  { key: 'lvidS', label: 'LVID s' },
-  { key: 'lvpwD', label: 'LVPW d' },
-  { key: 'lvpwS', label: 'LVPW s' },
-  { key: 'mmLa', label: 'LA' },
-  { key: 'mmAo', label: 'AO' },
-  { key: 'laAoRatio', label: 'LA/AO', readOnly: true },
-  { key: 'tapse', label: 'TAPSE' },
-  { key: 'mapse', label: 'MAPSE' },
-]
-
-// Pulsed Doppler
-const adultDopplerSites = [
-  { prefix: 'pdTv', label: 'TV' },
-  { prefix: 'pdTrJet', label: 'TR jet' },
-  { prefix: 'pdMv', label: 'MV' },
-  { prefix: 'pdAoV', label: 'Ao V' },
-  { prefix: 'pdPulV', label: 'Pul. V' },
-]
-const adultDopplerColumns = [
-  { suffix: 'E', label: 'E (m/s)' },
-  { suffix: 'A', label: 'A (m/s)' },
-  { suffix: 'PeakVel', label: 'Peak velocity (m/s)' },
-  { suffix: 'PeakGrad', label: 'Peak gradient (mmHg)' },
-  { suffix: 'MeanGrad', label: 'Mean gradient (mmHg)' },
-]
-const adultTdiSites = [
-  { prefix: 'pdRvWall', label: 'RV Wall' },
-  { prefix: 'pdLvWall', label: 'LV Wall' },
-  { prefix: 'pdSeptal', label: 'Septal' },
-]
-const adultTdiColumns = [
-  { suffix: 'EPrime', label: "E' (m/s)" },
-  { suffix: 'APrime', label: "A' (m/s)" },
-  { suffix: 'S', label: 'S (m/s)' },
-]
-
-const pediatricBiometryRows = [{ key: 'mvAnnulus', label: 'MV Annulus' }, ...adultBiometryRows]
-const adultBiometryKeys = ['height', 'weight', ...pediatricBiometryRows.map((r) => r.key)]
-const adultMModeKeys = adultMModeRows.filter((r) => !r.readOnly).map((r) => r.key)
-const adultDopplerKeys = [
-  ...adultDopplerSites.flatMap((s) => adultDopplerColumns.map((c) => `${s.prefix}${c.suffix}`)),
-  ...adultTdiSites.flatMap((s) => adultTdiColumns.map((c) => `${s.prefix}${c.suffix}`)),
-]
 const fetalBiometryKeys = [
   'bpd', 'hc', 'ac', 'fl', 'efw', 'heartArea', 'thoraxArea', 'cardiacCircumference', 'thoracicCircumference',
   'mvAnnulus', 'tvAnnulus', 'raWidth', 'laWidth', 'raLength', 'laLength',
@@ -2043,241 +2058,11 @@ const fetalBiometryKeys = [
 ]
 const fetalDopplerKeys = ['mvE', 'mvA', 'tvE', 'tvA', 'avVmax', 'pvVmax', 'ductusVmax', 'trVmax', 'umbilicalPi', 'umbilicalRi', 'mcaPi', 'mcaRi', 'dvPi', 'fhr']
 const fetalMModeKeys = ['lvidD', 'lvidS', 'lvEf', 'rvidD', 'rvidS', 'rvEf', 'tapse']
-const biometryKeysFor = (type) => (usesMomFields(type) ? adultBiometryKeys : fetalBiometryKeys)
-const dopplerKeysFor = (type) => (usesMomFields(type) ? adultDopplerKeys : fetalDopplerKeys)
-const mModeKeysFor = (type) => (usesMomFields(type) ? adultMModeKeys : fetalMModeKeys)
-const echoSectionsFor = (type) => (usesMomFields(type) ? adultEchoSections : echoSections)
-
-function useNonNegativeInput(setData) {
-  const update = (key, val) => setData((prev) => ({ ...prev, [key]: val }))
-  const updateNonNegative = (key, val) => {
-    if (val !== '' && (String(val).trim().startsWith('-') || Number(val) < 0)) return
-    update(key, val)
-  }
-  const blockNegativeKeyDown = (e) => {
-    if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault()
-  }
-  const blockNegativePaste = (e) => {
-    const pasted = e.clipboardData?.getData('text') ?? ''
-    if (pasted.trim().startsWith('-') || (pasted.trim() !== '' && Number(pasted) < 0)) e.preventDefault()
-  }
-  return { update, updateNonNegative, blockNegativeKeyDown, blockNegativePaste }
-}
-
-function NumberCell({ value, onChange, readOnly = false, placeholder = '', inputs, errorText }) {
-  return (
-    <>
-      <input
-        type={readOnly ? 'text' : 'number'}
-        min={readOnly ? undefined : '0'}
-        step="any"
-        readOnly={readOnly}
-        className={`field-control text-xs py-1 ${readOnly ? 'bg-slate-100 text-teal-800 font-bold' : ''} ${errorText ? 'border-red-500' : ''}`}
-        placeholder={readOnly ? 'Auto' : placeholder}
-        value={value ?? ''}
-        onKeyDown={readOnly ? undefined : inputs.blockNegativeKeyDown}
-        onPaste={readOnly ? undefined : inputs.blockNegativePaste}
-        onChange={readOnly ? undefined : onChange}
-      />
-      {errorText && <span className="text-[10px] text-red-600">{errorText}</span>}
-    </>
-  )
-}
-
-function DimensionZScoreTable({ title, rows, data, setData, errors = {}, unit = 'cm' }) {
-  const inputs = useNonNegativeInput(setData)
-  return (
-    <Section title={title}>
-      <div className="overflow-x-auto rounded-lg border border-slate-200">
-        <table className="w-full text-xs text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
-              <th className="py-2.5 px-3">Parameter</th>
-              <th className="py-2.5 px-3 w-48">Dimension ({unit})</th>
-              <th className="py-2.5 px-3 w-40 text-center">Z score</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((row, idx) => (
-              <tr key={row.key} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                <td className="py-2 px-3 font-semibold text-slate-800">{row.label}</td>
-                <td className="py-2 px-3">
-                  <NumberCell
-                    value={data[row.key]}
-                    readOnly={row.readOnly}
-                    placeholder={unit}
-                    inputs={inputs}
-                    errorText={errors[row.key]}
-                    onChange={(e) => inputs.updateNonNegative(row.key, e.target.value)}
-                  />
-                </td>
-                <td className="py-2 px-3">
-                  <input
-                    type="text"
-                    className="field-control text-xs py-1 text-center font-semibold text-teal-800"
-                    placeholder="Z score"
-                    value={data[`${row.key}ZScore`] ?? ''}
-                    onChange={(e) => inputs.update(`${row.key}ZScore`, e.target.value)}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Section>
-  )
-}
-
-function formatPatientAge(patient) {
-  if (!patient) return ''
-  if (patient.age !== undefined && patient.age !== null && String(patient.age).trim() !== '') {
-    return `${patient.age} ${patient.age_unit || 'Years'}`
-  }
-  const dob = patient.dob ? new Date(patient.dob) : null
-  if (!dob || Number.isNaN(dob.getTime())) return ''
-  const now = new Date()
-  let years = now.getFullYear() - dob.getFullYear()
-  if (now.getMonth() < dob.getMonth() || (now.getMonth() === dob.getMonth() && now.getDate() < dob.getDate())) years -= 1
-  return `${Math.max(years, 0)} Years`
-}
-
-function ReadOnlyField({ label, value }) {
-  return (
-    <label className="field-label">
-      <span className="select-none">{label}</span>
-      <input type="text" readOnly className="field-control bg-slate-50 text-slate-700 cursor-default" value={value || ''} placeholder="—" />
-    </label>
-  )
-}
-
-// Adult / Pediatric Echo "Patient Information" tab: Height (cm), Weight (kg), BSA (m²).
-function AdultPatientInformation({ data, setData, errors = {} }) {
-  const inputs = useNonNegativeInput(setData)
-
-  return (
-    <Section title="Patient Information">
-      <div className="grid gap-3 sm:grid-cols-3">
-        {adultBodyFields.map((field) => (
-          <label key={field.key} className="field-label">
-            <span className="select-none">{field.label} ({field.unit})</span>
-            <NumberCell
-              value={data[field.key]}
-              readOnly={field.readOnly}
-              placeholder={`Enter ${field.label}`}
-              inputs={inputs}
-              errorText={errors[field.key]}
-              onChange={(e) => inputs.updateNonNegative(field.key, e.target.value)}
-            />
-          </label>
-        ))}
-      </div>
-    </Section>
-  )
-}
-
-function AdultCardiometry({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
-  const isPediatric = scanType === 'Pediatric Echo'
-  // Height/weight live on the Patient Information tab.
-  return (
-    <div className="space-y-6">
-      <DimensionZScoreTable
-        title={biometryTabFor(scanType)}
-        rows={isPediatric ? pediatricBiometryRows : adultBiometryRows}
-        unit={momUnitFor(scanType)}
-        data={data}
-        setData={setData}
-        errors={errors}
-      />
-    </div>
-  )
-}
-
-function AdultMMode({ data, setData, errors = {}, scanType = 'Adult Echo' }) {
-  return (
-    <div className="space-y-6">
-      <DimensionZScoreTable title="M-Mode" rows={adultMModeRows} unit={momUnitFor(scanType)} data={data} setData={setData} errors={errors} />
-      {data.lvFs ? (
-        <p className="text-xs text-slate-600">LV fractional shortening (from LVID d / LVID s): <strong className="text-teal-800">{data.lvFs}%</strong></p>
-      ) : null}
-    </div>
-  )
-}
-
-// MOM "Options / Units" for each Doppler site is a choice of measurement, not separate columns:
-// one value per site, with a dropdown picking which measurement (and unit) it is.
-// Values are still stored under `${prefix}${suffix}`, so existing reports and the preview keep working.
-const splitDopplerLabel = (label) => {
-  const match = String(label).match(/^(.*?)\s*\(([^)]+)\)$/)
-  return match ? { name: match[1], unit: match[2] } : { name: label, unit: '' }
-}
-
-function AdultPulsedDoppler({ data, setData, errors = {} }) {
-  const inputs = useNonNegativeInput(setData)
-  const renderTable = (title, sites, columns) => (
-    <Section title={title}>
-      <div className="overflow-x-auto rounded-lg border border-slate-200">
-        <table className="w-full min-w-[560px] text-xs text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[11px]">
-              <th className="py-2.5 px-3 w-32">Site</th>
-              <th className="py-2.5 px-3 w-64">Measurement</th>
-              <th className="py-2.5 px-3">Value</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {sites.map((site, idx) => {
-              const paramKey = `${site.prefix}Param`
-              // Default to the first measurement that already has a value (older reports), else the first one.
-              const selected =
-                columns.find((c) => c.suffix === data[paramKey]) ||
-                columns.find((c) => data[`${site.prefix}${c.suffix}`] !== undefined && data[`${site.prefix}${c.suffix}`] !== '') ||
-                columns[0]
-              const valueKey = `${site.prefix}${selected.suffix}`
-              const { unit } = splitDopplerLabel(selected.label)
-              return (
-                <tr key={site.prefix} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                  <td className="py-2 px-3 font-semibold text-slate-800">{site.label}</td>
-                  <td className="py-2 px-2">
-                    <CustomSelect
-                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
-                      value={selected.suffix}
-                      onChange={(e) => inputs.update(paramKey, e.target.value)}
-                    >
-                      {columns.map((col) => (
-                        <option key={col.suffix} value={col.suffix}>{col.label}</option>
-                      ))}
-                    </CustomSelect>
-                  </td>
-                  <td className="py-2 px-2">
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1">
-                        <NumberCell
-                          value={data[valueKey]}
-                          placeholder={unit}
-                          inputs={inputs}
-                          errorText={errors[valueKey]}
-                          onChange={(e) => inputs.updateNonNegative(valueKey, e.target.value)}
-                        />
-                      </div>
-                      {unit && <span className="w-12 shrink-0 text-xs font-medium text-slate-500">{unit}</span>}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Section>
-  )
-  return (
-    <div className="space-y-6">
-      {renderTable('Pulsed Doppler', adultDopplerSites, adultDopplerColumns)}
-      {renderTable('Tissue Doppler', adultTdiSites, adultTdiColumns)}
-    </div>
-  )
-}
+const biometryKeysFor = (type) => isPediatricType(type) ? pediatric2DKeys : (usesMomFields(type) ? adultBiometryKeys : fetalBiometryKeys)
+const dopplerKeysFor = (type) => isPediatricType(type) ? pediatricDopplerKeys : (usesMomFields(type) ? adultDopplerKeys : fetalDopplerKeys)
+const mModeKeysFor = (type) => isPediatricType(type) ? pediatricMModeKeys : (usesMomFields(type) ? adultMModeKeys : fetalMModeKeys)
+const mModeTabFor = (type) => (usesMomFields(type) ? PED_TABS.mMode : 'M mode')
+const echoSectionsFor = (type) => isPediatricType(type) ? pediatricAnatomySections : (usesMomFields(type) ? adultFindingSections : echoSections)
 
 function FetalCardiometry({ data, setData, calculated, zScoreRefs }) {
   const generalBiometryFields = [
@@ -2757,6 +2542,7 @@ function FetalFinalImpression({
   onScatterNormal,
   normalImpressionLines = [],
   isMomWorkflow = false,
+  isPediatric = false,
 }) {
   const doctorNames = doctors.map((d) => d.doctor_type === 'hospital' ? d.institution_name : `${d.first_name || ''} ${d.last_name || ''}`.trim()).filter(Boolean)
 
@@ -2935,7 +2721,7 @@ function FetalFinalImpression({
           <Field
             label="First line of report"
             value={data.firstLine || ''}
-            placeholder="e.g. Fetal Echo study performed"
+            placeholder={isPediatric ? 'e.g. Pediatric Echo study performed' : isMomWorkflow ? 'e.g. Adult Echo study performed' : 'e.g. Fetal Echo study performed'}
             onChange={(v) => update('firstLine', v)}
           />
           <Field
@@ -2982,8 +2768,6 @@ function FetalFinalImpression({
               setData((prev) => ({
                 ...prev,
                 reportDone: v,
-                reportCompleted: v === 'Completed',
-                investigationStatus: v === 'Completed' ? 'Completed' : 'In Progress',
               }))
             }}
             hasError={Boolean(errors.reportDone)}
@@ -3012,15 +2796,16 @@ function FetalFinalImpression({
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Report Clinical Narrative">
-          <Field
+          {/* Both Pediatric and Adult follow the 22 Dec MOM layout, which removes Header and Additional Comments. */}
+          {!isMomWorkflow && <Field
             type="textarea"
             rows={4}
             label="Header comments"
             value={data.headerComments}
             placeholder="Header comments (optional)..."
             onChange={(v) => update('headerComments', v)}
-          />
-          <div className="mt-4">
+          />}
+          <div className={isMomWorkflow ? '' : 'mt-4'}>
             <Field
               type="textarea"
               rows={4}
@@ -3030,7 +2815,7 @@ function FetalFinalImpression({
               onChange={(v) => update('footerComments', v)}
             />
           </div>
-          <div className="mt-4">
+          {!isMomWorkflow && <div className="mt-4">
             <Field
               type="textarea"
               rows={4}
@@ -3039,7 +2824,7 @@ function FetalFinalImpression({
               placeholder="Additional clinical comments..."
               onChange={(v) => update('finalAdditionalComments', v)}
             />
-          </div>
+          </div>}
         </Section>
 
         <Section title="Final Impression & Sign-Off">
@@ -3286,8 +3071,8 @@ function FetalFinalImpression({
                       onChange={(e) => setTemplateName(e.target.value)}
                       placeholder={
                         templateModalType === 'impression'
-                          ? 'e.g. Normal Fetal Echo Impression'
-                          : 'e.g. Standard Fetal Echo Disclaimer'
+                          ? `e.g. Normal ${isPediatric ? 'Pediatric' : isMomWorkflow ? 'Adult' : 'Fetal'} Echo Impression`
+                          : `e.g. Standard ${isPediatric ? 'Pediatric' : isMomWorkflow ? 'Adult' : 'Fetal'} Echo Disclaimer`
                       }
                       className="field-control"
                     />
@@ -3346,6 +3131,14 @@ function FetalFinalImpression({
           </div>
         </Section>
       </div>
+      {isMomWorkflow && (
+        <RetiredEntries
+          tab={ADULT_TABS.impression}
+          data={data}
+          setData={setData}
+          entries={isPediatric ? undefined : adultRetiredEntries(data, ADULT_TABS.impression)}
+        />
+      )}
     </div>
   )
 }
@@ -3374,7 +3167,7 @@ function ReferralLetter({ data, setData, doctors, patient }) {
   )
 }
 
-function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, images = [], onNavigateTab, onPrevious, footerTopRow = null }) {
+function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, facilitySettings = null, images = [], onNavigateTab, onPrevious, footerTopRow = null }) {
   if (usesFetalLayout(scanType)) {
     return (
       <FetalEchoTemplateReport
@@ -3386,6 +3179,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
         patients={patients}
         visit={visit}
         doctors={doctors}
+        facilitySettings={facilitySettings}
         images={images}
         onNavigateTab={onNavigateTab}
         onPrevious={onPrevious}
@@ -3412,7 +3206,7 @@ function ReportPreview({ scanType, data, setData, patient, patientId, patients, 
     { key: 'pageNumberDate', label: 'Page number and date', type: 'checkbox' },
     { key: 'printFooterText', label: 'Print footer text', type: 'checkbox' }
   ]
-  const isReportCompleted = Boolean(data.reportCompleted || data.reportDone === 'Completed')
+  const isReportCompleted = Boolean(data.isFinalized || data.finalized || data.is_finalized)
   const entries = Object.entries(data).filter(([key, value]) => value !== '' && value !== false && !['customMeasurements', 'finalAdditionalComments', 'icdComments', 'icdCode', 'signedByLeft', 'signedByRight', 'impression', 'recommendations', 'headerComments', 'footerComments', 'auditorComments', 'internalComments'].includes(key) && typeof value !== 'object').slice(0, 90)
   return (
     <div className="grid gap-4 xl:grid-cols-[340px_1fr]">

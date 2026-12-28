@@ -83,6 +83,7 @@ export default function Settings() {
       setData({
         ...defaults,
         ...s,
+        registrationNo: s.registrationNo ?? s.registration_no ?? defaults.registrationNo,
         idMode: resolvedIdMode,
         prefix: resolvedPrefix,
         nextNumber: s.nextNumber ?? s.next_number ?? defaults.nextNumber,
@@ -102,6 +103,7 @@ export default function Settings() {
     const resolvedPrefix = data.idMode === 'Manual ID' ? (String(data.prefix || '').trim() || 'TM') : data.prefix
     const payload = {
       ...data,
+      registration_no: data.registrationNo ?? data.registration_no ?? '',
       prefix: resolvedPrefix,
       id_mode: data.idMode,
       next_number: data.nextNumber,

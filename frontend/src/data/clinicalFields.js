@@ -194,43 +194,6 @@ export const impressionFields = [
   t('typedBy', 'Report typed by'),
 ]
 
-// Adult & Pediatric Echo — EchoAI MOM (8 Dec) list. Dropdown options are exactly the
-// "Options / Units" column; rows with no options there (Aorta, Pulmonary Valve) are free text.
-const NORMAL_ABNORMAL = ['Normal', 'Abnormal']
-export const adultEchoSections = [
-  {
-    title: 'Situs & Cardiac Connections',
-    fields: [
-      s('situs', 'Abdominal/Cardiac Situs', ['Solitus', 'Inversus', 'Ambiguous']),
-      s('cardiacPosition', 'Cardiac Position', ['Levocardia', 'Dextrocardia', 'Mesocardia']),
-      s('systemicVenous', 'Systemic Veins', NORMAL_ABNORMAL),
-      s('pulmonaryVenous', 'Pulmonary Veins', NORMAL_ABNORMAL),
-      s('atria', 'Atria (LA/RA)', NORMAL_ABNORMAL),
-      s('atrialSeptum', 'Atrial Septum (Prim/Sec/Sinus)', ['Normal', 'Defective']),
-      s('avJunction', 'AV Junction', ['Normal', 'Discordant', 'Concordant']),
-    ],
-  },
-  {
-    title: 'Valves & Ventricular Function',
-    fields: [
-      s('tricuspidValve', 'Tricuspid Valve', NORMAL_ABNORMAL),
-      s('mitralValve', 'Mitral Valve', NORMAL_ABNORMAL),
-      s('rightVentricle', 'RV Size & Contractility', NORMAL_ABNORMAL),
-      s('leftVentricle', 'LV Size & Contractility', NORMAL_ABNORMAL),
-      s('interventricularSeptum', 'Ventricular Septum', ['Intact', 'VSD Present']),
-      s('vaConnection', 'Ventriculo-arterial Connection', ['Concordant', 'Discordant', 'DORV']),
-      s('aorticValve', 'Aortic Valve', NORMAL_ABNORMAL),
-      t('ascendingAorta', 'Aorta'),
-      s('coronaries', 'Coronaries', NORMAL_ABNORMAL),
-      t('pulmonaryValve', 'Pulmonary Valve'),
-      s('mainPulmonaryArtery', 'Pulmonary Artery (Main)', ['Normal', 'Small', 'Hypoplastic']),
-      s('branchPulmonaryArteries', 'Pulmonary Artery (Branches)', ['Normal', 'Small', 'Hypoplastic']),
-      s('aorticArch', 'Aortic Arch', ['Normal', 'Left-sided', 'Right-sided', 'CoA']),
-      s('pda', 'PDA', ['Present', 'Absent']),
-    ],
-  },
-]
-
 // MOM (8 Dec) Final Impression fields — "NORMAL SITUS, LEVOCARDIA" and "NO PAH, NO EFFUSION" are separate fields.
 export const adultNormalImpressionLines = [
   'NORMAL SITUS',
