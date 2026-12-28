@@ -1,8 +1,53 @@
+# # Dependencies
+# node_modules/
+# backend/venv/
+# backend/__pycache__/
+# GIT_COMMANDS.md
+# # Build outputs
+# frontend/dist/
+# frontend/build/
+
+# # Environment files
+# .env
+# .env.local
+# .env.*.local
+
+# # Database
+# *.sqlite
+# *.db
+# # !backend/echo.db
+# backend/migrations/versions/
+
+# # IDE
+# .vscode/
+# .idea/
+
+# # OS
+# .DS_Store
+# Thumbs.db
+
+# # Logs
+# *.log
+# npm-debug.log*
+
+# # Testing
+# coverage/
+
+# # Cache
+# .cache/
+# *.pyc
+
+
+
+
 # Dependencies
 node_modules/
 backend/venv/
 backend/__pycache__/
+
+# Local documentation
 GIT_COMMANDS.md
+
 # Build outputs
 frontend/dist/
 frontend/build/
@@ -12,10 +57,12 @@ frontend/build/
 .env.local
 .env.*.local
 
-# Database
+# Database - never push local databases
 *.sqlite
+*.sqlite3
 *.db
-# !backend/echo.db
+
+# Migrations
 backend/migrations/versions/
 
 # IDE
