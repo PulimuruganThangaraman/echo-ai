@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import Sidebar from './Sidebar'
 import NotificationDropdown from './NotificationDropdown'
+import { getCurrentUser } from '../api/authService'
 
 const ROUTE_LABELS = {
   home: 'Home',
@@ -126,6 +127,13 @@ function buildBreadcrumbs(pathname, search) {
 
   if (first === 'billing-insurance') {
     crumbs.push({ label: 'Billing & Insurance' })
+    return crumbs
+  }
+
+  if (first === 'settings' && segments[1] === 'appearance') {
+    const user = getCurrentUser()
+    crumbs.push({ label: 'Settings', to: user.isFrontDesk ? undefined : '/settings' })
+    crumbs.push({ label: 'Appearance' })
     return crumbs
   }
 

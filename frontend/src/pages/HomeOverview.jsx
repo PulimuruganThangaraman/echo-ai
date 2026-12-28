@@ -64,14 +64,14 @@ function getScanPriority(scan) {
 }
 
 const SCAN_STATUS_OPTIONS = [
-  { value: 'Scan not started', label: 'Scan not started', icon: Circle },
-  { value: 'Scan In Progress', label: 'Scan In Progress', icon: Play },
-  { value: 'Scan pending', label: 'Scan pending', icon: Clock },
-  { value: 'Scan completed', label: 'Scan completed', icon: CheckCircle2 },
-  { value: 'Report in progress', label: 'Report in progress', icon: FileEdit },
-  { value: 'Report completed', label: 'Report completed', icon: FileCheck },
-  { value: 'Report finalized', label: 'Report finalized', icon: FileCheck2 },
-  { value: 'Report dispatch', label: 'Report dispatch', icon: Send },
+  { value: 'Scan not started', label: 'Scan not started', icon: Circle, tone: 'neutral' },
+  { value: 'Scan In Progress', label: 'Scan In Progress', icon: Play, tone: 'blue' },
+  { value: 'Scan pending', label: 'Scan pending', icon: Clock, tone: 'slate' },
+  { value: 'Scan completed', label: 'Scan completed', icon: CheckCircle2, tone: 'green' },
+  { value: 'Report in progress', label: 'Report in progress', icon: FileEdit, tone: 'blue' },
+  { value: 'Report completed', label: 'Report completed', icon: FileCheck, tone: 'green' },
+  { value: 'Report finalized', label: 'Report finalized', icon: FileCheck2, tone: 'green-strong' },
+  { value: 'Report dispatch', label: 'Report dispatch', icon: Send, tone: 'slate' },
 ]
 
 const COMPLETED_STAGE_STATUSES = new Set([
@@ -84,11 +84,12 @@ const COMPLETED_STAGE_STATUSES = new Set([
 
 const LEGACY_STATUS_MAP = {
   'scan not started': 'Scan not started',
+  'not started': 'Scan not started',
+  'scheduled': 'Scan not started',
   'scan in progress': 'Scan In Progress',
   'in progress': 'Scan In Progress',
   'in_progress': 'Scan In Progress',
   'inprogress': 'Scan In Progress',
-  'scheduled': 'Scan In Progress',
   'scan pending': 'Scan pending',
   'pending': 'Scan pending',
   'draft': 'Scan pending',
@@ -98,20 +99,21 @@ const LEGACY_STATUS_MAP = {
   'report completed': 'Report completed',
   'report finalized': 'Report finalized',
   'report dispatch': 'Report dispatch',
+  'report dispatched': 'Report dispatch',
 }
 
 function getNormalizedScanStatus(scan, visitMap) {
   const raw = scan?.isConsultation
     ? (scan.visit_id !== undefined && scan.visit_id !== null
-        ? visitMap.get(String(scan.visit_id))?.appointment_status
-        : '')
+      ? visitMap.get(String(scan.visit_id))?.appointment_status
+      : '')
     : scan?.status
   const key = String(raw || '').trim().toLowerCase()
-  return LEGACY_STATUS_MAP[key] || 'Scan In Progress'
+  return LEGACY_STATUS_MAP[key] || 'Scan not started'
 }
 
 function getScanStatusMeta(status) {
-  return SCAN_STATUS_OPTIONS.find((opt) => opt.value === status) || SCAN_STATUS_OPTIONS[1]
+  return SCAN_STATUS_OPTIONS.find((opt) => opt.value === status) || SCAN_STATUS_OPTIONS[0]
 }
 
 function formatTimeOnly(value) {
@@ -125,11 +127,11 @@ function parseScanDate(value, isUtc = false) {
   if (!value) return null
   let timestamp = typeof value === 'string' ? value.trim().replace(' ', 'T') : value
   if (
-    isUtc && typeof timestamp === 'string' &&
+    typeof timestamp === 'string' &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timestamp) &&
     !/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)
   ) {
-    timestamp += 'Z'
+    timestamp += isUtc ? 'Z' : '+05:30'
   }
   const date = new Date(timestamp)
   return Number.isNaN(date.getTime()) ? null : date
@@ -180,11 +182,11 @@ function parseReportData(report) {
 function isSameCalendarDay(value, ref = new Date()) {
   if (!value) return false
   const dt = new Date(value)
-  if (Number.isNaN(dt.getTime())) return false
+  const refDt = new Date(ref)
+  if (Number.isNaN(dt.getTime()) || Number.isNaN(refDt.getTime())) return false
   return (
-    dt.getFullYear() === ref.getFullYear() &&
-    dt.getMonth() === ref.getMonth() &&
-    dt.getDate() === ref.getDate()
+    dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) ===
+    refDt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
   )
 }
 
@@ -203,6 +205,7 @@ export default function HomeOverview() {
   const [statusUpdating, setStatusUpdating] = useState(null)
   const statusUpdatingRef = useRef(null)
   const [statusMenuState, setStatusMenuState] = useState(null)
+  const statusMenuRef = useRef(null)
   const [statusToast, setStatusToast] = useState(null)
   const toastTimerRef = useRef(null)
 
@@ -268,16 +271,22 @@ export default function HomeOverview() {
   useEffect(() => {
     if (!statusMenuState) return
     const closeMenu = () => setStatusMenuState(null)
+    const handleScroll = (e) => {
+      if (statusMenuRef.current && e?.target instanceof Node && statusMenuRef.current.contains(e.target)) {
+        return
+      }
+      closeMenu()
+    }
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') closeMenu()
     }
     document.addEventListener('click', closeMenu)
     document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('scroll', closeMenu, true)
+    window.addEventListener('scroll', handleScroll, true)
     return () => {
       document.removeEventListener('click', closeMenu)
       document.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('scroll', closeMenu, true)
+      window.removeEventListener('scroll', handleScroll, true)
     }
   }, [statusMenuState])
 
@@ -291,14 +300,22 @@ export default function HomeOverview() {
   }, [patients])
 
   const uniqueScans = useMemo(() => {
-    const map = new Map()
+    const idMap = new Map()
+    const visitTypeKeys = new Set()
     scans.forEach((s) => {
       if (s && s.id !== undefined && s.id !== null) {
         const key = String(s.id)
-        if (!map.has(key)) map.set(key, s)
+        if (idMap.has(key)) return
+        const hasVisit = s.visit_id !== undefined && s.visit_id !== null && String(s.visit_id).trim() !== ''
+        if (hasVisit) {
+          const compositeKey = `${String(s.visit_id)}::${String(s.scan_type || '').trim().toLowerCase()}`
+          if (visitTypeKeys.has(compositeKey)) return
+          visitTypeKeys.add(compositeKey)
+        }
+        idMap.set(key, s)
       }
     })
-    return Array.from(map.values())
+    return Array.from(idMap.values())
   }, [scans])
 
   const uniqueVisits = useMemo(() => {
@@ -320,22 +337,26 @@ export default function HomeOverview() {
     return map
   }, [uniqueVisits])
 
-  // Doctor consultations have no scan record, so surface them from visits as table rows.
+  // Surface active visits without a linked scan row (doctor consultations or legacy/unlinked appointments).
   const consultationRows = useMemo(() => {
     const linkedVisitIds = new Set(
       uniqueScans.filter((s) => s.visit_id !== undefined && s.visit_id !== null).map((s) => String(s.visit_id))
     )
     return uniqueVisits
-      .filter((v) => isActiveAppointment(v) && isConsultationVisit(v) && !linkedVisitIds.has(String(v.id)))
-      .map((v) => ({
-        id: `consult-${v.id}`,
-        isConsultation: true,
-        patient_id: v.patient_id,
-        patient_display_id: v.patient_display_id,
-        visit_id: v.id,
-        scan_type: null,
-        priority: 'normal',
-      }))
+      .filter((v) => isActiveAppointment(v) && !linkedVisitIds.has(String(v.id)))
+      .map((v) => {
+        const isConsult = isConsultationVisit(v)
+        return {
+          id: isConsult ? `consult-${v.id}` : `visit-${v.id}`,
+          isConsultation: isConsult,
+          patient_id: v.patient_id,
+          patient_display_id: v.patient_display_id,
+          visit_id: v.id,
+          scan_type: isConsult ? null : (v.scan_type || 'Adult Echo'),
+          status: v.appointment_status || 'Scan not started',
+          priority: 'normal',
+        }
+      })
   }, [uniqueScans, uniqueVisits])
 
   const stats = useMemo(() => {
@@ -399,14 +420,28 @@ export default function HomeOverview() {
     }
   }, [uniqueScans, uniqueVisits, reports, patientMap, now])
 
+  const supersededVisitIds = useMemo(() => {
+    const ids = new Set()
+    uniqueVisits.forEach((v) => {
+      if (isActiveAppointment(v) && v?.source_visit_id !== undefined && v?.source_visit_id !== null) {
+        ids.add(String(v.source_visit_id))
+      }
+    })
+    return ids
+  }, [uniqueVisits])
+
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
-    const cutoff = now - APPOINTMENT_GRACE_MS
     const today = new Date(now)
     const list = [...uniqueScans, ...consultationRows].filter((scan) => {
+      if (scan.visit_id !== undefined && scan.visit_id !== null) {
+        const vidKey = String(scan.visit_id)
+        if (supersededVisitIds.has(vidKey)) return false
+        const linkedVisit = visitMap.get(vidKey)
+        if (linkedVisit && !isActiveAppointment(linkedVisit)) return false
+      }
       const apptDate = getAppointmentDate(scan, visitMap)
       if (!apptDate || !isSameCalendarDay(apptDate, today)) return false
-      if (apptDate.getTime() < cutoff) return false
       if (!term) return true
       const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
       const name = formatPatientName(p).toLowerCase()
@@ -421,7 +456,7 @@ export default function HomeOverview() {
         (Number(a.id) || 0) - (Number(b.id) || 0)
       ))
       .slice(0, HOME_SCAN_LIMIT)
-  }, [uniqueScans, consultationRows, patientMap, visitMap, searchQuery, now])
+  }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
 
   const handleReviewScan = (scan) => {
     if (currentUser?.isFrontDesk || scan.isConsultation) {
@@ -444,20 +479,42 @@ export default function HomeOverview() {
 
   const handleTogglePriority = async (scan) => {
     if (!canChangePriority(scan) || priorityUpdating === scan.id) return
+    const isSyntheticVisitRow = typeof scan.id === 'string' && scan.id.startsWith('visit-')
     const next = getScanPriority(scan).value === 'urgent' ? 'normal' : 'urgent'
     const setBy = currentUser?.isFrontDesk ? 'frontdesk' : 'doctor'
     const previous = { priority: scan.priority, priority_set_by: scan.priority_set_by }
-    const apply = (patch) =>
-      setScans((list) => list.map((s) => (s.id === scan.id ? { ...s, ...patch } : s)))
+    const apply = (patch) => {
+      if (!isSyntheticVisitRow) {
+        setScans((list) => list.map((s) => (s.id === scan.id ? { ...s, ...patch } : s)))
+      }
+    }
 
     apply({ priority: next, priority_set_by: setBy })
     setPriorityUpdating(scan.id)
     try {
-      const res = await scanService.updateScanPriority(scan.id, next, currentUser?.role)
-      if (res?.data) apply({ priority: res.data.priority, priority_set_by: res.data.priority_set_by })
+      const res = isSyntheticVisitRow && scan.visit_id
+        ? await scanService.updateVisitPriority(scan.visit_id, next, currentUser?.role)
+        : await scanService.updateScanPriority(scan.id, next, currentUser?.role)
+      if (res?.data) {
+        setScans((list) => {
+          const exists = list.some((s) => s.id === res.data.id)
+          if (exists) {
+            return list.map((s) => (s.id === res.data.id ? { ...s, ...res.data } : s))
+          }
+          return [res.data, ...list]
+        })
+      }
     } catch (err) {
       apply(previous)
-      window.alert(err?.response?.data?.detail || 'Could not update priority. Please try again.')
+      const detail = err?.response?.data?.detail
+      const msg = typeof detail === 'string'
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((d) => (typeof d === 'string' ? d : d?.msg || d?.message || JSON.stringify(d))).filter(Boolean).join('; ')
+          : detail && typeof detail === 'object'
+            ? (detail.msg || detail.message || JSON.stringify(detail))
+            : (err?.message || 'Could not update priority. Please try again.')
+      window.alert(msg || 'Could not update priority. Please try again.')
     } finally {
       setPriorityUpdating(null)
     }
@@ -725,7 +782,8 @@ export default function HomeOverview() {
                     ? 'Doctor consultation — no scan priority'
                     : 'Priority set by doctor; front desk cannot change it'
                   const scanStatus = getNormalizedScanStatus(scan, visitMap)
-                  const StatusIcon = getScanStatusMeta(scanStatus).icon
+                  const statusMeta = getScanStatusMeta(scanStatus)
+                  const StatusIcon = statusMeta.icon
                   return (
                     <tr key={scan.id} className="transition hover:bg-slate-50/80">
                       <td className="py-3.5 px-4 font-semibold text-slate-400 whitespace-nowrap">
@@ -769,26 +827,29 @@ export default function HomeOverview() {
                             e.stopPropagation()
                             if (statusUpdating === scan.id) return
                             const rect = e.currentTarget.getBoundingClientRect()
-                            const menuHeight = 256
+                            const menuHeight = 276
                             const openUp = rect.bottom + menuHeight > window.innerHeight - 12
+                            const top = openUp
+                              ? Math.max(12, rect.top - menuHeight - 4)
+                              : Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - menuHeight - 12))
                             setStatusMenuState((prev) =>
                               prev?.scan?.id === scan.id
                                 ? null
                                 : {
                                   scan,
-                                  top: openUp ? Math.max(12, rect.top - menuHeight - 4) : rect.bottom + 4,
-                                  left: Math.min(rect.left, window.innerWidth - 208),
+                                  top,
+                                  left: Math.max(12, Math.min(rect.left, window.innerWidth - 208)),
                                 }
                             )
                           }}
                           disabled={statusUpdating === scan.id}
                           aria-haspopup="listbox"
                           aria-expanded={statusMenuState?.scan?.id === scan.id}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#cde3db] bg-[#e9f3f0] px-2.5 py-1 text-xs font-semibold text-[#1f6b58] hover:bg-[#dcebe6] transition cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap"
+                          className={`echo-status-badge echo-status-tone-${statusMeta.tone} inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:cursor-wait disabled:opacity-60 whitespace-nowrap`}
                         >
-                          <StatusIcon className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
+                          <StatusIcon className="h-3.5 w-3.5 shrink-0" />
                           <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]/80" />
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
                         </button>
                       </td>
                       <td className="py-3.5 px-4 text-right">
@@ -824,11 +885,12 @@ export default function HomeOverview() {
         const currentMenuStatus = getNormalizedScanStatus(menuScan, visitMap)
         return (
           <div
+            ref={statusMenuRef}
             role="listbox"
             aria-label="Change scan status"
             style={{ top: `${statusMenuState.top}px`, left: `${statusMenuState.left}px` }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 w-48 max-h-64 overflow-y-auto rounded-xl border border-[#cde3db] bg-white p-1 shadow-xl text-xs space-y-0.5"
+            className="fixed z-50 w-48 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
           >
             {SCAN_STATUS_OPTIONS.map((opt) => {
               const Icon = opt.icon
@@ -840,13 +902,9 @@ export default function HomeOverview() {
                   role="option"
                   aria-selected={isSelected}
                   onClick={() => handleSelectScanStatus(menuScan, opt.value)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#e9f3f0] border border-[#cde3db] font-semibold text-[#1f6b58]'
-                      : 'border border-transparent text-[#1f6b58] hover:bg-[#e9f3f0]/70 font-medium'
-                  }`}
+                  className={`echo-status-option echo-status-tone-${opt.tone} ${isSelected ? 'is-selected font-semibold' : 'font-medium'} flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left cursor-pointer`}
                 >
-                  <Icon className="h-3.5 w-3.5 text-[#1f6b58] shrink-0" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{opt.label}</span>
                 </button>
               )

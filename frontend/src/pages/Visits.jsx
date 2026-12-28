@@ -110,6 +110,8 @@ export default function Visits() {
   const [cancelConfirmVisit, setCancelConfirmVisit] = useState(null)
   const [cancellingVisit, setCancellingVisit] = useState(false)
   const [cancelError, setCancelError] = useState('')
+  const [convertToVisitConfirm, setConvertToVisitConfirm] = useState(null)
+  const [convertingToVisitRecord, setConvertingToVisitRecord] = useState(null)
   const [appointmentCategory, setAppointmentCategory] = useState('Scan') // 'Scan' | 'Doctor'
   const [consultantDoctor, setConsultantDoctor] = useState('Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)')
 
@@ -258,6 +260,16 @@ export default function Visits() {
   useEffect(() => {
     loadReferralDoctors()
   }, [loadReferralDoctors])
+
+  const convertedVisitStatusBySourceId = useMemo(() => {
+    const map = new Map()
+    allVisits.forEach((v) => {
+      if (v.source_visit_id !== null && v.source_visit_id !== undefined && v.source_visit_id !== '') {
+        map.set(String(v.source_visit_id), v.appointment_status || 'Not Started')
+      }
+    })
+    return map
+  }, [allVisits])
 
   // Map visit count for every patient across the entire system
   const visitCountsByPatient = useMemo(() => {
@@ -568,7 +580,7 @@ export default function Visits() {
             patient_display_id: selectedPatientRecord.patient_id,
             visit_id: newVisit.id,
             scan_type: determinedScanType,
-            status: 'In Progress',
+            status: 'Scan not started',
             normal: 1,
           })
           if (scanResult?.data) {
@@ -671,12 +683,21 @@ export default function Visits() {
         }
       })
 
-      return Array.from(patientVisitsMap.values())
+      const list = Array.from(patientVisitsMap.values())
+      const convertedParentIds = new Set(
+        list
+          .filter((v) => v.source_visit_id !== null && v.source_visit_id !== undefined && v.source_visit_id !== '')
+          .map((v) => String(v.source_visit_id))
+      )
+      return list.filter((v) => !convertedParentIds.has(String(v.id)))
     }
 
     const uniqueVisitsMap = new Map()
     allVisits.forEach((v) => {
       if (!v || v.id === undefined || v.id === null) return
+      if (v.source_visit_id !== null && v.source_visit_id !== undefined && v.source_visit_id !== '') {
+        return
+      }
       const key = String(v.id)
       if (!uniqueVisitsMap.has(key)) {
         uniqueVisitsMap.set(key, v)
@@ -1011,21 +1032,43 @@ export default function Visits() {
 
   const handleTogglePriority = async (visit) => {
     const { value, editable } = getVisitPriority(visit)
-    if (!editable || !visit.scanId || priorityUpdating === visit.scanId) return
+    const trackingKey = visit.scanId || `visit-${visit.id}`
+    if (!editable || visit.isConsultation || visit.isPatientOnly || priorityUpdating === trackingKey) return
     const next = value === 'urgent' ? 'normal' : 'urgent'
     const setBy = currentUser?.isFrontDesk ? 'frontdesk' : 'doctor'
     const previous = { priority: visit.priority, priority_set_by: visit.priority_set_by }
-    const apply = (patch) =>
-      setAllClinicScans((list) => list.map((s) => (s.id === visit.scanId ? { ...s, ...patch } : s)))
+    const apply = (patch) => {
+      if (visit.scanId) {
+        setAllClinicScans((list) => list.map((s) => (s.id === visit.scanId ? { ...s, ...patch } : s)))
+      }
+    }
 
     apply({ priority: next, priority_set_by: setBy })
-    setPriorityUpdating(visit.scanId)
+    setPriorityUpdating(trackingKey)
     try {
-      const res = await scanService.updateScanPriority(visit.scanId, next, currentUser?.role)
-      if (res?.data) apply({ priority: res.data.priority, priority_set_by: res.data.priority_set_by })
+      const res = visit.scanId
+        ? await scanService.updateScanPriority(visit.scanId, next, currentUser?.role)
+        : await scanService.updateVisitPriority(visit.id, next, currentUser?.role)
+      if (res?.data) {
+        setAllClinicScans((list) => {
+          const exists = list.some((s) => s.id === res.data.id)
+          if (exists) {
+            return list.map((s) => (s.id === res.data.id ? { ...s, ...res.data } : s))
+          }
+          return [res.data, ...list]
+        })
+      }
     } catch (err) {
       apply(previous)
-      window.alert(err?.response?.data?.detail || 'Could not update priority. Please try again.')
+      const detail = err?.response?.data?.detail
+      const msg = typeof detail === 'string'
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((d) => (typeof d === 'string' ? d : d?.msg || d?.message || JSON.stringify(d))).filter(Boolean).join('; ')
+          : detail && typeof detail === 'object'
+            ? (detail.msg || detail.message || JSON.stringify(detail))
+            : (err?.message || 'Could not update priority. Please try again.')
+      window.alert(msg || 'Could not update priority. Please try again.')
     } finally {
       setPriorityUpdating(null)
     }
@@ -1486,8 +1529,12 @@ export default function Visits() {
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
                 <th className="py-3 px-4 whitespace-nowrap">Scan / Appointment Type</th>
                 <th className="py-3 px-4 whitespace-nowrap">Priority</th>
-                {currentUser.isFrontDesk && (
-                  <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
+                {isPatientVisitsPage ? (
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                ) : (
+                  currentUser.isFrontDesk && (
+                    <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
+                  )
                 )}
                 <th className="py-3 px-5 text-center whitespace-nowrap">Actions</th>
               </tr>
@@ -1597,18 +1644,19 @@ export default function Visits() {
                       className="py-3 px-4 whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {visit.isConsultation || visit.isPatientOnly || !visit.scanId ? (
+                      {visit.isConsultation || visit.isPatientOnly ? (
                         <span className="inline-flex items-center rounded-full border border-transparent bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500">
                           Normal
                         </span>
                       ) : (() => {
                         const { value: priority, byAi, editable } = getVisitPriority(visit)
                         const isUrgent = priority === 'urgent'
+                        const trackingKey = visit.scanId || `visit-${visit.id}`
                         return (
                           <button
                             type="button"
                             onClick={() => handleTogglePriority(visit)}
-                            disabled={!editable || priorityUpdating === visit.scanId}
+                            disabled={!editable || priorityUpdating === trackingKey}
                             title={
                               editable
                                 ? `Click to mark as ${isUrgent ? 'Normal' : 'Urgent'}`
@@ -1632,8 +1680,35 @@ export default function Visits() {
                       })()}
                     </td>
 
-                    {/* 8. Conversion (Front Desk only) */}
-                    {currentUser.isFrontDesk && (
+                    {/* 8. Status (Patient Visits page) / Conversion (Appointments Directory Front Desk) */}
+                    {isPatientVisitsPage ? (
+                      <td
+                        className="py-3 px-4 text-center whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {(() => {
+                          const rawStatus = String(visit.appointment_status || '').trim()
+                          const normalizedStatus =
+                            !rawStatus || rawStatus.toLowerCase() === 'scheduled'
+                              ? 'Not Started'
+                              : rawStatus
+                          const lower = normalizedStatus.toLowerCase()
+                          const badgeClass =
+                            lower === 'completed'
+                              ? 'bg-[#e9f3f0] text-[#1f6b58] border-[#cde3db]'
+                              : lower === 'cancelled'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                          return (
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}
+                            >
+                              {normalizedStatus}
+                            </span>
+                          )
+                        })()}
+                      </td>
+                    ) : currentUser.isFrontDesk && (
                       <td
                         className="py-3 px-4 text-center whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
@@ -1659,21 +1734,44 @@ export default function Visits() {
                             <UserPlus className="h-3.5 w-3.5 shrink-0" />
                             <span>Convert to Patient</span>
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const targetPatientId = visit.patient?.id || visit.patient_id
-                              if (targetPatientId) {
-                                navigate(`/visits?patient=${encodeURIComponent(String(targetPatientId))}&addVisit=1`)
-                              }
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
-                          >
-                            <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
-                            <span>Convert to Visit</span>
-                          </button>
-                        )}
+                        ) : (() => {
+                          const linkedStatus = convertedVisitStatusBySourceId.get(String(visit.id))
+                          const ownStatus = String(visit.appointment_status || '').trim()
+                          const ownLower = ownStatus.toLowerCase()
+                          const resolvedSyncedStatus =
+                            linkedStatus ||
+                            (ownStatus && !['scheduled', 'draft', 'cancelled', 'canceled'].includes(ownLower)
+                              ? ownStatus
+                              : '')
+
+                          if (resolvedSyncedStatus) {
+                            const statusLower = resolvedSyncedStatus.toLowerCase()
+                            const badgeClass =
+                              statusLower === 'completed' || statusLower === 'scan completed' || statusLower === 'report completed' || statusLower === 'report finalized' || statusLower === 'report dispatch'
+                                ? 'bg-[#e9f3f0] text-[#1f6b58] border-[#cde3db]'
+                                : statusLower === 'cancelled'
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                            return (
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}
+                              >
+                                {resolvedSyncedStatus}
+                              </span>
+                            )
+                          }
+
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setConvertToVisitConfirm(visit)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0b7a53] hover:bg-[#e9f3f0]/50 hover:text-[#1f6b58] px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                              <span>Convert to Visit</span>
+                            </button>
+                          )
+                        })()}
                       </td>
                     )}
 
@@ -1845,11 +1943,13 @@ export default function Visits() {
         onClose={() => {
           setBookingModalOpen(false)
           setSchedulePatientId('')
+          setConvertingToVisitRecord(null)
         }}
         patients={patients}
         patientOptions={patientOptions}
         initialPatientId={schedulePatientId || selectedPatient}
         initialCategory={appointmentCategory}
+        conversionVisit={convertingToVisitRecord}
         referralOptions={referralOptions}
         consultantDoctors={consultantDoctors}
         currentUser={currentUser}
@@ -1858,7 +1958,118 @@ export default function Visits() {
           setCurrentPage(1)
           refreshDirectoryData()
         }}
+        onConverted={({ patient: savedPatient }) => {
+          const targetPid =
+            savedPatient?.id ||
+            convertingToVisitRecord?.patient?.id ||
+            convertingToVisitRecord?.patient_id
+          setBookingModalOpen(false)
+          setConvertingToVisitRecord(null)
+          refreshDirectoryData()
+          if (targetPid) {
+            const basePath = currentUser.isFrontDesk ? '/appointments' : '/visits'
+            navigate(`${basePath}?patient=${encodeURIComponent(String(targetPid))}&addVisit=1`)
+          }
+        }}
       />
+
+      {/* Convert to Visit Acknowledgement Modal */}
+      {convertToVisitConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="convert-to-visit-ack-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConvertToVisitConfirm(null)
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#e9f3f0] text-[#1f6b58] border border-[#cde3db]">
+                  <CalendarPlus className="h-4 w-4" />
+                </div>
+                <h2 id="convert-to-visit-ack-title" className="text-sm font-bold text-slate-900">
+                  Convert to Visit
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConvertToVisitConfirm(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-600">
+              <p className="leading-relaxed">
+                You are about to convert this appointment into a Visit. Please verify the details and proceed.
+              </p>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Patient Name</span>
+                  <span className="font-bold text-slate-900">{convertToVisitConfirm.patientName}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Patient ID</span>
+                  <span className="font-semibold text-[#1f6b58]">{convertToVisitConfirm.patientDisplayId}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Appointment ID / A.No</span>
+                  <span className="font-semibold text-slate-800">{convertToVisitConfirm.s_no ?? convertToVisitConfirm.id}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Appointment Date &amp; Time</span>
+                  <span className="font-medium text-slate-700">
+                    {convertToVisitConfirm.dateInfo?.full && convertToVisitConfirm.dateInfo.full !== '—'
+                      ? convertToVisitConfirm.dateInfo.full
+                      : convertToVisitConfirm.registrationDateText}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Scan Type</span>
+                  <span className="font-semibold text-slate-800">{convertToVisitConfirm.scanType}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Priority</span>
+                  <span className="font-semibold text-slate-800">
+                    {String(convertToVisitConfirm.scanPriority || '').toLowerCase() === 'urgent' || convertToVisitConfirm.scanAbnormal
+                      ? 'Urgent'
+                      : 'Normal'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-white">
+              <button
+                type="button"
+                onClick={() => setConvertToVisitConfirm(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetVisit = convertToVisitConfirm
+                  setConvertToVisitConfirm(null)
+                  setConvertingToVisitRecord(targetVisit)
+                  setBookingModalOpen(true)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] px-4 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+              >
+                <CalendarCheck className="h-3.5 w-3.5" />
+                <span>Proceed</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Row Actions Context Menu */}
       {contextMenuState && contextMenuState.visit && (() => {

@@ -1,6 +1,6 @@
 import { Children, Fragment, isValidElement, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, Search } from 'lucide-react'
 import { useDropdownPosition } from '../utils/useDropdownPosition'
 
 function extractNodeText(node) {
@@ -57,14 +57,19 @@ export default function CustomSelect({
   maxMenuHeight = 260,
   minWidth = 0,
   placement = 'auto',
+  searchable = false,
+  searchPlaceholder = 'Search...',
+  emptyMessage = 'No matching results',
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [highlightedIdx, setHighlightedIdx] = useState(-1)
+  const [searchQuery, setSearchQuery] = useState('')
   const containerRef = useRef(null)
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
+  const searchInputRef = useRef(null)
 
   const parsedOptions = useMemo(() => {
     if (Array.isArray(options) && options.length > 0) {
@@ -73,13 +78,25 @@ export default function CustomSelect({
           ? {
               value: String(opt.value ?? ''),
               label: String(opt.label ?? opt.value ?? ''),
+              keywords: Array.isArray(opt.keywords) ? opt.keywords.map(String) : [],
               disabled: Boolean(opt.disabled),
             }
-          : { value: String(opt), label: String(opt), disabled: false }
+          : { value: String(opt), label: String(opt), keywords: [], disabled: false }
       )
     }
     return parseOptionsFromChildren(children)
   }, [options, children])
+
+  const filteredOptions = useMemo(() => {
+    if (!searchable || !searchQuery.trim()) return parsedOptions
+    const q = searchQuery.trim().toLowerCase()
+    return parsedOptions.filter((opt) => {
+      if (opt.isGroupLabel) return false
+      if (opt.value === '') return false
+      if (opt.label.toLowerCase().includes(q)) return true
+      return Array.isArray(opt.keywords) && opt.keywords.some((kw) => kw.toLowerCase().includes(q))
+    })
+  }, [parsedOptions, searchable, searchQuery])
 
   const selectableOptions = useMemo(
     () => parsedOptions.filter((o) => !o.isGroupLabel),
@@ -130,14 +147,19 @@ export default function CustomSelect({
   useEffect(() => {
     if (!isOpen) {
       setHighlightedIdx(-1)
+      setSearchQuery('')
       return
     }
-    const idx = parsedOptions.findIndex((o) => !o.isGroupLabel && !o.disabled && o.value === normalizedValue)
-    setHighlightedIdx(idx >= 0 ? idx : parsedOptions.findIndex((o) => !o.isGroupLabel && !o.disabled))
-  }, [isOpen, parsedOptions, normalizedValue])
+    const idx = filteredOptions.findIndex((o) => !o.isGroupLabel && !o.disabled && o.value === normalizedValue)
+    setHighlightedIdx(idx >= 0 ? idx : filteredOptions.findIndex((o) => !o.isGroupLabel && !o.disabled))
+    if (searchable) {
+      requestAnimationFrame(() => searchInputRef.current?.focus())
+    }
+  }, [isOpen, filteredOptions, normalizedValue, searchable])
 
   const commitValue = (nextVal) => {
     setIsOpen(false)
+    setSearchQuery('')
     if (onChange) {
       onChange({ target: { value: nextVal, name, id } })
     }
@@ -145,15 +167,38 @@ export default function CustomSelect({
   }
 
   const moveHighlight = (delta) => {
-    if (parsedOptions.length === 0) return
+    if (filteredOptions.length === 0) return
     let next = highlightedIdx
-    for (let step = 0; step < parsedOptions.length; step++) {
-      next = (next + delta + parsedOptions.length) % parsedOptions.length
-      const item = parsedOptions[next]
+    for (let step = 0; step < filteredOptions.length; step++) {
+      next = (next + delta + filteredOptions.length) % filteredOptions.length
+      const item = filteredOptions[next]
       if (item && !item.isGroupLabel && !item.disabled) {
         setHighlightedIdx(next)
         break
       }
+    }
+  }
+
+  const handleSearchKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      moveHighlight(1)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      moveHighlight(-1)
+    } else if (e.key === 'Enter') {
+      if (highlightedIdx >= 0) {
+        e.preventDefault()
+        const item = filteredOptions[highlightedIdx]
+        if (item && !item.isGroupLabel && !item.disabled) {
+          commitValue(item.value)
+        }
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      setIsOpen(false)
+      triggerRef.current?.focus()
     }
   }
 
@@ -170,7 +215,7 @@ export default function CustomSelect({
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (isOpen && highlightedIdx >= 0) {
         e.preventDefault()
-        const item = parsedOptions[highlightedIdx]
+        const item = filteredOptions[highlightedIdx]
         if (item && !item.isGroupLabel && !item.disabled) {
           commitValue(item.value)
         }
@@ -232,11 +277,13 @@ export default function CustomSelect({
         >
           {displayLabel}
         </span>
-        <ChevronDown
-          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
-            isOpen ? 'rotate-180 text-[#0b7a53]' : ''
-          }`}
-        />
+        {!disabled && (
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
+              isOpen ? 'rotate-180 text-[#0b7a53]' : ''
+            }`}
+          />
+        )}
       </button>
 
       {isOpen &&
@@ -256,8 +303,24 @@ export default function CustomSelect({
             }}
             className="rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl space-y-0.5 overflow-y-auto"
           >
-            {parsedOptions.length > 0 ? (
-              parsedOptions.map((opt, idx) => {
+            {searchable && (
+              <div className="sticky top-0 z-10 bg-white pb-1.5 pt-0.5 px-0.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder={searchPlaceholder}
+                    className="w-full h-8 pl-8 pr-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0b7a53] focus:bg-white"
+                  />
+                </div>
+              </div>
+            )}
+            {filteredOptions.length > 0 ? (
+              filteredOptions.map((opt, idx) => {
                 if (opt.isGroupLabel) {
                   return (
                     <div
@@ -294,7 +357,7 @@ export default function CustomSelect({
                 )
               })
             ) : (
-              <div className="px-3 py-3 text-center text-xs text-slate-400">No options available</div>
+              <div className="px-3 py-3 text-center text-xs text-slate-400">{emptyMessage}</div>
             )}
           </div>,
           document.body

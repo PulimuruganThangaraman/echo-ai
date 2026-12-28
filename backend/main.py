@@ -237,8 +237,11 @@ def init_db():
         'policy_expiry_date': 'TEXT',
         'policy_validity': 'TEXT',
         'relationship_contact_number': 'TEXT',
+        'notes': 'TEXT',
+        'client_request_id': 'TEXT',
         'registration_status': "TEXT DEFAULT 'registered'",
         'converted_from_pending': 'INTEGER DEFAULT 0',
+        'parent_spouse_name': 'TEXT',
     }
     existing_patient_columns = {
         row[1] for row in c.execute('PRAGMA table_info(patients)').fetchall()
@@ -296,6 +299,8 @@ def init_db():
         'is_draft': 'INTEGER DEFAULT 0',
         's_no': 'INTEGER',
         'visit_number': 'INTEGER',
+        'source_visit_id': 'INTEGER',
+        'client_request_id': 'TEXT',
     }
     existing_visit_columns = {
         row[1] for row in c.execute('PRAGMA table_info(visits)').fetchall()
@@ -329,6 +334,15 @@ def init_db():
             c.execute('UPDATE visits SET visit_number = ? WHERE id = ?', (next_vno, r[0]))
     c.execute(
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_patient_visit_number ON visits(patient_id, visit_number) WHERE visit_number IS NOT NULL'
+    )
+    c.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_client_request_id ON visits(client_request_id) WHERE client_request_id IS NOT NULL AND TRIM(client_request_id) != ''"
+    )
+    c.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_client_request_id ON patients(client_request_id) WHERE client_request_id IS NOT NULL AND TRIM(client_request_id) != ''"
+    )
+    c.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_source_visit_id ON visits(source_visit_id) WHERE source_visit_id IS NOT NULL'
     )
     
     # 3. Scans table
@@ -977,6 +991,7 @@ def create_patient(data: dict):
     aadhar_number = data.get('aadhaar_no') or data.get('aadhar_number') or ''
     abha_number = data.get('abha_number', '')
     blood_group = data.get('blood_group', '')
+    parent_spouse_name = data.get('parent_spouse_name', '')
     marital_status = data.get('marital_status', '')
     occupation = data.get('occupation', '')
     religion = data.get('religion', '')
@@ -1008,35 +1023,51 @@ def create_patient(data: dict):
         raise HTTPException(status_code=400, detail="ID is required for new patient registration")
 
     if pending_registration:
-        conn.execute('BEGIN IMMEDIATE')
-        cursor.execute('''
-            INSERT INTO patients (
-                patient_id, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
-                mobile, phone1, phone2, email, address, street, area, area_po, taluk,
-                city, district_city, state, pincode, zip_code, country, ethnic_origin,
+        client_request_id = str(data.get('client_request_id') or '').strip() or None
+        try:
+            if client_request_id:
+                existing_req = conn.execute(
+                    'SELECT * FROM patients WHERE client_request_id = ?',
+                    (client_request_id,),
+                ).fetchone()
+                if existing_req:
+                    return {"success": True, "data": _map_patient_row(existing_req)}
+            conn.execute('BEGIN IMMEDIATE')
+            cursor.execute('''
+                INSERT INTO patients (
+                    patient_id, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
+                    mobile, phone1, phone2, email, address, street, area, area_po, taluk,
+                    city, district_city, state, pincode, zip_code, country, ethnic_origin,
+                    aadhar_number, abha_number, blood_group, marital_status, occupation,
+                    religion, nationality, emergency_contact_name, emergency_contact_phone,
+                    emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id,
+                    address_line_2, allergies, current_medicines, chronic_conditions,
+                    insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity,
+                    registration_status, client_request_id, parent_spouse_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                None, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
+                mobile, phone1, phone2, email, street, street, area, area_po, taluk,
+                city, city, state, pincode, pincode, country, ethnic_origin,
                 aadhar_number, abha_number, blood_group, marital_status, occupation,
                 religion, nationality, emergency_contact_name, emergency_contact_phone,
                 emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id,
                 address_line_2, allergies, current_medicines, chronic_conditions,
                 insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity,
-                registration_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            None, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
-            mobile, phone1, phone2, email, street, street, area, area_po, taluk,
-            city, city, state, pincode, pincode, country, ethnic_origin,
-            aadhar_number, abha_number, blood_group, marital_status, occupation,
-            religion, nationality, emergency_contact_name, emergency_contact_phone,
-            emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id,
-            address_line_2, allergies, current_medicines, chronic_conditions,
-            insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity,
-            'pending'
-        ))
-        new_id = cursor.lastrowid
-        conn.commit()
-        inserted = conn.execute('SELECT * FROM patients WHERE id = ?', (new_id,)).fetchone()
-        conn.close()
-        return {"success": True, "data": _map_patient_row(inserted)}
+                'pending', client_request_id, parent_spouse_name
+            ))
+            new_id = cursor.lastrowid
+            conn.commit()
+            inserted = conn.execute('SELECT * FROM patients WHERE id = ?', (new_id,)).fetchone()
+            return {"success": True, "data": _map_patient_row(inserted)}
+        except HTTPException:
+            conn.rollback()
+            raise
+        except Exception as e:
+            conn.rollback()
+            raise HTTPException(status_code=500, detail=f"Unable to create patient record: {e}")
+        finally:
+            conn.close()
 
     max_attempts = 5
     for attempt in range(max_attempts):
@@ -1065,8 +1096,8 @@ def create_patient(data: dict):
                     religion, nationality, emergency_contact_name, emergency_contact_phone,
                     emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id,
                     address_line_2, allergies, current_medicines, chronic_conditions,
-                    insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity, parent_spouse_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 patient_id, salutation, first_name, middle_name, last_name, gender, age, age_unit, dob,
                 mobile, phone1, phone2, email, street, street, area, area_po, taluk,
@@ -1075,7 +1106,7 @@ def create_patient(data: dict):
                 religion, nationality, emergency_contact_name, emergency_contact_phone,
                 emergency_contact_relation, fax, family_doctor, referred_by, registration_date, referred_by_doctor_id,
                 address_line_2, allergies, current_medicines, chronic_conditions,
-                insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity
+                insurance_provider, policy_number, policy_start_date, policy_expiry_date, policy_validity, parent_spouse_name
             ))
             new_id = cursor.lastrowid
 
@@ -1356,6 +1387,7 @@ def update_patient(patient_id: int, data: dict, request: Request = None):
                 policy_expiry_date = COALESCE(?, policy_expiry_date),
                 policy_validity = COALESCE(?, policy_validity),
                 relationship_contact_number = COALESCE(?, relationship_contact_number),
+                parent_spouse_name = COALESCE(?, parent_spouse_name),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (
@@ -1370,7 +1402,7 @@ def update_patient(patient_id: int, data: dict, request: Request = None):
             data.get('registration_date'), data.get('referred_by_doctor_id'),
             data.get('address_line_2'), data.get('allergies'), data.get('current_medicines'), data.get('chronic_conditions'),
             data.get('insurance_provider'), data.get('policy_number'), data.get('policy_start_date'), data.get('policy_expiry_date'),
-            data.get('policy_validity'), data.get('relationship_contact_number'), patient_id
+            data.get('policy_validity'), data.get('relationship_contact_number'), data.get('parent_spouse_name'), patient_id
         ))
 
         if cursor.rowcount == 0:
@@ -1598,14 +1630,18 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
 
         conn.commit()
         updated = conn.execute('SELECT * FROM patients WHERE id = ?', (existing_dict['id'],)).fetchone()
-        conn.close()
         return {"success": True, "data": _map_patient_row(updated)}
     except HTTPException:
+        conn.rollback()
         raise
     except sqlite3.IntegrityError:
         conn.rollback()
-        conn.close()
         raise HTTPException(status_code=409, detail="Unable to assign unique Patient ID; please retry")
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Unable to convert patient record: {e}")
+    finally:
+        conn.close()
 
 
 @app.post('/api/patients/{patient_id}/revert-to-unregistered')
@@ -1791,116 +1827,184 @@ def add_visit(patient_id: int, data: dict):
     conn = get_db()
     cursor = conn.cursor()
 
-    existing_patient = conn.execute('SELECT id FROM patients WHERE id = ?', (patient_id,)).fetchone()
-    if not existing_patient:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Patient not found")
+    try:
+        existing_patient = conn.execute('SELECT id FROM patients WHERE id = ?', (patient_id,)).fetchone()
+        if not existing_patient:
+            raise HTTPException(status_code=404, detail="Patient not found")
     
-    visit_date = data.get('visit_date') or datetime.now(IST_TZ).isoformat()
-    _validate_not_past_ist_date(visit_date)
-    scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
-    visit_type = scan_type
-    report_template = data.get('report_template', 'Standard Echo Report')
-    doctor_id = data.get('doctor_id')
-    diagnosis = data.get('diagnosis', '')
-    notes = data.get('notes', '')
-    referral_doctor = data.get('referral_doctor', '')
-    image_count = int(data.get('image_count', 0)) if str(data.get('image_count', 0)).isdigit() else 0
-    avi = int(data.get('avi', 0)) if str(data.get('avi', 0)).isdigit() else 0
-    pregnancy = int(data.get('pregnancy', 0)) if str(data.get('pregnancy', 0)).isdigit() else 0
-    ob = data.get('ob', '')
-    consultation_type = data.get('consultation_type', '')
-    consultant_doctor = data.get('consultant_doctor', '')
-    appointment_type = data.get('appointment_type') or scan_type
-    appointment_status = data.get('appointment_status') or ('Draft' if data.get('is_draft') else 'Scheduled')
-    raw_total_fee = data.get('total_fee')
-    total_fee = float(raw_total_fee) if raw_total_fee not in (None, '') else None
-    raw_final_fee = data.get('final_fee')
-    final_fee = float(raw_final_fee) if raw_final_fee not in (None, '') else None
-    payment_method = data.get('payment_method', '')
-    invoice_number = str(data.get('invoice_number') or '').strip()
-    is_draft = 1 if data.get('is_draft') else 0
+        visit_date = data.get('visit_date') or datetime.now(IST_TZ).isoformat()
+        source_visit_id = data.get('source_visit_id')
+        if not source_visit_id:
+            _validate_not_past_ist_date(visit_date)
+        scan_type = data.get('scan_type') or data.get('visit_type', 'Adult Echo')
+        visit_type = scan_type
+        report_template = data.get('report_template', 'Standard Echo Report')
+        doctor_id = data.get('doctor_id')
+        diagnosis = data.get('diagnosis', '')
+        notes = data.get('notes', '')
+        referral_doctor = data.get('referral_doctor', '')
+        image_count = int(data.get('image_count', 0)) if str(data.get('image_count', 0)).isdigit() else 0
+        avi = int(data.get('avi', 0)) if str(data.get('avi', 0)).isdigit() else 0
+        pregnancy = int(data.get('pregnancy', 0)) if str(data.get('pregnancy', 0)).isdigit() else 0
+        ob = data.get('ob', '')
+        consultation_type = data.get('consultation_type', '')
+        consultant_doctor = data.get('consultant_doctor', '')
+        appointment_type = data.get('appointment_type') or scan_type
+        appointment_status = data.get('appointment_status') or ('Draft' if data.get('is_draft') else 'Scheduled')
+        raw_total_fee = data.get('total_fee')
+        total_fee = float(raw_total_fee) if raw_total_fee not in (None, '') else None
+        raw_final_fee = data.get('final_fee')
+        final_fee = float(raw_final_fee) if raw_final_fee not in (None, '') else None
+        payment_method = data.get('payment_method', '')
+        invoice_number = str(data.get('invoice_number') or '').strip()
+        is_draft = 1 if data.get('is_draft') else 0
 
-    # Prevent accidental duplicate submission within 5 seconds for the same patient/slot
-    recent_dup = conn.execute(
-        '''
-        SELECT * FROM visits
-        WHERE patient_id = ?
-          AND COALESCE(visit_date, '') = COALESCE(?, '')
-          AND COALESCE(scan_type, '') = COALESCE(?, '')
-          AND COALESCE(appointment_type, '') = COALESCE(?, '')
-          AND COALESCE(is_draft, 0) = ?
-          AND created_at >= datetime('now', '-30 seconds')
-        ORDER BY id DESC LIMIT 1
-        ''',
-        (patient_id, visit_date, scan_type, appointment_type, is_draft),
-    ).fetchone()
-    if recent_dup:
-        conn.close()
-        return {"success": True, "data": _map_visit_row(recent_dup)}
-
-    visit_id = None
-    for attempt in range(5):
-        try:
-            conn.execute('BEGIN IMMEDIATE')
-            max_row = conn.execute('SELECT COALESCE(MAX(s_no), 0) AS max_s_no FROM visits').fetchone()
-            next_s_no = int((max_row['max_s_no'] if max_row else 0) or 0) + 1
-            requested_s_no = data.get('s_no')
-            if attempt == 0 and requested_s_no is not None and str(requested_s_no).isdigit() and int(requested_s_no) > 0:
-                cand_s_no = int(requested_s_no)
-                exists_s_no = conn.execute('SELECT 1 FROM visits WHERE s_no = ?', (cand_s_no,)).fetchone()
-                s_no = next_s_no if exists_s_no else cand_s_no
-            else:
-                s_no = next_s_no
-
-            max_vno_row = conn.execute(
-                'SELECT COALESCE(MAX(visit_number), 0) AS max_vno FROM visits WHERE patient_id = ?',
-                (patient_id,),
+        client_request_id = str(data.get('client_request_id') or '').strip() or None
+        if client_request_id:
+            existing_req = conn.execute(
+                'SELECT * FROM visits WHERE client_request_id = ?',
+                (client_request_id,),
             ).fetchone()
-            next_visit_number = int((max_vno_row['max_vno'] if max_vno_row else 0) or 0) + 1
+            if existing_req:
+                return {"success": True, "data": _map_visit_row(existing_req)}
 
-            cursor.execute('''
-                INSERT INTO visits (
+        if source_visit_id is not None and str(source_visit_id).strip().isdigit():
+            existing_src = conn.execute(
+                'SELECT * FROM visits WHERE source_visit_id = ?',
+                (int(source_visit_id),),
+            ).fetchone()
+            if existing_src:
+                return {"success": True, "data": _map_visit_row(existing_src)}
+
+        # Prevent accidental duplicate submission within 30 seconds for the same patient/slot
+        recent_dup = conn.execute(
+            '''
+            SELECT * FROM visits
+            WHERE patient_id = ?
+              AND COALESCE(visit_date, '') = COALESCE(?, '')
+              AND COALESCE(scan_type, '') = COALESCE(?, '')
+              AND COALESCE(appointment_type, '') = COALESCE(?, '')
+              AND COALESCE(is_draft, 0) = ?
+              AND created_at >= datetime('now', '-30 seconds')
+            ORDER BY id DESC LIMIT 1
+            ''',
+            (patient_id, visit_date, scan_type, appointment_type, is_draft),
+        ).fetchone()
+        if recent_dup:
+            return {"success": True, "data": _map_visit_row(recent_dup)}
+
+        visit_id = None
+        for attempt in range(5):
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                max_row = conn.execute('SELECT COALESCE(MAX(s_no), 0) AS max_s_no FROM visits').fetchone()
+                next_s_no = int((max_row['max_s_no'] if max_row else 0) or 0) + 1
+                requested_s_no = data.get('s_no')
+                if attempt == 0 and requested_s_no is not None and str(requested_s_no).isdigit() and int(requested_s_no) > 0:
+                    cand_s_no = int(requested_s_no)
+                    exists_s_no = conn.execute('SELECT 1 FROM visits WHERE s_no = ?', (cand_s_no,)).fetchone()
+                    s_no = next_s_no if exists_s_no else cand_s_no
+                else:
+                    s_no = next_s_no
+
+                max_vno_row = conn.execute(
+                    'SELECT COALESCE(MAX(visit_number), 0) AS max_vno FROM visits WHERE patient_id = ?',
+                    (patient_id,),
+                ).fetchone()
+                next_visit_number = int((max_vno_row['max_vno'] if max_vno_row else 0) or 0) + 1
+
+                cursor.execute('''
+                    INSERT INTO visits (
+                        patient_id, visit_date, visit_type, doctor_id, diagnosis, notes, referral_doctor,
+                        scan_type, report_template, image_count, avi, pregnancy, ob,
+                        consultation_type, consultant_doctor, appointment_type, appointment_status,
+                        total_fee, final_fee, payment_method, invoice_number, is_draft, s_no, visit_number, source_visit_id, client_request_id
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
                     patient_id, visit_date, visit_type, doctor_id, diagnosis, notes, referral_doctor,
                     scan_type, report_template, image_count, avi, pregnancy, ob,
                     consultation_type, consultant_doctor, appointment_type, appointment_status,
-                    total_fee, final_fee, payment_method, invoice_number, is_draft, s_no, visit_number
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                patient_id, visit_date, visit_type, doctor_id, diagnosis, notes, referral_doctor,
-                scan_type, report_template, image_count, avi, pregnancy, ob,
-                consultation_type, consultant_doctor, appointment_type, appointment_status,
-                total_fee, final_fee, payment_method, invoice_number, is_draft, s_no, next_visit_number
-            ))
-            visit_id = cursor.lastrowid
-            break
-        except sqlite3.IntegrityError:
-            conn.rollback()
-            if attempt == 4:
-                conn.close()
-                raise HTTPException(status_code=500, detail="Unable to assign unique appointment S.No")
+                    total_fee, final_fee, payment_method, invoice_number, is_draft, s_no, next_visit_number, source_visit_id, client_request_id
+                ))
+                visit_id = cursor.lastrowid
+                break
+            except sqlite3.IntegrityError:
+                conn.rollback()
+                if attempt == 4:
+                    raise HTTPException(status_code=500, detail="Unable to assign unique appointment S.No")
 
-    if not invoice_number and (total_fee is not None or final_fee is not None or payment_method):
-        auto_inv = f"INV-{datetime.now().strftime('%Y')}-{str(visit_id).zfill(6)}"
-        cursor.execute('UPDATE visits SET invoice_number = ? WHERE id = ?', (auto_inv, visit_id))
-    pname = _patient_display_name(conn, patient_id)
-    _create_notification(
-        conn,
-        target_role='front_desk',
-        category='Appointment',
-        title='New Appointment Booked',
-        message=f"{pname} scheduled for {scan_type} on {str(visit_date).replace('T', ' ')[:16]}.",
-        priority='normal',
-        patient_id=str(patient_id),
-        visit_id=str(visit_id),
-        link=f"/visits?patient={patient_id}",
-        event_key=f"visit_created:{visit_id}",
-    )
-    conn.commit()
-    inserted = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
-    conn.close()
-    return {"success": True, "data": _map_visit_row(inserted)}
+        if not invoice_number and (total_fee is not None or final_fee is not None or payment_method):
+            auto_inv = f"INV-{datetime.now().strftime('%Y')}-{str(visit_id).zfill(6)}"
+            cursor.execute('UPDATE visits SET invoice_number = ? WHERE id = ?', (auto_inv, visit_id))
+        if source_visit_id is not None and str(source_visit_id).strip().isdigit():
+            cursor.execute(
+                "UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (appointment_status or 'Not Started', int(source_visit_id)),
+            )
+
+        # Ensure linked scan row(s) exist for non-draft, non-cancelled Echo Scan visits
+        # so Today's Scans and Priority updates work immediately without relying solely on a second client call.
+        if not is_draft and str(appointment_status or '').strip().lower() not in ('cancelled', 'canceled'):
+            raw_scan_types = [s.strip() for s in str(scan_type or '').split(',') if s.strip()]
+            echo_scan_types = [
+                st for st in raw_scan_types
+                if st.lower() not in ('consultation', 'doctor consultation')
+            ]
+            if echo_scan_types:
+                p_disp_row = conn.execute('SELECT patient_id FROM patients WHERE id = ?', (patient_id,)).fetchone()
+                p_disp_id = (p_disp_row['patient_id'] if p_disp_row and p_disp_row['patient_id'] else '') or ''
+                scan_dt_val = visit_date or datetime.now().isoformat()
+                raw_appt_st = str(appointment_status or '').strip()
+                scan_status_val = 'Scan not started' if raw_appt_st.lower() in ('', 'scheduled', 'not started', 'scan not started') else raw_appt_st
+                for st in echo_scan_types:
+                    existing_scan = conn.execute(
+                        '''
+                        SELECT id FROM scans
+                        WHERE visit_id = ? AND LOWER(COALESCE(scan_type, '')) = LOWER(?)
+                        LIMIT 1
+                        ''',
+                        (visit_id, st),
+                    ).fetchone()
+                    if not existing_scan:
+                        cursor.execute('''
+                            INSERT INTO scans (
+                                patient_id, patient_display_id, visit_id, scan_type, scan_date,
+                                findings, conclusion, status, abnormal, ambiguity, growthAbnormality, normal, normalVariant,
+                                indication, diagnosis, referralDoctor, primaryConsultant,
+                                signedByLeft, signedByRight, typedBy, reviewedBy, icdCode,
+                                priority, priority_set_by
+                            )
+                            VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 0, 0, 1, 0, '', '', ?, ?, '', '', '', '', '', 'normal', 'frontdesk')
+                        ''', (
+                            patient_id, p_disp_id, visit_id, st, scan_dt_val,
+                            scan_status_val, referral_doctor or '', consultant_doctor or '',
+                        ))
+
+        pname = _patient_display_name(conn, patient_id)
+        _create_notification(
+            conn,
+            target_role='front_desk',
+            category='Appointment',
+            title='New Appointment Booked',
+            message=f"{pname} scheduled for {scan_type} on {str(visit_date).replace('T', ' ')[:16]}.",
+            priority='normal',
+            patient_id=str(patient_id),
+            visit_id=str(visit_id),
+            link=f"/visits?patient={patient_id}",
+            event_key=f"visit_created:{visit_id}",
+        )
+        conn.commit()
+        inserted = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
+        return {"success": True, "data": _map_visit_row(inserted)}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Unable to add visit: {e}")
+    finally:
+        conn.close()
 
 @app.post('/api/visits/{visit_id}/cancel')
 def cancel_visit(visit_id: int):
@@ -1920,6 +2024,17 @@ def cancel_visit(visit_id: int):
         (visit_id,),
     )
     patient_id = existing['patient_id']
+    if appointment_status is not None:
+        if existing_visit and existing_visit['source_visit_id']:
+            cursor.execute(
+                'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                (appointment_status, existing_visit['source_visit_id']),
+            )
+        cursor.execute(
+            'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?',
+            (appointment_status, visit_id),
+        )
+
     pname = _patient_display_name(conn, patient_id)
     scan_type = existing['scan_type'] or existing['visit_type'] or 'Appointment'
     _create_notification(
@@ -1975,6 +2090,17 @@ def update_visit(patient_id: int, visit_id: int, data: dict):
         data.get('ob'), appointment_status, total_fee, final_fee, payment_method, invoice_number, visit_id, patient_id
     ))
 
+    if appointment_status is not None:
+        if existing_visit and existing_visit['source_visit_id']:
+            cursor.execute(
+                'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                (appointment_status, existing_visit['source_visit_id']),
+            )
+        cursor.execute(
+            'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?',
+            (appointment_status, visit_id),
+        )
+
     pname = _patient_display_name(conn, patient_id)
     status_str = str(data.get('status') or '').strip().lower()
     new_date = str(data.get('visit_date') or '')
@@ -2023,6 +2149,17 @@ def delete_visit(patient_id: int, visit_id: int):
     cursor = conn.cursor()
 
     existing_visit = conn.execute('SELECT * FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id)).fetchone()
+    if appointment_status is not None:
+        if existing_visit and existing_visit['source_visit_id']:
+            cursor.execute(
+                'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                (appointment_status, existing_visit['source_visit_id']),
+            )
+        cursor.execute(
+            'UPDATE visits SET appointment_status = ?, updated_at = CURRENT_TIMESTAMP WHERE source_visit_id = ?',
+            (appointment_status, visit_id),
+        )
+
     pname = _patient_display_name(conn, patient_id)
     scan_type = (existing_visit['scan_type'] or 'Echo') if existing_visit else 'Echo'
     cursor.execute('DELETE FROM visits WHERE id = ? AND patient_id = ?', (visit_id, patient_id))
@@ -2116,7 +2253,7 @@ def create_scan(data: dict):
         findings = json.dumps(data['fetal_echo_report'])
 
     conclusion = data.get('conclusion', '')
-    status = data.get('status') or 'In Progress'
+    status = data.get('status') or 'Scan not started'
     abnormal = 1 if data.get('abnormal') else 0
     ambiguity = 1 if data.get('ambiguity') else 0
     growthAbnormality = 1 if data.get('growthAbnormality') else 0
@@ -2290,6 +2427,8 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
     raw_status = str(data.get('status') or '').strip().lower()
     status_map = {
         'scan not started': 'Scan not started',
+        'not started': 'Scan not started',
+        'scheduled': 'Scan not started',
         'scan in progress': 'Scan In Progress',
         'in progress': 'Scan In Progress',
         'in_progress': 'Scan In Progress',
@@ -2303,6 +2442,7 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
         'report completed': 'Report completed',
         'report finalized': 'Report finalized',
         'report dispatch': 'Report dispatch',
+        'report dispatched': 'Report dispatch',
     }
     normalized_status = status_map.get(raw_status)
     if not normalized_status:
@@ -2330,7 +2470,7 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
             )
 
     current_raw = str(dict(scan).get('status') or '').strip().lower()
-    current_norm = status_map.get(current_raw, 'Scan In Progress')
+    current_norm = status_map.get(current_raw, 'Scan not started')
     if current_norm != normalized_status or dict(scan).get('status') != normalized_status:
         conn.execute(
             'UPDATE scans SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -2387,6 +2527,80 @@ def update_scan_priority(scan_id: int, data: dict, request: Request):
     )
     conn.commit()
     updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": _map_scan_row(updated)}
+
+
+@app.patch('/api/visits/{visit_id}/priority')
+def update_visit_priority(visit_id: int, data: dict, request: Request):
+    caller_role = (
+        data.get('role')
+        or request.headers.get('x-user-role')
+        or ''
+    )
+    priority = str(data.get('priority') or '').strip().lower()
+    if priority not in ('normal', 'urgent'):
+        raise HTTPException(status_code=400, detail="Priority must be 'normal' or 'urgent'.")
+
+    if has_clinical_access(caller_role):
+        set_by = 'doctor'
+    elif is_frontdesk_role(caller_role):
+        set_by = 'frontdesk'
+    else:
+        raise HTTPException(status_code=403, detail="Only doctors and front desk can change priority.")
+
+    conn = get_db()
+    visit = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
+    if not visit:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Visit not found")
+
+    visit_dict = dict(visit)
+    scans = conn.execute('SELECT * FROM scans WHERE visit_id = ? ORDER BY id ASC', (visit_id,)).fetchall()
+    if not scans:
+        raw_types = [s.strip() for s in str(visit_dict.get('scan_type') or '').split(',') if s.strip()]
+        echo_types = [st for st in raw_types if st.lower() not in ('consultation', 'doctor consultation')]
+        target_scan_type = echo_types[0] if echo_types else (raw_types[0] if raw_types else 'Adult Echo')
+        p_disp_row = conn.execute('SELECT patient_id FROM patients WHERE id = ?', (visit_dict.get('patient_id'),)).fetchone()
+        p_disp_id = (p_disp_row['patient_id'] if p_disp_row and p_disp_row['patient_id'] else '') or ''
+        cursor = conn.cursor()
+        cursor.execute('''
+            INSERT INTO scans (
+                patient_id, patient_display_id, visit_id, scan_type, scan_date,
+                findings, conclusion, status, abnormal, ambiguity, growthAbnormality, normal, normalVariant,
+                indication, diagnosis, referralDoctor, primaryConsultant,
+                signedByLeft, signedByRight, typedBy, reviewedBy, icdCode,
+                priority, priority_set_by
+            )
+            VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 0, 0, 1, 0, '', '', ?, ?, '', '', '', '', '', ?, ?)
+        ''', (
+            visit_dict.get('patient_id'),
+            p_disp_id,
+            visit_id,
+            target_scan_type,
+            visit_dict.get('visit_date') or datetime.now().isoformat(),
+            'Scan not started' if str(visit_dict.get('appointment_status') or '').strip().lower() in ('', 'scheduled', 'not started', 'scan not started') else visit_dict.get('appointment_status'),
+            visit_dict.get('referral_doctor') or '',
+            visit_dict.get('consultant_doctor') or '',
+            priority,
+            set_by,
+        ))
+        new_scan_id = cursor.lastrowid
+        conn.commit()
+        updated = conn.execute('SELECT * FROM scans WHERE id = ?', (new_scan_id,)).fetchone()
+        conn.close()
+        return {"success": True, "data": _map_scan_row(updated)}
+
+    if set_by == 'frontdesk' and any((dict(s).get('priority_set_by') or '') == 'doctor' for s in scans):
+        conn.close()
+        raise HTTPException(status_code=403, detail="Priority was set by a doctor and can no longer be changed by front desk.")
+
+    conn.execute(
+        'UPDATE scans SET priority = ?, priority_set_by = ?, updated_at = CURRENT_TIMESTAMP WHERE visit_id = ?',
+        (priority, set_by, visit_id),
+    )
+    conn.commit()
+    updated = conn.execute('SELECT * FROM scans WHERE visit_id = ? ORDER BY id ASC LIMIT 1', (visit_id,)).fetchone()
     conn.close()
     return {"success": True, "data": _map_scan_row(updated)}
 

@@ -221,6 +221,18 @@ function Sidebar() {
                 </button>
               )}
 
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileMenuOpen(false)
+                  navigate('/settings/appearance')
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-[#e9f3f0] hover:text-[#1f6b58] transition cursor-pointer"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Settings</span>
+              </button>
+
               <form action="/" method="get">
                 <input type="hidden" name="signout" value="1" />
                 <button
