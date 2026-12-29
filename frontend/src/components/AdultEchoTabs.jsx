@@ -3,12 +3,12 @@ import { FieldLabel, Finding, MeasurementInput, MeasurementRows, RetiredEntries 
 import {
   ADULT_TABS, adultAnatomySections, adultBiometrySections, adultBodyFields, adultDopplerSites, adultMModeSections, adultTdiSites,
 } from '../data/adultEchoFields'
-import { adultRetiredEntries } from '../utils/adultEcho'
+import { ADULT_Z_REFERENCES, adultRetiredEntries } from '../utils/adultEcho'
 
 // Data-entry tabs for the Adult Echo report, matching the Pediatric Echo UI structure identically.
 // `data` already includes the calculated values.
 
-const Z_HINT = 'Manual entry: no adult Z-score reference is configured'
+const Z_HINT = 'No published Z-score reference'
 
 function Earlier({ tab, data, setData }) {
   return <RetiredEntries data={data} setData={setData} entries={adultRetiredEntries(data, tab)} />
@@ -17,14 +17,20 @@ function Earlier({ tab, data, setData }) {
 function ZScoreNote() {
   return (
     <p className="text-xs text-slate-500">
-      Z-scores are entered manually. Automatic Z-scores need height, weight and a validated adult reference, which is not configured yet.
+      Automatic Z-scores are calculated for parameters with published adult references using patient age, sex, and Du Bois BSA. Parameters without an available reference remain manual/blank.
     </p>
   )
 }
 
 const measurementCards = (sections, { data, setData, errors }) => sections.map((section) => (
   <Section key={section.title} title={section.abbr ? `${section.title} (${section.abbr})` : section.title}>
-    <MeasurementRows fields={section.fields} data={data} setData={setData} errors={errors} zHint={Z_HINT} />
+    <MeasurementRows
+      fields={section.fields}
+      data={data}
+      setData={setData}
+      errors={errors}
+      zHint={(field) => ADULT_Z_REFERENCES[field.key]?.source || Z_HINT}
+    />
   </Section>
 ))
 

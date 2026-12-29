@@ -406,6 +406,11 @@ def init_db():
         'priority_set_by': 'TEXT',
         # UTC ISO timestamp recorded when the scan is marked completed.
         'completed_at': 'TEXT',
+        # Doctor-confirmed Print / PDF section selections per scan.
+        'print_options_json': 'TEXT',
+        'print_options_confirmed': 'INTEGER DEFAULT 0',
+        'print_options_confirmed_by': 'TEXT',
+        'print_options_confirmed_at': 'TEXT',
     }
     existing_scan_columns = {
         row[1] for row in c.execute('PRAGMA table_info(scans)').fetchall()
@@ -720,13 +725,18 @@ def init_db():
             VALUES (?, ?, ?, ?, ?, ?)
         ''', (param_key, param_name, mean, sd, unit, r_type))
 
-    # 15. Versioned ICD-10-CM Master Dataset & Report ICD Links
-    from import_icd10 import ensure_icd_schema
-    ensure_icd_schema(conn)
-
-    # 16. Versioned WHO ICD-11 MMS Master Dataset (coexists separately from ICD-10-CM)
-    from import_icd11 import ensure_icd11_schema
-    ensure_icd11_schema(conn)
+    # 15. Conversion Drafts table (persists Convert to Patient & Visit multi-step drafts per visit)
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS conversion_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            visit_id INTEGER NOT NULL UNIQUE,
+            patient_id INTEGER,
+            step_index INTEGER DEFAULT 0,
+            draft_json TEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
 
     conn.commit()
     conn.close()
@@ -1480,6 +1490,80 @@ def delete_patient(patient_id: int):
     return {"success": True, "message": "Patient deleted successfully"}
 
 
+@app.get('/api/visits/{visit_id}/conversion-draft')
+def get_conversion_draft(visit_id: int):
+    conn = get_db()
+    row = conn.execute('SELECT * FROM conversion_drafts WHERE visit_id = ?', (visit_id,)).fetchone()
+    conn.close()
+    if not row:
+        return {"success": True, "data": None}
+    d = dict(row)
+    try:
+        draft_obj = json.loads(d.get('draft_json') or '{}')
+    except Exception:
+        draft_obj = {}
+    return {
+        "success": True,
+        "data": {
+            "id": d["id"],
+            "visit_id": d["visit_id"],
+            "patient_id": d.get("patient_id"),
+            "step_index": d.get("step_index", 0),
+            "draft": draft_obj,
+            "updated_at": d.get("updated_at"),
+        },
+    }
+
+
+@app.put('/api/visits/{visit_id}/conversion-draft')
+def save_conversion_draft(visit_id: int, data: dict = Body(...)):
+    conn = get_db()
+    existing_visit = conn.execute('SELECT id, patient_id FROM visits WHERE id = ?', (visit_id,)).fetchone()
+    if not existing_visit:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    draft_payload = data.get('draft') if isinstance(data.get('draft'), dict) else {}
+    step_index = int(data.get('step_index') or 0)
+    patient_id = data.get('patient_id') or existing_visit['patient_id']
+    draft_json = json.dumps(draft_payload)
+
+    conn.execute(
+        '''
+        INSERT INTO conversion_drafts (visit_id, patient_id, step_index, draft_json, updated_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(visit_id) DO UPDATE SET
+            patient_id = excluded.patient_id,
+            step_index = excluded.step_index,
+            draft_json = excluded.draft_json,
+            updated_at = CURRENT_TIMESTAMP
+        ''',
+        (visit_id, patient_id, step_index, draft_json),
+    )
+    conn.commit()
+    row = conn.execute('SELECT * FROM conversion_drafts WHERE visit_id = ?', (visit_id,)).fetchone()
+    conn.close()
+    return {
+        "success": True,
+        "data": {
+            "visit_id": visit_id,
+            "patient_id": row["patient_id"],
+            "step_index": row["step_index"],
+            "draft": draft_payload,
+            "updated_at": row["updated_at"],
+        },
+    }
+
+
+@app.delete('/api/visits/{visit_id}/conversion-draft')
+def delete_conversion_draft(visit_id: int):
+    conn = get_db()
+    conn.execute('DELETE FROM conversion_drafts WHERE visit_id = ?', (visit_id,))
+    conn.commit()
+    conn.close()
+    return {"success": True}
+
+
 @app.post('/api/patients/{patient_id}/convert-to-registered')
 def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(None)):
     conn = get_db()
@@ -1563,6 +1647,7 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                 address = ?,
                 address_line_2 = ?,
                 area = ?,
+                taluk = ?,
                 city = ?,
                 district_city = ?,
                 state = ?,
@@ -1607,6 +1692,7 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                 pick('address', 'street'),
                 pick('address_line_2', 'area'),
                 pick('area', 'address_line_2'),
+                pick('taluk'),
                 pick('city', 'district_city'),
                 pick('district_city', 'city'),
                 pick('state'),
@@ -1655,6 +1741,7 @@ def convert_to_registered_patient(patient_id: str, data: Optional[dict] = Body(N
                     f"UPDATE visits SET {', '.join(v_updates)} WHERE id = ? AND patient_id = ?",
                     v_params,
                 )
+            cursor.execute('DELETE FROM conversion_drafts WHERE visit_id = ?', (int(visit_id),))
 
         cursor.execute(
             '''
@@ -2319,6 +2406,15 @@ def _map_scan_row(scan_row):
                 d['fetal_echo_report'] = parsed
         except Exception:
             pass
+    raw_po = d.get('print_options_json')
+    if isinstance(raw_po, str) and raw_po.strip().startswith('{'):
+        try:
+            d['print_options'] = json.loads(raw_po)
+        except Exception:
+            d['print_options'] = None
+    else:
+        d['print_options'] = None
+    d['print_options_confirmed'] = bool(d.get('print_options_confirmed'))
     return d
 
 # Scans Endpoints
@@ -2871,6 +2967,59 @@ def update_visit_priority(visit_id: int, data: dict, request: Request):
     )
     conn.commit()
     updated = conn.execute('SELECT * FROM scans WHERE visit_id = ? ORDER BY id ASC LIMIT 1', (visit_id,)).fetchone()
+    conn.close()
+    return {"success": True, "data": _map_scan_row(updated)}
+
+
+@app.post('/api/scans/{scan_id}/confirm-print-options')
+def confirm_scan_print_options(scan_id: int, data: dict = Body(...), request: Request = None):
+    caller_role = _extract_caller_role(request, data)
+    if not caller_role or not (is_doctor_role(caller_role) or is_clinician_role(caller_role)):
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized: Only a Doctor can confirm print options.",
+        )
+
+    conn = get_db()
+    existing = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Scan not found")
+
+    raw_sections = data.get('print_sections') or data.get('printSections') or {}
+    if not isinstance(raw_sections, dict):
+        raw_sections = {}
+
+    sanitized = {
+        'gestation': True,
+        'structural': True,
+        'biometry': bool(raw_sections.get('biometry', True)),
+        'doppler': bool(raw_sections.get('doppler', True)),
+        'mMode': bool(raw_sections.get('mMode', True)),
+        'images': bool(raw_sections.get('images', True)),
+        'finalImpression': True,
+    }
+    confirmed_by = (
+        data.get('confirmed_by')
+        or (request.headers.get('x-user-name') or request.headers.get('X-User-Name') if request else '')
+        or caller_role
+    )
+    confirmed_at = _utc_now_iso()
+
+    conn.execute(
+        '''
+        UPDATE scans SET
+            print_options_json = ?,
+            print_options_confirmed = 1,
+            print_options_confirmed_by = ?,
+            print_options_confirmed_at = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        ''',
+        (json.dumps(sanitized), str(confirmed_by), confirmed_at, scan_id),
+    )
+    conn.commit()
+    updated = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
     conn.close()
     return {"success": True, "data": _map_scan_row(updated)}
 
@@ -3875,7 +4024,13 @@ def get_report_images(
     patient_id: str = Query(...),
     visit_id: Optional[str] = Query(None),
 ):
-    _require_clinical_media_role(request)
+    role = (
+        request.headers.get('x-user-role')
+        or request.headers.get('X-User-Role')
+        or ''
+    ).strip()
+    if role and not (is_doctor_role(role) or is_clinician_role(role) or is_frontdesk_role(role)):
+        raise HTTPException(status_code=403, detail="Unauthorized: Valid user role required to view report images")
     pid = str(patient_id or '').strip()
     if not pid:
         return {"success": True, "data": []}

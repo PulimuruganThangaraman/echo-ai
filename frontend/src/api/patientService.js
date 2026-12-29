@@ -365,6 +365,21 @@ export const patientService = {
     }
   },
 
+  getConversionDraft: async (visitId) => {
+    const response = await api.get(`/visits/${visitId}/conversion-draft`);
+    return response.data;
+  },
+
+  saveConversionDraft: async (visitId, payload = {}) => {
+    const response = await api.put(`/visits/${visitId}/conversion-draft`, payload);
+    return response.data;
+  },
+
+  deleteConversionDraft: async (visitId) => {
+    const response = await api.delete(`/visits/${visitId}/conversion-draft`);
+    return response.data;
+  },
+
   convertToPatientVisit: async (patientId, payload = {}) => {
     const response = await api.post(`/patients/${patientId}/convert-to-registered`, payload);
     invalidatePatients();

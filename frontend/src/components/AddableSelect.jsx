@@ -45,6 +45,8 @@ export default function AddableSelect({
     const handleOtherOpened = (e) => {
       if (e.detail?.id && e.detail.id !== instanceId) {
         setIsAdding(false)
+        setIsDropdownOpen(false)
+        setSearchQuery('')
         setError('')
         setNewValue('')
       }
@@ -115,6 +117,8 @@ export default function AddableSelect({
     if (!isAdding) {
       // Notify all other AddableSelect components to close
       window.dispatchEvent(new CustomEvent('addable-select-opened', { detail: { id: instanceId } }))
+      setIsDropdownOpen(false)
+      setSearchQuery('')
       setIsAdding(true)
       setError('')
     } else {
@@ -153,6 +157,9 @@ export default function AddableSelect({
             disabled={disabled}
             onClick={() => {
               if (disabled) return
+              setIsAdding(false)
+              setNewValue('')
+              setError('')
               setIsDropdownOpen((prev) => !prev)
               setSearchQuery('')
             }}

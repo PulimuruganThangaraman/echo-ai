@@ -346,3 +346,77 @@ export function calculateFetalZScore(paramKey, measuredMm, gaWeeks, gaDays = 0) 
   }
   return calculateAdditionalFetalZScore(paramKey, measuredMm, gaWeeks, gaDays)
 }
+
+/**
+ * Fetal Femur Length (FL)-based Z-Score Equations from Echo_Zscore_Calculator.xlsx:
+ * - Schneider et al. (2005): ln(d/10) = c + m * ln(FL/10), Z = (ln(d/10) - predicted) / RMSE
+ * - Krishnan et al. (2016) Table 4C: AoI (linear cm), LVL & RVL (sqrt cm) vs FL in cm
+ * - Pasquini et al. (2007): ln(d_mm) = c + m * ln(FL_mm), Z = (ln(d_mm) - predicted) / RMSE
+ * - Tan et al. (1992) atrial width/length: no FL reference
+ */
+export const FETAL_FL_EQUATIONS = {
+  avAnnulus: { source: 'Schneider 2005', model: 'ln_cm', c: -2.274, m: 0.8972, rmse: 0.1103 },
+  pvAnnulus: { source: 'Schneider 2005', model: 'ln_cm', c: -2.148, m: 0.9437, rmse: 0.111 },
+  tvAnnulus: { source: 'Schneider 2005', model: 'ln_cm', c: -1.735, m: 0.9937, rmse: 0.1386 },
+  mvAnnulus: { source: 'Schneider 2005', model: 'ln_cm', c: -1.55, m: 0.8473, rmse: 0.1202 },
+  mpa: { source: 'Schneider 2005', model: 'ln_cm', c: -2.072, m: 0.9465, rmse: 0.1645 },
+  ascendingAorta: { source: 'Schneider 2005', model: 'ln_cm', c: -2.141, m: 0.8968, rmse: 0.1225 },
+  descendingAorta: { source: 'Schneider 2005', model: 'ln_cm', c: -2.368, m: 0.9415, rmse: 0.1224 },
+  aorticArchIsthmusSag: { source: 'Krishnan 2016', model: 'linear_cm', coefficients: [0.0834, 0.0366, 0.0019], rmse: 0.035 },
+  pda: { source: 'Schneider 2005', model: 'ln_cm', c: -2.251, m: 0.737, rmse: 0.183 },
+  lpa: { source: 'Schneider 2005', model: 'ln_cm', c: -2.785, m: 0.9219, rmse: 0.1935 },
+  rpa: { source: 'Schneider 2005', model: 'ln_cm', c: -2.623, m: 0.8685, rmse: 0.178 },
+  aorticArchSag: { source: 'Krishnan 2016', model: 'linear_cm', coefficients: [0.0834, 0.0366, 0.0019], rmse: 0.035 },
+  ductalArch3vt: { source: 'Pasquini 2007', model: 'ln_mm', c: -3.009, m: 1.09, rmse: 0.179 },
+  aorticArch3vt: { source: 'Pasquini 2007', model: 'ln_mm', c: -2.56, m: 0.967, rmse: 0.163 },
+  rvWidth: { source: 'Schneider 2005', model: 'ln_cm', c: -1.485, m: 0.9625, rmse: 0.1435 },
+  lvWidth: { source: 'Schneider 2005', model: 'ln_cm', c: -1.516, m: 0.9554, rmse: 0.1403 },
+  lvLength: { source: 'Krishnan 2016', model: 'sqrt_cm', coefficients: [0.5182, 0.2223, -0.0051], rmse: 0.0915 },
+  rvLength: { source: 'Krishnan 2016', model: 'sqrt_cm', coefficients: [0.4817, 0.209, -0.0037], rmse: 0.095 },
+}
+
+export function hasFetalFLZScoreEquation(paramKey) {
+  return Boolean(paramKey && FETAL_FL_EQUATIONS[paramKey])
+}
+
+export function calculateFetalFLZScore(paramKey, measuredMm, femurLengthMm) {
+  const eq = FETAL_FL_EQUATIONS[paramKey]
+  if (!eq) return ''
+
+  const hasMeasurement =
+    measuredMm !== undefined && measuredMm !== null && String(measuredMm).trim() !== ''
+  const hasFl =
+    femurLengthMm !== undefined && femurLengthMm !== null && String(femurLengthMm).trim() !== ''
+  if (!hasMeasurement || !hasFl) return ''
+
+  const mm = Number(measuredMm)
+  const flMm = Number(femurLengthMm)
+  if (!Number.isFinite(mm) || mm <= 0 || !Number.isFinite(flMm) || flMm <= 0) return ''
+  if (!Number.isFinite(eq.rmse) || eq.rmse <= 0) return ''
+
+  let observed
+  let predicted
+  if (eq.model === 'ln_cm') {
+    observed = Math.log(mm / 10)
+    predicted = eq.c + eq.m * Math.log(flMm / 10)
+  } else if (eq.model === 'ln_mm') {
+    observed = Math.log(mm)
+    predicted = eq.c + eq.m * Math.log(flMm)
+  } else if (eq.model === 'sqrt_cm') {
+    const flCm = flMm / 10
+    const [b0, b1, b2] = eq.coefficients
+    observed = Math.sqrt(mm / 10)
+    predicted = b0 + b1 * flCm + b2 * flCm * flCm
+  } else {
+    // linear_cm
+    const flCm = flMm / 10
+    const [b0, b1, b2] = eq.coefficients
+    observed = mm / 10
+    predicted = b0 + b1 * flCm + b2 * flCm * flCm
+  }
+
+  const zScore = (observed - predicted) / eq.rmse
+  if (!Number.isFinite(zScore)) return ''
+  const formatted = zScore.toFixed(2)
+  return formatted === '-0.00' ? '0.00' : formatted
+}

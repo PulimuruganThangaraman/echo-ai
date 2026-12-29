@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Printer, Edit, Eye, CheckCircle2, ArrowLeft, ChevronDown } from 'lucide-react'
 import { formatPatientAgeYearsAndMonths } from '../data/locationData'
 import { getCurrentUser } from '../api/authService'
+import { DEFAULT_DOCTOR_PROFILE, PROFILE_STORAGE_KEY } from '../pages/Profile'
 import {
   ADULT_DISCLAIMER, ADULT_TABS, adultBiometryFields, adultBiometrySections, adultDopplerSites, adultFindingSections, adultMModeFields, adultMModeSections, adultTdiSites,
 } from '../data/adultEchoFields'
@@ -41,6 +42,10 @@ export default function FetalEchoTemplateReport({
   report = null,
   images = [],
   scanType = 'Fetal Echo',
+  scanId = null,
+  printOptionsConfirmed = false,
+  confirmedPrintSections = null,
+  onConfirmPrintOptions = null,
 }) {
   const normalizedScanType = String(scanType || 'Fetal Echo').trim().toLowerCase()
   const isFetal = normalizedScanType.includes('fetal')
@@ -61,20 +66,50 @@ export default function FetalEchoTemplateReport({
     images: true,
     finalImpression: true,
   }
+  const MANDATORY_PRINT_KEYS = useMemo(() => new Set(['gestation', 'structural', 'finalImpression']), [])
   const [printSections, setPrintSections] = useState(() => ({
     ...defaultPrintSections,
-    ...(data?.printSections && typeof data.printSections === 'object' ? data.printSections : {}),
+    ...(confirmedPrintSections && typeof confirmedPrintSections === 'object'
+      ? confirmedPrintSections
+      : data?.printSections && typeof data.printSections === 'object'
+        ? data.printSections
+        : {}),
+    gestation: true,
+    structural: true,
+    finalImpression: true,
   }))
+  const [isPrintConfirmed, setIsPrintConfirmed] = useState(() => Boolean(printOptionsConfirmed))
+  const [confirmingPrint, setConfirmingPrint] = useState(false)
+  const [printConfirmError, setPrintConfirmError] = useState('')
 
   useEffect(() => {
-    if (data?.printSections && typeof data.printSections === 'object') {
+    setIsPrintConfirmed(Boolean(printOptionsConfirmed))
+  }, [printOptionsConfirmed, scanId])
+
+  useEffect(() => {
+    if (confirmedPrintSections && typeof confirmedPrintSections === 'object') {
+      setPrintSections({
+        ...defaultPrintSections,
+        ...confirmedPrintSections,
+        gestation: true,
+        structural: true,
+        finalImpression: true,
+      })
+    }
+  }, [confirmedPrintSections])
+
+  useEffect(() => {
+    if (!confirmedPrintSections && data?.printSections && typeof data.printSections === 'object') {
       setPrintSections((prev) => ({
         ...defaultPrintSections,
         ...prev,
         ...data.printSections,
+        gestation: true,
+        structural: true,
+        finalImpression: true,
       }))
     }
-  }, [data?.printSections])
+  }, [confirmedPrintSections, data?.printSections])
 
   const isFrontDeskViewer = Boolean(getCurrentUser()?.isFrontDesk)
 
@@ -107,7 +142,7 @@ export default function FetalEchoTemplateReport({
         { key: 'finalImpression', label: 'Final Impression' },
       ]
     : [
-        { key: 'gestation', label: 'Gestation Details' },
+        { key: 'gestation', label: 'Gestational Details' },
         { key: 'structural', label: 'Structural Details' },
         { key: 'biometry', label: 'Cardiac Biometry' },
         { key: 'doppler', label: 'Pulsed Doppler' },
@@ -117,14 +152,53 @@ export default function FetalEchoTemplateReport({
       ]
 
   const togglePrintSection = (key) => {
-    if (isFrontDeskViewer) return
+    if (isFrontDeskViewer || MANDATORY_PRINT_KEYS.has(key)) return
+    setIsPrintConfirmed(false)
+    setPrintConfirmError('')
     setPrintSections((prev) => {
-      const next = { ...prev, [key]: !prev[key] }
+      const next = {
+        ...prev,
+        [key]: !prev[key],
+        gestation: true,
+        structural: true,
+        finalImpression: true,
+      }
       if (typeof setData === 'function') {
         setData((d) => ({ ...d, printSections: next }))
       }
       return next
     })
+  }
+
+  const optionalPrintSectionItems = useMemo(
+    () => printSectionItems.filter((sec) => !MANDATORY_PRINT_KEYS.has(sec.key)),
+    [printSectionItems, MANDATORY_PRINT_KEYS]
+  )
+
+  const handleConfirmPrint = async () => {
+    if (isFrontDeskViewer || confirmingPrint) return
+    const sanitized = {
+      ...printSections,
+      gestation: true,
+      structural: true,
+      finalImpression: true,
+    }
+    setPrintConfirmError('')
+    if (typeof onConfirmPrintOptions === 'function') {
+      setConfirmingPrint(true)
+      try {
+        await onConfirmPrintOptions(sanitized)
+        setIsPrintConfirmed(true)
+        setPrintOptionsOpen(false)
+      } catch (err) {
+        setPrintConfirmError(err?.response?.data?.detail || err?.message || 'Unable to confirm print options')
+      } finally {
+        setConfirmingPrint(false)
+      }
+    } else {
+      setIsPrintConfirmed(true)
+      setPrintOptionsOpen(false)
+    }
   }
 
   const renderSectionEditIcon = (tab, label) => {
@@ -452,7 +526,62 @@ export default function FetalEchoTemplateReport({
   ]
 
   // Completion status (used strictly to gate Print button) & primary/secondary consultants for signature
-  const primaryConsultant = resolve('primaryConsultant', 'primary_consultant') || 'DR C.SHANTHI'
+  const primaryConsultantVal = resolve('primaryConsultant', 'primary_consultant')
+  const primaryConsultant = isEmptyValue(primaryConsultantVal) ? '' : String(primaryConsultantVal).trim()
+  const matchedPrimaryDoctor = useMemo(() => {
+    if (!primaryConsultant || !Array.isArray(doctors)) return null
+    const target = primaryConsultant.toLowerCase()
+    const normalizeTokens = (val) =>
+      String(val || '')
+        .toLowerCase()
+        .replace(/\bdr\.?\b/g, ' ')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter((tok) => tok.length > 1)
+    const targetTokens = normalizeTokens(primaryConsultant)
+    return (
+      doctors.find((doc) => {
+        const name = (doc.doctor_type === 'hospital' ? doc.institution_name : `${doc.first_name || ''} ${doc.last_name || ''}`.trim()) || doc.name || ''
+        if (name.trim().toLowerCase() === target) return true
+        const docTokens = normalizeTokens(name)
+        return targetTokens.length > 0 && docTokens.length > 0 && targetTokens.some((tok) => docTokens.includes(tok))
+      }) || null
+    )
+  }, [primaryConsultant, doctors])
+  const primaryDoctorDetails = useMemo(() => {
+    let storedProfile = null
+    try {
+      const rawFull = localStorage.getItem(PROFILE_STORAGE_KEY)
+      if (rawFull) storedProfile = JSON.parse(rawFull)
+      if (!storedProfile) {
+        const rawLegacy = localStorage.getItem('doctorProfile')
+        if (rawLegacy) storedProfile = JSON.parse(rawLegacy)
+      }
+    } catch {}
+    const profileSource = storedProfile || DEFAULT_DOCTOR_PROFILE
+    const profileName = String(profileSource?.name || '').toLowerCase()
+    const targetLower = primaryConsultant.toLowerCase()
+    const matchesProfile =
+      Boolean(primaryConsultant) &&
+      (profileName === targetLower ||
+        profileName.includes('shanthi') && targetLower.includes('shanthi') ||
+        targetLower.split(/[^a-z0-9]+/).some((tok) => tok.length > 2 && profileName.includes(tok)))
+
+    const qualification =
+      matchedPrimaryDoctor?.qualification ||
+      matchedPrimaryDoctor?.degrees ||
+      (matchesProfile ? (profileSource?.degrees || profileSource?.degree || '') : '')
+    const designation =
+      matchedPrimaryDoctor?.designation ||
+      (matchesProfile ? (profileSource?.designation || '') : '')
+    const registrationNo =
+      matchedPrimaryDoctor?.registration_no ||
+      matchedPrimaryDoctor?.registration_number ||
+      (matchesProfile ? (profileSource?.registrationNo || profileSource?.registration_no || '') : '')
+
+    return { qualification, designation, registrationNo }
+  }, [primaryConsultant, matchedPrimaryDoctor])
   const secondConsultantVal = resolve('secondConsultant', 'second_consultant')
   const secondConsultant = isEmptyValue(secondConsultantVal) ? '' : String(secondConsultantVal).trim()
   const matchedSecondDoctor = useMemo(() => {
@@ -487,7 +616,7 @@ export default function FetalEchoTemplateReport({
   const weightVal = resolve('weight')
   const bsaVal = resolve('bsa')
   const bmiVal = isMom ? resolve('bmi') : ''
-  const firstLine = isMom ? resolve('firstLine') : ''
+  const firstLine = resolve('firstLine', 'first_line')
   const hasMomBodyInfo = isMom && (!isEmptyValue(heightVal) || !isEmptyValue(weightVal) || !isEmptyValue(bsaVal))
 
   const momStructuralSubsections = useMemo(() => {
@@ -554,9 +683,9 @@ export default function FetalEchoTemplateReport({
   const finalAdditionalComments = resolve('finalAdditionalComments')
   const hasFinalImpressionContent =
     !isEmptyValue(impressionText) ||
-    icdEntries.length > 0 ||
     !isEmptyValue(footerComments) ||
-    !isEmptyValue(finalAdditionalComments)
+    Boolean(primaryConsultant) ||
+    Boolean(secondConsultant)
 
   const isAllGeneralBiometryEmpty = generalBiometryList.every((item) => isEmptyValue(item.val))
   const isAllCardiacStructuresEmpty = cardiacStructuresList.every((item) => {
@@ -764,15 +893,15 @@ export default function FetalEchoTemplateReport({
           )
         })()}
 
-        {isPediatric ? (
-          (firstLine || indication) && (
-            <div className="mb-8 grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4 items-stretch">
+        {(firstLine || indication || headerComments) && (
+          <div className="mb-8 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4 items-stretch">
               <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
                 <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
                   First Line of Report
                 </div>
                 <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
-                  {firstLine || '—'}
+                  {!isEmptyValue(firstLine) ? String(firstLine).trim() : '—'}
                 </div>
               </div>
 
@@ -781,49 +910,25 @@ export default function FetalEchoTemplateReport({
                   Indication
                 </div>
                 <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
-                  {indication || '—'}
+                  {!isEmptyValue(indication) ? String(indication).trim() : '—'}
                 </div>
               </div>
             </div>
-          )
-        ) : (
-          <>
-            {firstLine && <p className="mb-4 text-sm font-semibold text-slate-900">{firstLine}</p>}
 
-            {/* INDICATION & HEADER COMMENTS - SIDE BY SIDE */}
-            {(indication || headerComments) && (
-              <div
-                className={`mb-8 grid grid-cols-1 ${
-                  indication && headerComments ? 'md:grid-cols-2 print:grid-cols-2' : ''
-                } gap-4 items-stretch`}
-              >
-                {indication && (
-                  <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
-                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
-                      Indication
-                    </div>
-                    <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
-                      {indication}
-                    </div>
+            {headerComments && (
+              <div className={`rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider">
+                    Header Comments
                   </div>
-                )}
-
-                {headerComments && (
-                  <div className={`rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider">
-                        Header Comments
-                      </div>
-                      {renderSectionEditIcon('Final Impression', 'Final Impression')}
-                    </div>
-                    <div className="text-xs sm:text-sm print:text-xs text-slate-900 whitespace-pre-line break-words leading-relaxed">
-                      {headerComments}
-                    </div>
-                  </div>
-                )}
+                  {renderSectionEditIcon('Final Impression', 'Final Impression')}
+                </div>
+                <div className="text-xs sm:text-sm print:text-xs text-slate-900 whitespace-pre-line break-words leading-relaxed">
+                  {headerComments}
+                </div>
               </div>
             )}
-          </>
+          </div>
         )}
 
         {/* ========================================================================= */}
@@ -1447,156 +1552,118 @@ export default function FetalEchoTemplateReport({
         })()}
 
         {/* ========================================================================= */}
-        {/* 6. FINAL IMPRESSION (ALWAYS LAST REPORT SECTION, FULL WIDTH)              */}
+        {/* 6. FINAL IMPRESSION (ONLY: FINAL IMPRESSION, FOOTER COMMENTS, DISCLAIMER) */}
         {/* ========================================================================= */}
-        {hasFinalImpressionContent && (() => {
-          const impressionCardCount =
-            (!isEmptyValue(impressionText) ? 1 : 0) +
-            (icdEntries.length > 0 ? 1 : 0) +
-            (!isEmptyValue(footerComments) ? 1 : 0) +
-            (!isEmptyValue(finalAdditionalComments) ? 1 : 0)
-          return (
-            <section className={`mb-10 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-              <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
-                <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
-                  Final Impression
-                </h2>
-                {renderSectionEditIcon('Final Impression', 'Final Impression')}
-              </div>
+        {hasFinalImpressionContent && (
+          <section className={`mb-8 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 border-b-2 border-slate-800 pb-2 mb-4">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-950 uppercase tracking-wide">
+                Final Impression
+              </h2>
+              {renderSectionEditIcon('Final Impression', 'Final Impression')}
+            </div>
 
-              <div className={`grid grid-cols-1 ${impressionCardCount > 1 ? 'md:grid-cols-2 print:grid-cols-2' : ''} gap-4 items-start`}>
-                {!isEmptyValue(impressionText) && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 avoid-break">
-                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
-                      Final Impression
+            <div className="space-y-4">
+              {(!isEmptyValue(impressionText) || !isEmptyValue(footerComments)) && (
+                <div className={`grid grid-cols-1 ${!isEmptyValue(impressionText) && !isEmptyValue(footerComments) ? 'md:grid-cols-2 print:grid-cols-2' : ''} gap-4 items-start`}>
+                  {!isEmptyValue(impressionText) && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 avoid-break">
+                      <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
+                        Final Impression
+                      </div>
+                      <div className="text-xs sm:text-sm print:text-xs font-semibold text-slate-900 whitespace-pre-line leading-relaxed">
+                        {String(impressionText).trim()}
+                      </div>
                     </div>
-                    <div className="text-xs sm:text-sm print:text-xs font-semibold text-slate-900 whitespace-pre-line leading-relaxed">
-                      {String(impressionText).trim()}
-                    </div>
-                  </div>
-                )}
+                  )}
 
-                {icdEntries.length > 0 && (
-                  <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
-                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
-                      ICD Diagnosis Codes
+                  {!isEmptyValue(footerComments) && (
+                    <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
+                      <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
+                        Footer Comments
+                      </div>
+                      <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                        {String(footerComments).trim()}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {icdEntries.map((item, idx) => (
-                        <span
-                          key={item.code || idx}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800"
-                        >
-                          {item.code && <strong className="text-teal-800">{item.code}</strong>}
-                          {(item.description || item.label) && <span>{item.description || item.label}</span>}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!isEmptyValue(footerComments) && (
-                  <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
-                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
-                      Footer Comments
-                    </div>
-                    <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                      {String(footerComments).trim()}
-                    </div>
-                  </div>
-                )}
-
-                {!isEmptyValue(finalAdditionalComments) && (
-                  <div className="rounded-lg border border-slate-200 bg-white p-4 avoid-break">
-                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
-                      Additional Comments
-                    </div>
-                    <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                      {String(finalAdditionalComments).trim()}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-          )
-        })()}
-
-        {/* ========================================================================= */}
-        {/* DISCLAIMER & DOCTOR SIGNATURE                                             */}
-        {/* ========================================================================= */}
-        <section className={`mb-8 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
-          {/* Disclaimer Comments & Country-Based Regulatory Statement (India PCPNDT only) */}
-          {(!isEmptyValue(disclaimer) || isIndia) && (
-            <div className="pt-6 border-t border-slate-300 space-y-3 avoid-break">
-              {!isEmptyValue(disclaimer) && (
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1">
-                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1">
-                      Disclaimer Comments
-                    </div>
-                    <p className="text-[10px] sm:text-[11px] text-slate-600 leading-relaxed text-justify whitespace-pre-line">
-                      {String(disclaimer).trim()}
-                    </p>
-                  </div>
-                  {renderSectionEditIcon('Final Impression', 'Final Impression')}
+                  )}
                 </div>
               )}
-              {isIndia && (
-                <div className="space-y-1 text-[11px] text-slate-800">
-                  <p className="italic">{indiaDeclaration}</p>
-                  <div className="font-bold text-slate-900">{doctorRegistration}</div>
+
+              {(primaryConsultant || secondConsultant) && (
+                <div className="pt-8 grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 items-end gap-8 avoid-break">
+                  {secondConsultant ? (
+                    <div className="text-left">
+                      <div
+                        className="font-serif italic text-xl text-slate-800 tracking-wider mb-1 select-none"
+                        style={{ fontFamily: 'Georgia, "Brush Script MT", cursive' }}
+                      >
+                        {secondConsultant}
+                      </div>
+                      <div className="text-base font-bold text-slate-950 uppercase tracking-wide leading-snug">
+                        {secondConsultant}
+                      </div>
+                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 mt-1">
+                        SECONDARY CONSULTANT
+                      </div>
+                    </div>
+                  ) : (
+                    <div />
+                  )}
+
+                  {primaryConsultant && (
+                    <div className="text-right">
+                      <div
+                        className="font-serif italic text-2xl text-slate-800 tracking-wider mb-1 select-none"
+                        style={{ fontFamily: 'Georgia, "Brush Script MT", cursive' }}
+                      >
+                        {primaryConsultant}
+                      </div>
+                      <div className="text-base font-bold text-slate-950 uppercase tracking-wide leading-snug">
+                        {primaryConsultant}
+                      </div>
+                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 mt-1">
+                        PRIMARY CONSULTANT
+                      </div>
+                      {primaryDoctorDetails.qualification && (
+                        <div className="text-[11px] font-medium text-slate-600 mt-0.5">
+                          {primaryDoctorDetails.qualification}
+                        </div>
+                      )}
+                      {primaryDoctorDetails.designation && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {primaryDoctorDetails.designation}
+                        </div>
+                      )}
+                      {primaryDoctorDetails.registrationNo && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          Reg. No: {primaryDoctorDetails.registrationNo}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
+          </section>
+        )}
 
-          {/* Consultant Signatures Row: Secondary Consultant (Left) & Primary Consultant (Right) */}
-          <div className="pt-10 grid grid-cols-2 items-end gap-8 avoid-break">
-            {secondConsultant ? (
-              <div className="text-left">
-                <div className="text-base font-bold text-slate-950 uppercase tracking-wide leading-snug">
-                  {secondConsultant}
-                </div>
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 mt-1">
-                  SECONDARY CONSULTANT
-                </div>
-                {matchedSecondDoctor?.qualification && (
-                  <div className="text-[11px] font-medium text-slate-600 mt-0.5">
-                    {matchedSecondDoctor.qualification}
-                  </div>
-                )}
-                {matchedSecondDoctor?.designation && (
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    {matchedSecondDoctor.designation}
-                  </div>
-                )}
+        {/* ========================================================================= */}
+        {/* 7. DISCLAIMER COMMENTS (SEPARATE SECTION BELOW FINAL IMPRESSION)          */}
+        {/* ========================================================================= */}
+        {!isEmptyValue(disclaimer) && (
+          <section className={`mt-6 pt-4 border-t border-slate-200 avoid-break ${!printSections.finalImpression ? 'print:hidden' : ''}`}>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="text-[11px] font-bold text-slate-800 uppercase tracking-wider">
+                Disclaimer Comments
               </div>
-            ) : (
-              <div />
-            )}
-
-            <div className="text-right">
-              <div
-                className="font-serif italic text-2xl text-slate-800 tracking-wider mb-1 select-none"
-                style={{ fontFamily: 'Georgia, "Brush Script MT", cursive' }}
-              >
-                {primaryConsultant || 'Dr. Shanthi'}
-              </div>
-              <div className="text-base font-bold text-slate-950 uppercase tracking-wide leading-snug">
-                {primaryConsultant || 'DR C.SHANTHI'}
-              </div>
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 mt-1">
-                PRIMARY CONSULTANT
-              </div>
-              <div className="text-[11px] font-medium text-slate-600 mt-0.5">
-                MBBS, DCH, DNB(PED) FNB(PED CARDIO)
-              </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
-                Senior Consultant Fetal Cardiologist
-              </div>
+              {renderSectionEditIcon('Final Impression', 'Disclaimer Comments')}
             </div>
-          </div>
-        </section>
+            <p className="text-[10px] sm:text-[11px] text-slate-600 leading-relaxed text-justify whitespace-pre-line">
+              {String(disclaimer).trim()}
+            </p>
+          </section>
+        )}
       </div>
 
       {/* Dynamic Report Bottom Footer Controls */}
@@ -1635,19 +1702,19 @@ export default function FetalEchoTemplateReport({
             </button>
 
             {printOptionsOpen && (
-              <div className="absolute bottom-full left-0 mb-2 z-30 w-60 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+              <div className="absolute bottom-full left-0 mb-2 z-30 w-64 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xl">
                 <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Include in Print / PDF
+                  Optional Sections in Print / PDF
                 </div>
                 <div className="mt-1 space-y-1">
-                  {printSectionItems.map((sec) => (
+                  {optionalPrintSectionItems.map((sec) => (
                     <label
                       key={sec.key}
                       className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer select-none"
                     >
                       <input
                         type="checkbox"
-                        checked={printSections[sec.key]}
+                        checked={Boolean(printSections[sec.key])}
                         onChange={() => togglePrintSection(sec.key)}
                         aria-label={`Include ${sec.label} in print/export`}
                         className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-600 cursor-pointer"
@@ -1656,35 +1723,67 @@ export default function FetalEchoTemplateReport({
                     </label>
                   ))}
                 </div>
+                <div className="mt-2 border-t border-slate-100 pt-2">
+                  <button
+                    type="button"
+                    disabled={confirmingPrint || !scanId}
+                    onClick={handleConfirmPrint}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>{confirmingPrint ? 'Confirming…' : 'Confirm Print Options'}</span>
+                  </button>
+                  {!scanId && (
+                    <p className="mt-1 text-[10px] text-amber-600">Save report first to confirm print options.</p>
+                  )}
+                  {printConfirmError && (
+                    <p className="mt-1 text-[10px] text-red-600">{printConfirmError}</p>
+                  )}
+                </div>
               </div>
             )}
           </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => isReportCompleted && window.print()}
-            disabled={!isReportCompleted}
-            className={`h-10 shrink-0 inline-flex items-center gap-2 rounded-lg px-4 text-xs font-bold shadow-sm transition whitespace-nowrap ${
-              isReportCompleted
-                ? 'bg-teal-600 text-white hover:bg-teal-700 cursor-pointer'
-                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-            }`}
-            title={
-              isReportCompleted
-                ? 'Print or Save as PDF (Ctrl + P)'
-                : 'Report must be marked as Completed by a Doctor to enable printing / saving as PDF.'
-            }
-          >
-            <Printer className="h-4 w-4" />
-            Print / Save as PDF
-          </button>
+          {(() => {
+            const canPrintNow = isFrontDeskViewer
+              ? isReportCompleted && isPrintConfirmed
+              : isReportCompleted
+            const disabledReason = !isReportCompleted
+              ? 'Report must be marked as Completed by a Doctor to enable printing / saving as PDF.'
+              : isFrontDeskViewer && !isPrintConfirmed
+                ? 'Print options are pending Doctor confirmation.'
+                : 'Print or Save as PDF (Ctrl + P)'
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => canPrintNow && window.print()}
+                  disabled={!canPrintNow}
+                  className={`h-10 shrink-0 inline-flex items-center gap-2 rounded-lg px-4 text-xs font-bold shadow-sm transition whitespace-nowrap ${
+                    canPrintNow
+                      ? 'bg-teal-600 text-white hover:bg-teal-700 cursor-pointer'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                  }`}
+                  title={disabledReason}
+                >
+                  <Printer className="h-4 w-4" />
+                  Print / Save as PDF
+                </button>
 
-          {!isReportCompleted && (
-            <span className="pb-2.5 text-xs text-amber-600 font-medium whitespace-nowrap">
-              (Completion by Doctor required to print)
-            </span>
-          )}
+                {!isReportCompleted && (
+                  <span className="pb-2.5 text-xs text-amber-600 font-medium whitespace-nowrap">
+                    (Completion by Doctor required to print)
+                  </span>
+                )}
+                {isReportCompleted && isFrontDeskViewer && !isPrintConfirmed && (
+                  <span className="pb-2.5 text-xs text-amber-700 font-semibold whitespace-nowrap">
+                    Print options are pending Doctor confirmation.
+                  </span>
+                )}
+              </>
+            )
+          })()}
         </div>
       </div>
 
