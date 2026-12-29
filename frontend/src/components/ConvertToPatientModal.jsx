@@ -16,9 +16,15 @@ import {
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { workspaceService } from '../api/workspaceService'
-import { COUNTRY_STATES, getCitiesForState } from '../data/locationData'
+import { COUNTRY_STATES, getCitiesForState, getStatesForCountry } from '../data/locationData'
 import { getISTTodayDateStr } from '../utils/dateTime'
 import { findDuplicatePatients } from '../utils/duplicatePatient'
+import {
+  findMatchingOption,
+  lookupPostalCode,
+  lookupPostalCodesByLocation,
+  validatePostalCodeFormat,
+} from '../utils/postalCodeLookup'
 import CustomSelect from './CustomSelect'
 import CustomDatePicker from './CustomDatePicker'
 import BillingInsuranceFields, { PAYMENT_METHODS, validateBillingInsurance } from './BillingInsuranceFields'
@@ -199,11 +205,165 @@ export function ConvertToPatientForm({
   const [loadingId, setLoadingId] = useState(false)
   const [duplicateWarningMatches, setDuplicateWarningMatches] = useState([])
   const [pendingSavePayload, setPendingSavePayload] = useState(null)
+  const [draftStatus, setDraftStatus] = useState('') // '' | 'saving' | 'saved' | 'restored'
+  const draftLoadedForVisitRef = useRef(null)
+  const lastSavedSnapshotRef = useRef('')
   const submittingRef = useRef(false)
+  const [pinLookupStatus, setPinLookupStatus] = useState('')
+  const [pinLookupMessage, setPinLookupMessage] = useState('')
+  const [multiplePincodes, setMultiplePincodes] = useState([])
+  const autoFilledAddressRef = useRef({ state: false, city: false, taluk: false, address_line_2: false, pincode: false })
+  const skipNextForwardLookupRef = useRef(false)
+  const skipNextReverseLookupRef = useRef(false)
+  const forwardLookupSeqRef = useRef(0)
+  const reverseLookupSeqRef = useRef(0)
   const contactInputRef = useRef(null)
   const altInputRef = useRef(null)
   const relationContactInputRef = useRef(null)
   const emergencyContactInputRef = useRef(null)
+
+  // Scenario A: Forward PIN code lookup (Pincode -> State, City, Taluk, Area)
+  useEffect(() => {
+    if (!open || !visitRecord) return undefined
+    if (skipNextForwardLookupRef.current) {
+      skipNextForwardLookupRef.current = false
+      return undefined
+    }
+    const formatCheck = validatePostalCodeFormat(form.pincode, 'India')
+    if (!formatCheck.supported || !formatCheck.valid) {
+      setPinLookupStatus('')
+      setPinLookupMessage('')
+      return undefined
+    }
+
+    const reqSeq = ++forwardLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const result = await lookupPostalCode({
+          postalCode: form.pincode,
+          country: 'India',
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== forwardLookupSeqRef.current) return
+
+        if (result.status === 'not_found' || result.status === 'invalid_format') {
+          setPinLookupStatus('not_found')
+          setPinLookupMessage('Invalid or unavailable PIN code — please check or enter address manually')
+          return
+        }
+        if (result.status === 'error') {
+          setPinLookupStatus('error')
+          setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+          return
+        }
+
+        const autoFilled = autoFilledAddressRef.current
+        skipNextReverseLookupRef.current = true
+        setForm((prev) => {
+          const next = { ...prev }
+          if (result.data.state) {
+            const matchedState =
+              findMatchingOption(getStatesForCountry('India'), result.data.state) || result.data.state
+            next.state = matchedState
+            autoFilled.state = true
+          }
+          if (result.data.district) {
+            const cityOptions = getCitiesForState(next.state || prev.state, 'India')
+            next.city =
+              findMatchingOption(cityOptions, result.data.district) || result.data.district
+            autoFilled.city = true
+          }
+          next.taluk = result.data.taluk || ''
+          autoFilled.taluk = Boolean(result.data.taluk)
+          if (result.data.area && (!prev.address_line_2 || autoFilled.address_line_2)) {
+            next.address_line_2 = result.data.area
+            autoFilled.address_line_2 = true
+          }
+          return next
+        })
+        setErrors((prev) => {
+          const next = { ...prev }
+          delete next.state
+          delete next.city
+          delete next.pincode
+          return next
+        })
+        setPinLookupStatus('found')
+        setPinLookupMessage('✓ Address details auto-filled')
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('error')
+        setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+      }
+    }, 350)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, visitRecord, form.pincode])
+
+  // Scenario B: Reverse lookup (State + City + Taluk -> Pincode)
+  useEffect(() => {
+    if (!open || !visitRecord) return undefined
+    if (skipNextReverseLookupRef.current) {
+      skipNextReverseLookupRef.current = false
+      return undefined
+    }
+    if (!form.state || (!form.city && !form.taluk)) return undefined
+    const currentPin = String(form.pincode || '').trim()
+    if (currentPin && !autoFilledAddressRef.current.pincode) return undefined
+
+    const reqSeq = ++reverseLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const res = await lookupPostalCodesByLocation({
+          state: form.state,
+          district: form.city,
+          taluk: form.taluk,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== reverseLookupSeqRef.current) return
+
+        if (res.status === 'unique' && res.pincode) {
+          skipNextForwardLookupRef.current = true
+          autoFilledAddressRef.current.pincode = true
+          setForm((prev) => ({ ...prev, pincode: res.pincode }))
+          setErrors((prev) => {
+            const next = { ...prev }
+            delete next.pincode
+            return next
+          })
+          setPinLookupStatus('found')
+          setPinLookupMessage('✓ PIN code auto-detected')
+        } else if (res.status === 'multiple' && res.pincodes.length > 1) {
+          setMultiplePincodes(res.pincodes)
+          setPinLookupStatus('multiple')
+          setPinLookupMessage('Multiple PIN codes match this location — please select one:')
+        } else {
+          setPinLookupStatus('')
+          setPinLookupMessage('')
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('')
+        setPinLookupMessage('')
+      }
+    }, 450)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, visitRecord, form.state, form.city, form.taluk, form.pincode])
 
   useEffect(() => {
     if (!open || !visitRecord) return
@@ -211,9 +371,18 @@ export function ConvertToPatientForm({
     setMaxCompletedStep(-1)
     setErrors({})
     setSubmitError('')
+    setDraftStatus('')
+    setPinLookupStatus('')
+    setPinLookupMessage('')
+    setMultiplePincodes([])
+    autoFilledAddressRef.current = { state: false, city: false, taluk: false, address_line_2: false, pincode: false }
+    skipNextForwardLookupRef.current = false
+    skipNextReverseLookupRef.current = false
+    draftLoadedForVisitRef.current = null
+    lastSavedSnapshotRef.current = ''
     const p = visitRecord.patient || {}
     const genderNorm = p.gender === 'M' ? 'Male' : p.gender === 'F' ? 'Female' : p.gender || ''
-    setForm({
+    const initialForm = {
       patient_id: '',
       salutation: p.salutation || '',
       first_name: capitalizeFirstChar(p.first_name || ''),
@@ -228,6 +397,7 @@ export function ConvertToPatientForm({
       email: p.email || '',
       street: p.street || p.address || '',
       address_line_2: p.address_line_2 || p.area || '',
+      taluk: p.taluk || '',
       city: p.district_city || p.city || '',
       state: p.state || '',
       pincode: p.zip_code || p.pincode || '',
@@ -252,20 +422,379 @@ export function ConvertToPatientForm({
       emergency_contact_phone: normalizeLocalIndianPhone(p.emergency_contact_phone || '').slice(0, 10),
       referral_doctor: p.family_doctor || p.referred_by || visitRecord.referral_doctor || 'Self',
       consultant_doctor: visitRecord.consultant_doctor || consultantDoctors[0] || '',
-    })
+    }
+    setForm(initialForm)
+
+    let cancelled = false
+    const visitIdForDraft = !visitRecord.isPatientOnly && visitRecord.id ? String(visitRecord.id) : null
+    if (visitIdForDraft) {
+      patientService
+        .getConversionDraft(visitIdForDraft)
+        .then((res) => {
+          if (cancelled) return
+          const saved = res?.data
+          if (saved && saved.draft && typeof saved.draft === 'object') {
+            const restoredForm = { ...initialForm, ...saved.draft }
+            const restoredStep = Math.min(
+              Math.max(0, Number(saved.step_index) || 0),
+              CONVERSION_STEPS.length - 1
+            )
+            if (restoredForm.state && restoredForm.city && restoredForm.pincode) {
+              skipNextForwardLookupRef.current = true
+              skipNextReverseLookupRef.current = true
+            }
+            setForm((prev) => ({ ...restoredForm, patient_id: prev.patient_id || restoredForm.patient_id || '' }))
+            setActiveStep(restoredStep)
+            if (restoredStep > 0) setMaxCompletedStep(restoredStep - 1)
+            lastSavedSnapshotRef.current = JSON.stringify({ step_index: restoredStep, draft: restoredForm })
+            setDraftStatus('restored')
+          } else {
+            lastSavedSnapshotRef.current = JSON.stringify({ step_index: 0, draft: initialForm })
+          }
+        })
+        .catch(() => {
+          lastSavedSnapshotRef.current = JSON.stringify({ step_index: 0, draft: initialForm })
+        })
+        .finally(() => {
+          if (!cancelled) {
+            draftLoadedForVisitRef.current = visitIdForDraft
+          }
+        })
+    }
 
     setLoadingId(true)
     workspaceService
       .getNextPatientId()
       .then((res) => {
+        if (cancelled) return
         const nextId = res?.data?.patient_id || ''
         if (nextId) {
           setForm((prev) => ({ ...prev, patient_id: nextId }))
         }
       })
       .catch(() => {})
-      .finally(() => setLoadingId(false))
+      .finally(() => {
+        if (!cancelled) setLoadingId(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [open, visitRecord])
+
+  // Auto-save draft to backend when form or activeStep changes
+  // Scenario A: Forward PIN code lookup (Pincode -> State, City, Taluk, Area)
+  useEffect(() => {
+    if (!open || !visitRecord) return undefined
+    if (skipNextForwardLookupRef.current) {
+      skipNextForwardLookupRef.current = false
+      return undefined
+    }
+    const formatCheck = validatePostalCodeFormat(form.pincode, 'India')
+    if (!formatCheck.supported || !formatCheck.valid) {
+      setPinLookupStatus('')
+      setPinLookupMessage('')
+      return undefined
+    }
+
+    const reqSeq = ++forwardLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const result = await lookupPostalCode({
+          postalCode: form.pincode,
+          country: 'India',
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== forwardLookupSeqRef.current) return
+
+        if (result.status === 'not_found' || result.status === 'invalid_format') {
+          setPinLookupStatus('not_found')
+          setPinLookupMessage('Invalid or unavailable PIN code — please check or enter address manually')
+          return
+        }
+        if (result.status === 'error') {
+          setPinLookupStatus('error')
+          setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+          return
+        }
+
+        const autoFilled = autoFilledAddressRef.current
+        skipNextReverseLookupRef.current = true
+        setForm((prev) => {
+          const next = { ...prev }
+          if (result.data.state) {
+            const matchedState =
+              findMatchingOption(getStatesForCountry('India'), result.data.state) || result.data.state
+            next.state = matchedState
+            autoFilled.state = true
+          }
+          if (result.data.district) {
+            const cityOptions = getCitiesForState(next.state || prev.state, 'India')
+            next.city =
+              findMatchingOption(cityOptions, result.data.district) || result.data.district
+            autoFilled.city = true
+          }
+          next.taluk = result.data.taluk || ''
+          autoFilled.taluk = Boolean(result.data.taluk)
+          if (result.data.area && (!prev.address_line_2 || autoFilled.address_line_2)) {
+            next.address_line_2 = result.data.area
+            autoFilled.address_line_2 = true
+          }
+          return next
+        })
+        setErrors((prev) => {
+          const next = { ...prev }
+          delete next.state
+          delete next.city
+          delete next.pincode
+          return next
+        })
+        setPinLookupStatus('found')
+        setPinLookupMessage('✓ Address details auto-filled')
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('error')
+        setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+      }
+    }, 350)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, visitRecord, form.pincode])
+
+  // Scenario B: Reverse lookup (State + City + Taluk -> Pincode)
+  useEffect(() => {
+    if (!open || !visitRecord) return undefined
+    if (skipNextReverseLookupRef.current) {
+      skipNextReverseLookupRef.current = false
+      return undefined
+    }
+    if (!form.state || (!form.city && !form.taluk)) return undefined
+    const currentPin = String(form.pincode || '').trim()
+    if (currentPin && !autoFilledAddressRef.current.pincode) return undefined
+
+    const reqSeq = ++reverseLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const res = await lookupPostalCodesByLocation({
+          state: form.state,
+          district: form.city,
+          taluk: form.taluk,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== reverseLookupSeqRef.current) return
+
+        if (res.status === 'unique' && res.pincode) {
+          skipNextForwardLookupRef.current = true
+          autoFilledAddressRef.current.pincode = true
+          setForm((prev) => ({ ...prev, pincode: res.pincode }))
+          setErrors((prev) => {
+            const next = { ...prev }
+            delete next.pincode
+            return next
+          })
+          setPinLookupStatus('found')
+          setPinLookupMessage('✓ PIN code auto-detected')
+        } else if (res.status === 'multiple' && res.pincodes.length > 1) {
+          setMultiplePincodes(res.pincodes)
+          setPinLookupStatus('multiple')
+          setPinLookupMessage('Multiple PIN codes match this location — please select one:')
+        } else {
+          setPinLookupStatus('')
+          setPinLookupMessage('')
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('')
+        setPinLookupMessage('')
+      }
+    }, 450)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, visitRecord, form.state, form.city, form.taluk, form.pincode])
+
+  useEffect(() => {
+    if (!open || !visitRecord || visitRecord.isPatientOnly || !visitRecord.id || saving) return
+    const visitIdStr = String(visitRecord.id)
+    if (draftLoadedForVisitRef.current !== visitIdStr) return
+
+    const snapshotObj = { step_index: activeStep, draft: form }
+    const snapshotStr = JSON.stringify(snapshotObj)
+    if (snapshotStr === lastSavedSnapshotRef.current) return
+
+    const timer = setTimeout(() => {
+      setDraftStatus('saving')
+      patientService
+        .saveConversionDraft(visitIdStr, {
+          step_index: activeStep,
+          patient_id: visitRecord.patient_id,
+          draft: form,
+        })
+        .then(() => {
+          lastSavedSnapshotRef.current = snapshotStr
+          setDraftStatus('saved')
+        })
+        .catch(() => {})
+    }, 450)
+
+    return () => clearTimeout(timer)
+  }, [open, visitRecord, form, activeStep, saving])
+
+  // Scenario A: Forward PIN code lookup (Pincode -> State, City, Taluk, Area)
+  useEffect(() => {
+    if (!open || !visitRecord) return undefined
+    if (skipNextForwardLookupRef.current) {
+      skipNextForwardLookupRef.current = false
+      return undefined
+    }
+    const formatCheck = validatePostalCodeFormat(form.pincode, 'India')
+    if (!formatCheck.supported || !formatCheck.valid) {
+      setPinLookupStatus('')
+      setPinLookupMessage('')
+      return undefined
+    }
+
+    const reqSeq = ++forwardLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const result = await lookupPostalCode({
+          postalCode: form.pincode,
+          country: 'India',
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== forwardLookupSeqRef.current) return
+
+        if (result.status === 'not_found' || result.status === 'invalid_format') {
+          setPinLookupStatus('not_found')
+          setPinLookupMessage('Invalid or unavailable PIN code — please check or enter address manually')
+          return
+        }
+        if (result.status === 'error') {
+          setPinLookupStatus('error')
+          setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+          return
+        }
+
+        const autoFilled = autoFilledAddressRef.current
+        skipNextReverseLookupRef.current = true
+        setForm((prev) => {
+          const next = { ...prev }
+          if (result.data.state) {
+            const matchedState =
+              findMatchingOption(getStatesForCountry('India'), result.data.state) || result.data.state
+            next.state = matchedState
+            autoFilled.state = true
+          }
+          if (result.data.district) {
+            const cityOptions = getCitiesForState(next.state || prev.state, 'India')
+            next.city =
+              findMatchingOption(cityOptions, result.data.district) || result.data.district
+            autoFilled.city = true
+          }
+          next.taluk = result.data.taluk || ''
+          autoFilled.taluk = Boolean(result.data.taluk)
+          if (result.data.area && (!prev.address_line_2 || autoFilled.address_line_2)) {
+            next.address_line_2 = result.data.area
+            autoFilled.address_line_2 = true
+          }
+          return next
+        })
+        setErrors((prev) => {
+          const next = { ...prev }
+          delete next.state
+          delete next.city
+          delete next.pincode
+          return next
+        })
+        setPinLookupStatus('found')
+        setPinLookupMessage('✓ Address details auto-filled')
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('error')
+        setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+      }
+    }, 350)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, visitRecord, form.pincode])
+
+  // Scenario B: Reverse lookup (State + City + Taluk -> Pincode)
+  useEffect(() => {
+    if (!open || !visitRecord) return undefined
+    if (skipNextReverseLookupRef.current) {
+      skipNextReverseLookupRef.current = false
+      return undefined
+    }
+    if (!form.state || (!form.city && !form.taluk)) return undefined
+    const currentPin = String(form.pincode || '').trim()
+    if (currentPin && !autoFilledAddressRef.current.pincode) return undefined
+
+    const reqSeq = ++reverseLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const res = await lookupPostalCodesByLocation({
+          state: form.state,
+          district: form.city,
+          taluk: form.taluk,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== reverseLookupSeqRef.current) return
+
+        if (res.status === 'unique' && res.pincode) {
+          skipNextForwardLookupRef.current = true
+          autoFilledAddressRef.current.pincode = true
+          setForm((prev) => ({ ...prev, pincode: res.pincode }))
+          setErrors((prev) => {
+            const next = { ...prev }
+            delete next.pincode
+            return next
+          })
+          setPinLookupStatus('found')
+          setPinLookupMessage('✓ PIN code auto-detected')
+        } else if (res.status === 'multiple' && res.pincodes.length > 1) {
+          setMultiplePincodes(res.pincodes)
+          setPinLookupStatus('multiple')
+          setPinLookupMessage('Multiple PIN codes match this location — please select one:')
+        } else {
+          setPinLookupStatus('')
+          setPinLookupMessage('')
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('')
+        setPinLookupMessage('')
+      }
+    }, 450)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, visitRecord, form.state, form.city, form.taluk, form.pincode])
 
   useEffect(() => {
     if (!open || isPage) return
@@ -501,6 +1030,7 @@ export function ConvertToPatientForm({
         address: String(form.street || '').trim(),
         address_line_2: String(form.address_line_2 || '').trim(),
         area: String(form.address_line_2 || '').trim(),
+        taluk: String(form.taluk || '').trim(),
         city: String(form.city || '').trim(),
         district_city: String(form.city || '').trim(),
         state: form.state,
@@ -588,7 +1118,23 @@ export function ConvertToPatientForm({
           </div>
         </div>
 
-        {isPage ? (
+        <div className="flex items-center gap-2.5">
+          {draftStatus && (
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                draftStatus === 'saving'
+                  ? 'border-amber-200 bg-amber-50 text-amber-700'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {draftStatus === 'saving'
+                ? 'Saving draft…'
+                : draftStatus === 'restored'
+                  ? 'Draft restored'
+                  : 'Draft saved'}
+            </span>
+          )}
+          {isPage ? (
           <button
             type="button"
             disabled={saving}
@@ -609,6 +1155,7 @@ export function ConvertToPatientForm({
             <X className="h-5 w-5" />
           </button>
         )}
+        </div>
       </div>
 
       {/* Horizontal 5-Step Stepper (Full-Page Mode) */}
@@ -886,7 +1433,7 @@ export function ConvertToPatientForm({
               </FormField>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <FormField label="State" required error={errors.state}>
                 <CustomSelect
                   searchable
@@ -897,11 +1444,20 @@ export function ConvertToPatientForm({
                   options={INDIAN_STATE_OPTIONS}
                   onChange={(e) => {
                     const nextState = e.target.value
-                    updateField('state', nextState)
-                    const nextCities = nextState ? getCitiesForState(nextState, 'India') : []
-                    const currCity = String(form.city || '').trim().toLowerCase()
-                    if (currCity && nextCities.length > 0 && !nextCities.some((c) => c.toLowerCase() === currCity)) {
-                      updateField('city', '')
+                    autoFilledAddressRef.current.state = false
+                    autoFilledAddressRef.current.city = false
+                    autoFilledAddressRef.current.taluk = false
+                    autoFilledAddressRef.current.pincode = false
+                    setMultiplePincodes([])
+                    setPinLookupStatus('')
+                    setPinLookupMessage('')
+                    setForm((prev) => ({ ...prev, state: nextState, city: '', taluk: '', pincode: '' }))
+                    if (errors.state) {
+                      setErrors((prev) => {
+                        const next = { ...prev }
+                        delete next.state
+                        return next
+                      })
                     }
                   }}
                   className={inputClass(errors.state)}
@@ -927,7 +1483,22 @@ export function ConvertToPatientForm({
                         value={form.city || ''}
                         error={errors.city}
                         options={cityOptions}
-                        onChange={(e) => updateField('city', e.target.value)}
+                        onChange={(e) => {
+                          autoFilledAddressRef.current.city = false
+                          autoFilledAddressRef.current.taluk = false
+                          autoFilledAddressRef.current.pincode = false
+                          setMultiplePincodes([])
+                          setPinLookupStatus('')
+                          setPinLookupMessage('')
+                          setForm((prev) => ({ ...prev, city: e.target.value, taluk: '', pincode: '' }))
+                          if (errors.city) {
+                            setErrors((prev) => {
+                              const next = { ...prev }
+                              delete next.city
+                              return next
+                            })
+                          }
+                        }}
                         className={inputClass(errors.city)}
                       />
                     ) : (
@@ -935,13 +1506,36 @@ export function ConvertToPatientForm({
                         type="text"
                         placeholder={form.state ? 'Enter city' : 'Select state first'}
                         value={form.city || ''}
-                        onChange={(e) => updateField('city', e.target.value)}
+                        onChange={(e) => {
+                          autoFilledAddressRef.current.city = false
+                          autoFilledAddressRef.current.taluk = false
+                          autoFilledAddressRef.current.pincode = false
+                          setMultiplePincodes([])
+                          setPinLookupStatus('')
+                          setPinLookupMessage('')
+                          setForm((prev) => ({ ...prev, city: e.target.value, taluk: '', pincode: '' }))
+                        }}
                         className={inputClass(errors.city)}
                       />
                     )}
                   </FormField>
                 )
               })()}
+
+              <FormField label="Taluk">
+                <input
+                  type="text"
+                  placeholder="Auto-filled by pincode"
+                  value={form.taluk || ''}
+                  onChange={(e) => {
+                    autoFilledAddressRef.current.taluk = false
+                    autoFilledAddressRef.current.pincode = false
+                    setMultiplePincodes([])
+                    updateField('taluk', e.target.value)
+                  }}
+                  className={inputClass()}
+                />
+              </FormField>
 
               <FormField label="Pincode" required error={errors.pincode}>
                 <input
@@ -950,9 +1544,49 @@ export function ConvertToPatientForm({
                   maxLength={6}
                   placeholder="6-digit pincode"
                   value={form.pincode || ''}
-                  onChange={(e) => updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onChange={(e) => {
+                    autoFilledAddressRef.current.pincode = false
+                    setMultiplePincodes([])
+                    updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))
+                  }}
                   className={inputClass(errors.pincode)}
                 />
+                {pinLookupStatus === 'loading' && (
+                  <p className="mt-1 text-[11px] text-slate-500 font-medium">Looking up PIN code…</p>
+                )}
+                {pinLookupStatus === 'found' && pinLookupMessage && (
+                  <p className="mt-1 text-[11px] text-teal-600 font-medium">{pinLookupMessage}</p>
+                )}
+                {pinLookupStatus === 'not_found' && pinLookupMessage && (
+                  <p className="mt-1 text-[11px] text-red-600 font-medium">{pinLookupMessage}</p>
+                )}
+                {pinLookupStatus === 'error' && pinLookupMessage && (
+                  <p className="mt-1 text-[11px] text-slate-500 font-medium">{pinLookupMessage}</p>
+                )}
+                {pinLookupStatus === 'multiple' && pinLookupMessage && (
+                  <div className="mt-1.5 space-y-1">
+                    <p className="text-[11px] text-amber-700 font-medium">{pinLookupMessage}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {multiplePincodes.map((pin) => (
+                        <button
+                          key={pin}
+                          type="button"
+                          onClick={() => {
+                            skipNextForwardLookupRef.current = true
+                            autoFilledAddressRef.current.pincode = false
+                            setMultiplePincodes([])
+                            setPinLookupStatus('found')
+                            setPinLookupMessage('✓ PIN code selected')
+                            updateField('pincode', pin)
+                          }}
+                          className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                        >
+                          {pin}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </FormField>
             </div>
 

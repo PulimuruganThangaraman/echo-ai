@@ -56,7 +56,7 @@ test('a manual gradient is reported as manual; the derived one is flagged', () =
 
 test('Z-scores stay blank without a reference and work once one is registered', () => {
   const data = { height: '100', weight: '36', mpa: '2' }
-  assert.equal(P.calculatePediatric(data).mpaZScoreCalc, '')
+  assert.equal(P.calculatePediatric(data, {}).mpaZScoreCalc, '')
   const refs = { mpa: { source: 'test only', zScore: ({ value, bsa }) => value / bsa - 1 } }
   assert.equal(P.calculatePediatric(data, refs).mpaZScoreCalc, '1.00')
   assert.equal(P.calculatePediatric({ mpa: '2' }, refs).mpaZScoreCalc, '')

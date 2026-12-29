@@ -751,26 +751,13 @@ export default function Dashboard() {
                 return (
                 <tr
                   key={scan.id}
-                  onClick={() => {
-                    if (currentUser.isFrontDesk) {
-                      if (scan.patientId) navigate(`/visits?patient=${scan.patientId}`)
-                      return
-                    }
-                    navigate(`${scan.scanRoute}/${scan.id}?patientId=${scan.patientId}&visitId=${scan.visitId || ''}&scatter=true`)
-                  }}
-                  className="group cursor-pointer transition hover:bg-slate-50/80"
+                  className="cursor-default transition hover:bg-slate-50/80"
                 >
                   {/* Row # */}
                   <td className="py-3.5 px-4 text-slate-400 font-semibold">{idx + 1}</td>
 
                   {/* Patient Info */}
-                  <td
-                    className="py-3.5 px-4"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      if (scan.patientId) navigate(`/visits?patient=${scan.patientId}`)
-                    }}
-                  >
+                  <td className="py-3.5 px-4">
                     <div className="flex items-center gap-3">
                       <div
                         aria-hidden="true"
@@ -779,7 +766,7 @@ export default function Dashboard() {
                         {scan.initials}
                       </div>
                       <div>
-                        <p className="font-bold text-slate-900 group-hover:text-emerald-700 transition">
+                        <p className="font-bold text-slate-900">
                           {scan.patientName}
                         </p>
                         <p className="text-[11px] text-slate-400">

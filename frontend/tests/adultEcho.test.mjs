@@ -46,8 +46,9 @@ test('calculations', () => {
     mmLa: '3.6', mmAo: '3',
     ivsD: '1', lvidD: '5', lvidS: '3.3', lvpwD: '1',
     pdTrJetPeakVel: '2.5', pdAoVPeakVel: '4', pdPulVPeakVel: '0.9',
-  })
-  assert.deepEqual(c, {
+  }, {})
+  const nonZ = Object.fromEntries(Object.entries(c).filter(([k]) => !k.endsWith('ZScoreCalc')))
+  assert.deepEqual(nonZ, {
     bsa: '1.88',
     bmi: '26.0',
     pdTvEaRatio: '1.50',
@@ -84,7 +85,7 @@ test('results follow their inputs and never touch a manual field', () => {
   assert.deepEqual([d.laAoRatio, d.pdAoVPeakGradCalc], ['1.50', '36.0'])
   d = merged({ ...d, mmLa: '', pdAoVPeakVel: '' })
   assert.deepEqual([d.laAoRatio, d.pdAoVPeakGradCalc], ['', ''])
-  Object.keys(A.calculateAdult({})).forEach((k) => assert.ok(!manual.includes(k) && !k.includes('ZScore'), k))
+  Object.keys(A.calculateAdult({})).forEach((k) => assert.ok(!manual.includes(k) && !k.endsWith('ZScore'), k))
 })
 
 test('manual gradient and LV Mass win over calculated; manual Z-scores survive', () => {

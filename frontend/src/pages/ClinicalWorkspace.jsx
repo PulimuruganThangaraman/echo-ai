@@ -10,8 +10,10 @@ import IcdCommentsInput from '../components/IcdCommentsInput'
 import { normalizeIcdEntries } from '../data/icd10Codes'
 import {
   ADDITIONAL_FETAL_ZSCORE_EQUATIONS,
+  FETAL_FL_EQUATIONS,
   TABLE_4A_EQUATIONS,
   calculateAdditionalFetalZScore,
+  calculateFetalFLZScore,
   calculateTable4AZScore,
   hasFetalZScoreEquation,
   hasTable4AEquation,
@@ -274,6 +276,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [currentUser, setCurrentUser] = useState(() => getCurrentUser())
   const [zScoreRefs, setZScoreRefs] = useState({})
   const [facilitySettings, setFacilitySettings] = useState(null)
+  const [scanPrintOptionsConfirmed, setScanPrintOptionsConfirmed] = useState(false)
+  const [scanConfirmedPrintOptions, setScanConfirmedPrintOptions] = useState(null)
 
   const isClinician = Boolean(currentUser?.isClinician)
   const isDoctor = !currentUser?.isFrontDesk && !isClinician && (
@@ -341,12 +345,13 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     let cancelled = false
     Promise.all([
       workspaceService.getReports({ patient_id: patientId || undefined, visit_id: visitId || undefined }),
-      usesMomFields(scanType) && patientId ? scanService.getScansByPatient(patientId).catch(() => null) : null,
+      patientId ? scanService.getScansByPatient(patientId).catch(() => null) : null,
     ])
       .then(([result, scanResult]) => {
         if (cancelled) return
         const urlScanId = params.get('scanId')
         const list = result.data || []
+        const scanList = Array.isArray(scanResult?.data) ? scanResult.data : []
         const selectStudy = isPediatric ? selectPediatricStudy : selectAdultStudy
         const visitStudy = usesMomFields(scanType)
           ? selectStudy({
@@ -359,6 +364,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           : (urlScanId && list.find((report) => String(report.scan_id) === String(urlScanId))) ||
           list.find((report) => report.scan_type === scanType && (!urlScanId || !report.scan_id)) ||
           list.find((report) => report.scan_type === scanType)
+        const resolvedScanId = visitStudy?.scanId || urlScanId || match?.scan_id || ''
+        const matchedScanRow =
+          (resolvedScanId && scanList.find((s) => String(s.id) === String(resolvedScanId))) ||
+          scanList.find(
+            (s) =>
+              (!visitId || String(s.visit_id) === String(visitId)) &&
+              String(s.scan_type || '').toLowerCase() === String(scanType || '').toLowerCase()
+          ) ||
+          null
+        if (matchedScanRow && !visitStudy?.scanId) {
+          setVisitScanId(String(matchedScanRow.id))
+        }
+        setScanPrintOptionsConfirmed(Boolean(matchedScanRow?.print_options_confirmed))
+        setScanConfirmedPrintOptions(matchedScanRow?.print_options || null)
         const defaultTitle = `${scanType} Report`
         const selectedVisit = visits.find((v) => String(v.id) === String(visitId))
         if (match) {
@@ -511,9 +530,9 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   }, [visitId, visits, data.lmp, scanType])
 
   const calculated = useMemo(() => {
-    if (isPediatric) return calculatePediatric(data)
+    if (isPediatric) return calculatePediatric(data, undefined, patient)
     // A signed Adult report keeps exactly the values it was signed with.
-    if (isAdult) return data.isFinalized || data.finalized ? {} : calculateAdult(data)
+    if (isAdult) return data.isFinalized || data.finalized ? {} : calculateAdult(data, undefined, patient)
     const next = {}
     const weight = Number(data.weight), height = Number(data.height)
     if (weight && height) next.bsa = Math.sqrt((weight * height) / 3600).toFixed(2)
@@ -594,6 +613,15 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         )
       })
 
+      // Fetal Echo Femur Length (FL)-based Z-Scores (kept separate from GA-based Z-Scores)
+      Object.keys(FETAL_FL_EQUATIONS).forEach((paramKey) => {
+        next[`${paramKey}FlZScore`] = calculateFetalFLZScore(
+          paramKey,
+          data[paramKey],
+          data.fl,
+        )
+      })
+
       // Dynamic Z-Scores from zScoreRefs (only when approved clinical Mean and SD > 0 are configured, for parameters without built-in equations)
       if (zScoreRefs && typeof zScoreRefs === 'object') {
         Object.entries(zScoreRefs).forEach(([param, ref]) => {
@@ -619,11 +647,11 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     return next
   }, [
     data.weight, data.height, data.lvedd, data.lvesd, data.avVmax, data.aorticValveVmax, data.trVmax, data.rap,
-    scanType, data.gaWeeks, data.gaDays, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
+    scanType, data.gaWeeks, data.gaDays, data.fl, data.heartArea, data.thoraxArea, data.cardiacCircumference, data.thoracicCircumference,
     data.tvAnnulus, data.mvAnnulus, data.pvAnnulus, data.avAnnulus, data.raWidth, data.laWidth,
     data.rvWidth, data.lvWidth, data.rvLength, data.lvLength, data.mpa, data.ascendingAorta, data.ductalArch3vt, data.aorticArch3vt, data.aorticArchIsthmusSag,
     data.mvE, data.mvA, data.tvE, data.tvA, data.lvidD, data.lvidS, data.rvidD, data.rvidS,
-    zScoreRefs, data
+    zScoreRefs, data, patient
   ])
 
   const DEFAULT_NORMAL_IMPRESSION_BY_TYPE = {
@@ -1548,6 +1576,20 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
           doctors={doctors}
           facilitySettings={facilitySettings}
           images={reportImages}
+          scanId={visitScanId || params.get('scanId') || ''}
+          printOptionsConfirmed={scanPrintOptionsConfirmed}
+          confirmedPrintSections={scanConfirmedPrintOptions}
+          onConfirmPrintOptions={async (sections) => {
+            const targetScanId = visitScanId || params.get('scanId')
+            if (!targetScanId) {
+              throw new Error('Save the report first before confirming print options.')
+            }
+            const res = await scanService.confirmPrintOptions(targetScanId, sections, currentUser)
+            const confirmed = res?.data?.print_options || sections
+            setScanPrintOptionsConfirmed(true)
+            setScanConfirmedPrintOptions(confirmed)
+            setData((prev) => ({ ...prev, printSections: confirmed }))
+          }}
           onNavigateTab={(tab) => setActiveTab(normalizeTabName(tab, scanType))}
           onPrevious={currentIndex > 0 ? handlePrevious : null}
           footerTopRow={
@@ -3172,7 +3214,25 @@ function ReferralLetter({ data, setData, doctors, patient }) {
   )
 }
 
-export function ReportPreview({ scanType, data, setData, patient, patientId, patients, visit, doctors, facilitySettings = null, images = [], onNavigateTab, onPrevious, footerTopRow = null }) {
+export function ReportPreview({
+  scanType,
+  data,
+  setData,
+  patient,
+  patientId,
+  patients,
+  visit,
+  doctors,
+  facilitySettings = null,
+  images = [],
+  onNavigateTab,
+  onPrevious,
+  footerTopRow = null,
+  scanId = null,
+  printOptionsConfirmed = false,
+  confirmedPrintSections = null,
+  onConfirmPrintOptions = null,
+}) {
   if (usesFetalLayout(scanType)) {
     return (
       <FetalEchoTemplateReport
@@ -3189,6 +3249,10 @@ export function ReportPreview({ scanType, data, setData, patient, patientId, pat
         onNavigateTab={onNavigateTab}
         onPrevious={onPrevious}
         footerTopRow={footerTopRow}
+        scanId={scanId}
+        printOptionsConfirmed={printOptionsConfirmed}
+        confirmedPrintSections={confirmedPrintSections}
+        onConfirmPrintOptions={onConfirmPrintOptions}
       />
     )
   }

@@ -253,12 +253,16 @@ export default function Reports() {
     setLoadingPrintPreview(true)
     try {
       const matchedReport = getMatchedClinicalReport(scan)
-      const [visitsRes, usersRes, settingsRes, imagesRes] = await Promise.all([
+      const [visitsRes, usersRes, settingsRes, imagesRes, scanDetailRes] = await Promise.all([
         patientService.getVisits(scan.patient_id).catch(() => ({ data: [] })),
         workspaceService.list('users').catch(() => ({ data: [] })),
         workspaceService.getSettings().catch(() => ({ data: null })),
         workspaceService.getReportImages(scan.patient_id, scan.visit_id || '', currentUser).catch(() => ({ data: [] })),
+        scan.id ? scanService.getScan(scan.id).catch(() => null) : Promise.resolve(null),
       ])
+      const latestScan = scanDetailRes?.data || scan
+      const isPrintConfirmed = Boolean(latestScan?.print_options_confirmed)
+      const confirmedSections = latestScan?.print_options || null
 
       let parsedData = {}
       const parseFindings = (raw) => {
@@ -274,6 +278,10 @@ export default function Reports() {
         ...(scan.adult_echo_report || {}),
         ...(scan.pediatric_echo_report || {}),
         ...(scan.fetal_echo_report || {}),
+        ...parseFindings(latestScan?.findings),
+        ...(latestScan?.adult_echo_report || {}),
+        ...(latestScan?.pediatric_echo_report || {}),
+        ...(latestScan?.fetal_echo_report || {}),
         ...parseFindings(matchedReport?.findings),
         ...(matchedReport?.data || {}),
       }
@@ -287,8 +295,12 @@ export default function Reports() {
 
       setPrintPreviewState({
         scanType: studyType,
+        scanId: latestScan?.id || scan.id || null,
+        printOptionsConfirmed: isPrintConfirmed,
+        confirmedPrintSections: confirmedSections,
         data: {
           ...parsedData,
+          ...(confirmedSections ? { printSections: confirmedSections } : {}),
           isFinalized: true,
           finalized: true,
           is_finalized: true,
@@ -340,10 +352,25 @@ export default function Reports() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {!printPreviewState.printOptionsConfirmed && (
+              <span className="text-xs font-semibold text-amber-700">
+                Print options are pending Doctor confirmation.
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-3.5 py-2 text-xs font-semibold text-white transition cursor-pointer"
+              disabled={!printPreviewState.printOptionsConfirmed}
+              onClick={() => printPreviewState.printOptionsConfirmed && window.print()}
+              title={
+                printPreviewState.printOptionsConfirmed
+                  ? 'Print report'
+                  : 'Print options are pending Doctor confirmation.'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                printPreviewState.printOptionsConfirmed
+                  ? 'bg-[#0b7a53] hover:bg-[#096444] text-white cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+              }`}
             >
               <Printer className="h-3.5 w-3.5" />
               <span>Print</span>
@@ -372,6 +399,9 @@ export default function Reports() {
             doctors={printPreviewState.doctors}
             facilitySettings={printPreviewState.facilitySettings}
             images={printPreviewState.images}
+            scanId={printPreviewState.scanId}
+            printOptionsConfirmed={printPreviewState.printOptionsConfirmed}
+            confirmedPrintSections={printPreviewState.confirmedPrintSections}
             onNavigateTab={null}
             onPrevious={null}
           />
@@ -513,24 +543,28 @@ export default function Reports() {
                         {isFrontDesk ? (
                           <button
                             type="button"
-                            disabled={!isComplete || loadingPrintPreview}
+                            disabled={!isComplete || !report.print_options_confirmed || loadingPrintPreview}
                             onClick={() => {
-                              if (!isComplete) return
+                              if (!isComplete || !report.print_options_confirmed) return
                               openFrontDeskPrintPreview(report)
                             }}
                             title={
-                              isComplete
-                                ? 'Open print preview'
-                                : `Print available after report completion (Current: ${effectiveStatus})`
+                              !isComplete
+                                ? `Print available after report completion (Current: ${effectiveStatus})`
+                                : !report.print_options_confirmed
+                                  ? 'Print options are pending Doctor confirmation.'
+                                  : 'Open print preview'
                             }
                             className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                              isComplete
+                              isComplete && report.print_options_confirmed
                                 ? 'text-white bg-[#0b7a53] hover:bg-[#096444] cursor-pointer disabled:opacity-60'
                                 : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-70'
                             }`}
                           >
                             <Printer className="h-3.5 w-3.5" />
-                            <span>Print</span>
+                            <span>
+                              {isComplete && !report.print_options_confirmed ? 'Pending Confirmation' : 'Print'}
+                            </span>
                           </button>
                         ) : (
                           <button

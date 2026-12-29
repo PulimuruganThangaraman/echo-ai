@@ -84,6 +84,18 @@ export const scanService = {
     return response.data;
   },
 
+  confirmPrintOptions: async (scanId, printSections, userMeta = {}) => {
+    const response = await api.post(`/scans/${scanId}/confirm-print-options`, {
+      print_sections: printSections,
+      confirmed_by: userMeta?.name || '',
+      role: userMeta?.role || '',
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('echoai_scans_updated'));
+    }
+    return response.data;
+  },
+
     deleteScan: async (id) => {
     const response = await api.delete(`/scans/${id}`);
     invalidateDashboardStats();

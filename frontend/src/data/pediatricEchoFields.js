@@ -188,7 +188,7 @@ export const pediatricMModeSections = [
       m('laAoRatio', 'LA/AO', '', { z: true, calc: 'only', formula: 'LA ÷ AO' }),
       // Not in the MOM: shown while entering, as before, but left out of the report.
       m('lvFsCalc', 'LV Fractional Shortening', '%', { calc: 'only', screenOnly: true, formula: '(LVID d − LVID s) ÷ LVID d × 100' }),
-      m('lvMassD', 'LV Mass d', 'g', { calc: 'assist', formula: LV_MASS_FORMULA }),
+      m('lvMassD', 'LV Mass d', 'g', { z: true, calc: 'assist', formula: LV_MASS_FORMULA }),
     ],
   },
 ]
