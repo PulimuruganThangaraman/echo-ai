@@ -111,6 +111,7 @@ class SQLiteConn:
         self._conn = sqlite3.connect(path, timeout=timeout)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute('PRAGMA busy_timeout=30000')
+        self._conn.execute('PRAGMA foreign_keys=ON')
 
     def cursor(self):
         return self._conn.cursor()
@@ -718,7 +719,15 @@ def init_db():
             INSERT OR IGNORE INTO zscore_references (parameter_key, parameter_name, mean, standard_deviation, unit, report_type)
             VALUES (?, ?, ?, ?, ?, ?)
         ''', (param_key, param_name, mean, sd, unit, r_type))
-    
+
+    # 15. Versioned ICD-10-CM Master Dataset & Report ICD Links
+    from import_icd10 import ensure_icd_schema
+    ensure_icd_schema(conn)
+
+    # 16. Versioned WHO ICD-11 MMS Master Dataset (coexists separately from ICD-10-CM)
+    from import_icd11 import ensure_icd11_schema
+    ensure_icd11_schema(conn)
+
     conn.commit()
     conn.close()
 
@@ -2497,6 +2506,11 @@ def create_scan(data: dict):
             raise
 
         scan_id = cursor.lastrowid
+        icd_entries_from_payload = data.get('icdComments')
+        if icd_entries_from_payload is None:
+            icd_entries_from_payload = _extract_icd_entries_from_findings(findings)
+        if isinstance(icd_entries_from_payload, list) and icd_entries_from_payload:
+            _sync_scan_icd_codes(conn, scan_id, icd_entries_from_payload, update_findings_json=True)
         _emit_clinical_study_notifications(
             conn, patient_id=patient_id, visit_id=visit_id, scan_id=scan_id,
             scan_type=scan_type, status=status, abnormal=bool(abnormal), is_new=True,
@@ -2631,6 +2645,11 @@ def update_scan(scan_id: int, data: dict, request: Request = None):
         data.get('signedByRight'), data.get('typedBy'), data.get('reviewedBy'), data.get('icdCode'), scan_id
     ))
     
+    icd_entries_from_payload = data.get('icdComments')
+    if icd_entries_from_payload is None:
+        icd_entries_from_payload = _extract_icd_entries_from_findings(findings)
+    if isinstance(icd_entries_from_payload, list):
+        _sync_scan_icd_codes(conn, scan_id, icd_entries_from_payload, update_findings_json=True)
     _sync_visit_status_for_scan(conn, data.get('visit_id') or dict(existing_scan or {}).get('visit_id'), data.get('status'))
     _emit_clinical_study_notifications(
         conn, patient_id=data.get('patient_id'), visit_id=data.get('visit_id'), scan_id=scan_id,
@@ -4239,6 +4258,903 @@ def delete_notification(notif_id: int, request: Request):
     conn.commit()
     conn.close()
     return {"success": True}
+
+# ==============================================================================
+# Versioned ICD-10-CM Master Dataset & Report ICD Synchronization
+# ==============================================================================
+def _get_active_icd_fiscal_year(conn) -> str:
+    row = conn.execute(
+        'SELECT fiscal_year FROM icd10_datasets WHERE is_active = 1 ORDER BY imported_at DESC LIMIT 1'
+    ).fetchone()
+    if row and row['fiscal_year']:
+        return str(row['fiscal_year']).strip().upper()
+    fallback = conn.execute(
+        'SELECT fiscal_year FROM icd10_datasets ORDER BY fiscal_year DESC LIMIT 1'
+    ).fetchone()
+    return str(fallback['fiscal_year']).strip().upper() if fallback else 'FY2027'
+
+
+def _has_icd_fts5(conn) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'icd10_codes_fts'"
+    ).fetchone()
+    return bool(row)
+
+
+def _build_fts_query(raw_query: str) -> str:
+    tokens = re.findall(r'[A-Za-z0-9]+', raw_query or '')
+    if not tokens:
+        return ''
+    return ' AND '.join(f'"{tok}"*' for tok in tokens[:8])
+
+
+def _serialize_icd_code_row(row) -> dict:
+    d = dict(row)
+    d['is_billable'] = bool(d.get('is_billable'))
+    return d
+
+
+def _normalize_report_icd_entries(entries, conn, default_fy: str) -> list:
+    """Normalize incoming ICD entries into master vs custom items without converting custom comments."""
+    if not isinstance(entries, list):
+        return []
+    normalized = []
+    seen_master_codes = set()
+    for idx, item in enumerate(entries):
+        if not isinstance(item, dict):
+            continue
+        raw_code = str(item.get('code') or '').strip().upper()
+        raw_desc = str(item.get('description') or item.get('short_description') or item.get('title') or '').strip()
+        raw_source = str(item.get('source_type') or '').strip().lower()
+        coding_system = str(item.get('coding_system') or 'ICD-10-CM').strip().upper()
+        if coding_system in ('ICD11', 'ICD-11', 'ICD-11 MMS', 'ICD-11-MMS'):
+            coding_system = 'ICD-11-MMS'
+        else:
+            coding_system = 'ICD-10-CM'
+
+        # Explicit custom entry or empty code -> always keep as custom
+        if raw_source == 'custom' or not raw_code:
+            if not raw_desc and not raw_code:
+                continue
+            normalized.append({
+                'code': raw_code,
+                'fiscal_year': str(item.get('fiscal_year') or item.get('release_id') or default_fy).strip().upper(),
+                'short_description': raw_desc or raw_code,
+                'long_description': str(item.get('long_description') or raw_desc or raw_code).strip(),
+                'is_billable': 0,
+                'source_type': 'custom',
+                'coding_system': coding_system,
+                'sort_order': idx,
+            })
+            continue
+
+        # Prevent duplicate master-code selections (case-insensitive per coding_system)
+        dup_key = (coding_system, raw_code)
+        if dup_key in seen_master_codes:
+            continue
+
+        # ICD-11 MMS master code lookup (separate from ICD-10-CM)
+        if coding_system == 'ICD-11-MMS':
+            item_rel = str(item.get('fiscal_year') or item.get('release_id') or '').strip().upper()
+            active_rel = _get_active_icd11_release_id(conn)
+            lookup_rel = item_rel or active_rel
+            has_i11_snap = bool(item_rel and (item.get('short_description') or item.get('description') or item.get('title')))
+            if has_i11_snap:
+                seen_master_codes.add(dup_key)
+                normalized.append({
+                    'code': raw_code,
+                    'fiscal_year': item_rel,
+                    'short_description': raw_desc or raw_code,
+                    'long_description': str(item.get('long_description') or raw_desc or raw_code).strip(),
+                    'is_billable': 1 if item.get('is_billable', item.get('is_leaf')) else 0,
+                    'source_type': 'master',
+                    'coding_system': 'ICD-11-MMS',
+                    'sort_order': idx,
+                })
+                continue
+            i11_row = conn.execute(
+                '''
+                SELECT code, release_id, title, is_leaf, coding_note
+                FROM icd11_entities
+                WHERE UPPER(release_id) = ? AND UPPER(code) = ?
+                LIMIT 1
+                ''',
+                (lookup_rel, raw_code),
+            ).fetchone()
+            if i11_row:
+                seen_master_codes.add(dup_key)
+                normalized.append({
+                    'code': i11_row['code'],
+                    'fiscal_year': i11_row['release_id'],
+                    'short_description': i11_row['title'],
+                    'long_description': i11_row['coding_note'] or i11_row['title'],
+                    'is_billable': 1 if i11_row['is_leaf'] else 0,
+                    'source_type': 'master',
+                    'coding_system': 'ICD-11-MMS',
+                    'sort_order': idx,
+                })
+                continue
+            normalized.append({
+                'code': raw_code,
+                'fiscal_year': lookup_rel,
+                'short_description': raw_desc or raw_code,
+                'long_description': str(item.get('long_description') or raw_desc or raw_code).strip(),
+                'is_billable': 0,
+                'source_type': 'custom',
+                'coding_system': 'ICD-11-MMS',
+                'sort_order': idx,
+            })
+            continue
+
+        # Look up snapshot in requested/active fiscal year unless item already carries a historical snapshot
+        item_fy = str(item.get('fiscal_year') or '').strip().upper()
+        has_snapshot = bool(
+            item_fy
+            and (item.get('short_description') or item.get('description'))
+            and item.get('is_billable') is not None
+        )
+        master_row = None
+        if not has_snapshot:
+            lookup_fy = item_fy or default_fy
+            master_row = conn.execute(
+                '''
+                SELECT code, fiscal_year, short_description, long_description, is_billable
+                FROM icd10_codes
+                WHERE fiscal_year = ? AND UPPER(code) = ?
+                LIMIT 1
+                ''',
+                (lookup_fy, raw_code),
+            ).fetchone()
+            if not master_row and item_fy and item_fy != default_fy:
+                master_row = conn.execute(
+                    '''
+                    SELECT code, fiscal_year, short_description, long_description, is_billable
+                    FROM icd10_codes
+                    WHERE fiscal_year = ? AND UPPER(code) = ?
+                    LIMIT 1
+                    ''',
+                    (default_fy, raw_code),
+                ).fetchone()
+
+        if has_snapshot:
+            seen_master_codes.add(dup_key)
+            normalized.append({
+                'code': raw_code,
+                'fiscal_year': item_fy,
+                'short_description': str(item.get('short_description') or item.get('description') or raw_code).strip(),
+                'long_description': str(item.get('long_description') or item.get('short_description') or item.get('description') or raw_code).strip(),
+                'is_billable': 1 if item.get('is_billable') else 0,
+                'source_type': 'master',
+                'coding_system': 'ICD-10-CM',
+                'sort_order': idx,
+            })
+        elif master_row:
+            seen_master_codes.add(dup_key)
+            normalized.append({
+                'code': master_row['code'],
+                'fiscal_year': master_row['fiscal_year'],
+                'short_description': master_row['short_description'],
+                'long_description': master_row['long_description'] or master_row['short_description'],
+                'is_billable': 1 if master_row['is_billable'] else 0,
+                'source_type': 'master',
+                'coding_system': 'ICD-10-CM',
+                'sort_order': idx,
+            })
+        else:
+            # Unknown code typed manually -> preserve safely as custom without converting to master
+            normalized.append({
+                'code': raw_code,
+                'fiscal_year': item_fy or default_fy,
+                'short_description': raw_desc or raw_code,
+                'long_description': str(item.get('long_description') or raw_desc or raw_code).strip(),
+                'is_billable': 0,
+                'source_type': 'custom',
+                'coding_system': 'ICD-10-CM',
+                'sort_order': idx,
+            })
+    return normalized
+
+
+def _format_icd_comments_json(normalized_entries: list) -> list:
+    return [
+        {
+            'code': entry['code'],
+            'description': entry['short_description'],
+            'short_description': entry['short_description'],
+            'long_description': entry['long_description'],
+            'fiscal_year': entry['fiscal_year'],
+            'is_billable': bool(entry['is_billable']),
+            'source_type': entry['source_type'],
+            'coding_system': entry.get('coding_system', 'ICD-10-CM'),
+        }
+        for entry in normalized_entries
+    ]
+
+
+def _sync_scan_icd_codes(conn, scan_id: int, raw_entries: list, update_findings_json: bool = True) -> list:
+    """
+    Synchronize report_icd_codes, scans.icdCode, and JSON icdComments within the caller's
+    active SQLite transaction. Preserves historical snapshots and custom comments verbatim.
+    """
+    default_fy = _get_active_icd_fiscal_year(conn)
+    existing_scan = conn.execute('SELECT findings, scan_type FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    if not existing_scan:
+        raise HTTPException(status_code=404, detail='Scan not found')
+
+    # Preserve existing snapshots for already-saved master codes if client omits fiscal_year/snapshot metadata
+    existing_rows = conn.execute(
+        'SELECT code, fiscal_year, short_description, long_description, is_billable, source_type FROM report_icd_codes WHERE scan_id = ?',
+        (scan_id,),
+    ).fetchall()
+    existing_by_code = {
+        str(r['code']).strip().upper(): dict(r)
+        for r in existing_rows
+        if r['source_type'] == 'master' and r['code']
+    }
+
+    enriched_entries = []
+    for item in (raw_entries if isinstance(raw_entries, list) else []):
+        if not isinstance(item, dict):
+            continue
+        code_u = str(item.get('code') or '').strip().upper()
+        if code_u and code_u in existing_by_code and str(item.get('source_type') or '').strip().lower() != 'custom':
+            prev = existing_by_code[code_u]
+            merged = dict(prev)
+            merged['source_type'] = 'master'
+            if item.get('description'):
+                merged['description'] = item['description']
+            if item.get('fiscal_year'):
+                merged['fiscal_year'] = item['fiscal_year']
+            if item.get('short_description'):
+                merged['short_description'] = item['short_description']
+            if item.get('long_description'):
+                merged['long_description'] = item['long_description']
+            if item.get('is_billable') is not None:
+                merged['is_billable'] = item['is_billable']
+            enriched_entries.append(merged)
+        else:
+            enriched_entries.append(item)
+
+    normalized = _normalize_report_icd_entries(enriched_entries, conn, default_fy)
+
+    conn.execute('DELETE FROM report_icd_codes WHERE scan_id = ?', (scan_id,))
+    for idx, entry in enumerate(normalized):
+        conn.execute(
+            '''
+            INSERT INTO report_icd_codes (
+                scan_id, report_id, code, fiscal_year, short_description,
+                long_description, is_billable, source_type, coding_system, sort_order, updated_at
+            ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ''',
+            (
+                scan_id,
+                entry['code'],
+                entry['fiscal_year'],
+                entry['short_description'],
+                entry['long_description'],
+                entry['is_billable'],
+                entry['source_type'],
+                entry.get('coding_system', 'ICD-10-CM'),
+                idx,
+            ),
+        )
+
+    master_codes_csv = ', '.join(
+        entry['code'] for entry in normalized if entry['source_type'] == 'master' and entry['code']
+    )
+
+    if update_findings_json:
+        raw_findings = existing_scan['findings'] or ''
+        icd_json_list = _format_icd_comments_json(normalized)
+        updated_findings = raw_findings
+        if isinstance(raw_findings, str) and raw_findings.strip().startswith('{'):
+            try:
+                parsed = json.loads(raw_findings)
+                if isinstance(parsed, dict):
+                    if 'impression' in parsed and isinstance(parsed['impression'], dict):
+                        parsed['impression']['icd_comments'] = icd_json_list
+                    parsed['icdComments'] = icd_json_list
+                    parsed['icdCode'] = master_codes_csv
+                    updated_findings = json.dumps(parsed)
+            except Exception:
+                pass
+        elif not isinstance(raw_findings, str) or not raw_findings.strip():
+            updated_findings = json.dumps({'icdComments': icd_json_list, 'icdCode': master_codes_csv})
+        conn.execute(
+            'UPDATE scans SET icdCode = ?, findings = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            (master_codes_csv, updated_findings, scan_id),
+        )
+    else:
+        conn.execute(
+            'UPDATE scans SET icdCode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            (master_codes_csv, scan_id),
+        )
+
+    return _format_icd_comments_json(normalized)
+
+
+def _extract_icd_entries_from_findings(findings_str):
+    if not findings_str or not isinstance(findings_str, str):
+        return None
+    stripped = findings_str.strip()
+    if not (stripped.startswith('{') and stripped.endswith('}')):
+        return None
+    try:
+        parsed = json.loads(stripped)
+        if not isinstance(parsed, dict):
+            return None
+        if 'icdComments' in parsed and isinstance(parsed['icdComments'], list):
+            return parsed['icdComments']
+        if isinstance(parsed.get('impression'), dict) and isinstance(parsed['impression'].get('icd_comments'), list):
+            return parsed['impression']['icd_comments']
+        for nested_key in ('adult_echo_report', 'pediatric_echo_report', 'fetal_echo_report'):
+            nested = parsed.get(nested_key)
+            if isinstance(nested, dict):
+                if isinstance(nested.get('icdComments'), list):
+                    return nested['icdComments']
+                if isinstance(nested.get('impression'), dict) and isinstance(nested['impression'].get('icd_comments'), list):
+                    return nested['impression']['icd_comments']
+    except Exception:
+        return None
+    return None
+
+
+@app.get('/api/icd10/datasets')
+def list_icd10_datasets():
+    conn = get_db()
+    rows = conn.execute(
+        'SELECT fiscal_year, is_active, record_count, source_filename, imported_at FROM icd10_datasets ORDER BY fiscal_year DESC'
+    ).fetchall()
+    conn.close()
+    datasets = [
+        {
+            'fiscal_year': r['fiscal_year'],
+            'is_active': bool(r['is_active']),
+            'record_count': r['record_count'],
+            'source_filename': r['source_filename'],
+            'imported_at': r['imported_at'],
+        }
+        for r in rows
+    ]
+    active_fy = next((d['fiscal_year'] for d in datasets if d['is_active']), None)
+    return {'success': True, 'active_fiscal_year': active_fy, 'data': datasets}
+
+
+@app.get('/api/icd10/search')
+def search_icd10_codes(
+    q: str = Query('', description='ICD-10-CM code or diagnosis description query'),
+    fiscal_year: Optional[str] = Query(None, description='Optional fiscal year (defaults to active)'),
+    billable_only: bool = Query(False, description='Return only billable codes'),
+    limit: int = Query(15, ge=1, le=50),
+):
+    term = str(q or '').strip()
+    if not term:
+        return {'success': True, 'fiscal_year': fiscal_year, 'query': '', 'data': []}
+
+    conn = get_db()
+    target_fy = str(fiscal_year).strip().upper() if fiscal_year else _get_active_icd_fiscal_year(conn)
+    term_upper = term.upper()
+    billable_clause = ' AND c.is_billable = 1' if billable_only else ''
+    results = []
+    seen_codes = set()
+
+    # Tier 1: Exact code match
+    exact_rows = conn.execute(
+        f'''
+        SELECT c.code, c.fiscal_year, c.order_number, c.is_billable, c.code_length,
+               c.short_description, c.long_description, c.chapter_num, c.block_id,
+               c.category, c.parent_code
+        FROM icd10_codes c
+        WHERE c.fiscal_year = ? AND UPPER(c.code) = ?{billable_clause}
+        LIMIT 1
+        ''',
+        (target_fy, term_upper),
+    ).fetchall()
+    for r in exact_rows:
+        item = _serialize_icd_code_row(r)
+        item['match_type'] = 'exact'
+        results.append(item)
+        seen_codes.add(item['code'].upper())
+
+    # Tier 2: Code prefix matches
+    if len(results) < limit:
+        remaining = limit - len(results)
+        prefix_rows = conn.execute(
+            f'''
+            SELECT c.code, c.fiscal_year, c.order_number, c.is_billable, c.code_length,
+                   c.short_description, c.long_description, c.chapter_num, c.block_id,
+                   c.category, c.parent_code
+            FROM icd10_codes c
+            WHERE c.fiscal_year = ? AND c.code LIKE ? COLLATE NOCASE{billable_clause}
+            ORDER BY c.code_length ASC, c.code ASC
+            LIMIT ?
+            ''',
+            (target_fy, f'{term_upper}%', remaining + 5),
+        ).fetchall()
+        for r in prefix_rows:
+            code_u = r['code'].upper()
+            if code_u in seen_codes:
+                continue
+            item = _serialize_icd_code_row(r)
+            item['match_type'] = 'prefix'
+            results.append(item)
+            seen_codes.add(code_u)
+            if len(results) >= limit:
+                break
+
+    # Tier 3: Description matches (FTS5 preferred, indexed LIKE fallback)
+    if len(results) < limit:
+        remaining = limit - len(results)
+        if _has_icd_fts5(conn):
+            fts_query = _build_fts_query(term)
+            if fts_query:
+                try:
+                    fts_rows = conn.execute(
+                        f'''
+                        SELECT c.code, c.fiscal_year, c.order_number, c.is_billable, c.code_length,
+                               c.short_description, c.long_description, c.chapter_num, c.block_id,
+                               c.category, c.parent_code,
+                               bm25(icd10_codes_fts, 10.0, 5.0, 2.0) AS rank
+                        FROM icd10_codes_fts
+                        INNER JOIN icd10_codes c ON c.id = icd10_codes_fts.rowid
+                        WHERE icd10_codes_fts MATCH ?
+                          AND c.fiscal_year = ?{billable_clause}
+                        ORDER BY rank ASC, c.is_billable DESC, c.code ASC
+                        LIMIT ?
+                        ''',
+                        (fts_query, target_fy, remaining + 10),
+                    ).fetchall()
+                    for r in fts_rows:
+                        code_u = r['code'].upper()
+                        if code_u in seen_codes:
+                            continue
+                        item = _serialize_icd_code_row(r)
+                        item.pop('rank', None)
+                        item['match_type'] = 'description'
+                        results.append(item)
+                        seen_codes.add(code_u)
+                        if len(results) >= limit:
+                            break
+                except sqlite3.OperationalError:
+                    pass
+
+        if len(results) < limit:
+            remaining = limit - len(results)
+            like_pat = f'%{term}%'
+            like_rows = conn.execute(
+                f'''
+                SELECT c.code, c.fiscal_year, c.order_number, c.is_billable, c.code_length,
+                       c.short_description, c.long_description, c.chapter_num, c.block_id,
+                       c.category, c.parent_code
+                FROM icd10_codes c
+                WHERE c.fiscal_year = ?
+                  AND (c.short_description LIKE ? OR c.long_description LIKE ?){billable_clause}
+                ORDER BY
+                    CASE WHEN LOWER(c.short_description) LIKE LOWER(?) THEN 0 ELSE 1 END,
+                    c.is_billable DESC,
+                    c.code ASC
+                LIMIT ?
+                ''',
+                (target_fy, like_pat, like_pat, f'{term}%', remaining + 10),
+            ).fetchall()
+            for r in like_rows:
+                code_u = r['code'].upper()
+                if code_u in seen_codes:
+                    continue
+                item = _serialize_icd_code_row(r)
+                item['match_type'] = 'description'
+                results.append(item)
+                seen_codes.add(code_u)
+                if len(results) >= limit:
+                    break
+
+    conn.close()
+    return {
+        'success': True,
+        'fiscal_year': target_fy,
+        'query': term,
+        'count': len(results),
+        'data': results,
+    }
+
+
+@app.get('/api/icd10/codes/{code}')
+def get_icd10_code_detail(
+    code: str,
+    fiscal_year: Optional[str] = Query(None),
+):
+    code_u = str(code or '').strip().upper()
+    conn = get_db()
+    target_fy = str(fiscal_year).strip().upper() if fiscal_year else _get_active_icd_fiscal_year(conn)
+    row = conn.execute(
+        '''
+        SELECT code, fiscal_year, order_number, is_billable, code_length,
+               short_description, long_description, chapter_num, block_id,
+               category, parent_code
+        FROM icd10_codes
+        WHERE fiscal_year = ? AND UPPER(code) = ?
+        LIMIT 1
+        ''',
+        (target_fy, code_u),
+    ).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f'ICD-10-CM code {code_u} not found in {target_fy}')
+
+    data = _serialize_icd_code_row(row)
+    parent = None
+    if data.get('parent_code'):
+        p_row = conn.execute(
+            '''
+            SELECT code, fiscal_year, is_billable, short_description, long_description
+            FROM icd10_codes
+            WHERE fiscal_year = ? AND UPPER(code) = ?
+            LIMIT 1
+            ''',
+            (target_fy, data['parent_code'].upper()),
+        ).fetchone()
+        if p_row:
+            parent = _serialize_icd_code_row(p_row)
+
+    children_rows = conn.execute(
+        '''
+        SELECT code, fiscal_year, is_billable, short_description, long_description
+        FROM icd10_codes
+        WHERE fiscal_year = ? AND UPPER(parent_code) = ?
+        ORDER BY order_number ASC, code ASC
+        LIMIT 200
+        ''',
+        (target_fy, code_u),
+    ).fetchall()
+    conn.close()
+    return {
+        'success': True,
+        'data': {
+            **data,
+            'parent': parent,
+            'children': [_serialize_icd_code_row(r) for r in children_rows],
+        },
+    }
+
+
+@app.get('/api/scans/{scan_id}/icd-codes')
+def get_scan_icd_codes(scan_id: int):
+    conn = get_db()
+    scan = conn.execute('SELECT id, icdCode, findings FROM scans WHERE id = ?', (scan_id,)).fetchone()
+    if not scan:
+        conn.close()
+        raise HTTPException(status_code=404, detail='Scan not found')
+    rows = conn.execute(
+        '''
+        SELECT id, scan_id, code, fiscal_year, short_description, long_description,
+               is_billable, source_type, coding_system, sort_order
+        FROM report_icd_codes
+        WHERE scan_id = ?
+        ORDER BY sort_order ASC, id ASC
+        ''',
+        (scan_id,),
+    ).fetchall()
+    conn.close()
+    data = [
+        {
+            'id': r['id'],
+            'scan_id': r['scan_id'],
+            'code': r['code'],
+            'description': r['short_description'],
+            'short_description': r['short_description'],
+            'long_description': r['long_description'] or r['short_description'],
+            'fiscal_year': r['fiscal_year'],
+            'is_billable': bool(r['is_billable']),
+            'source_type': r['source_type'],
+            'coding_system': r['coding_system'] or 'ICD-10-CM',
+        }
+        for r in rows
+    ]
+    return {'success': True, 'data': data, 'icdCode': scan['icdCode'] or ''}
+
+
+@app.put('/api/scans/{scan_id}/icd-codes')
+def save_scan_icd_codes(scan_id: int, data: dict, request: Request = None):
+    caller_role = _extract_caller_role(request, data)
+    if is_frontdesk_role(caller_role):
+        raise HTTPException(status_code=403, detail='Unauthorized: Front Desk cannot edit clinical ICD codes.')
+
+    entries = data.get('entries')
+    if entries is None:
+        entries = data.get('icdComments', [])
+    if not isinstance(entries, list):
+        raise HTTPException(status_code=400, detail='entries must be a list of ICD items.')
+
+    conn = get_db()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        existing_scan = conn.execute('SELECT * FROM scans WHERE id = ?', (scan_id,)).fetchone()
+        if not existing_scan:
+            conn.rollback()
+            raise HTTPException(status_code=404, detail='Scan not found')
+        linked_report = conn.execute(
+            'SELECT * FROM clinical_reports WHERE scan_id = ? ORDER BY id DESC LIMIT 1',
+            (scan_id,),
+        ).fetchone()
+        if _is_report_finalized(existing_scan) or _is_report_finalized(linked_report):
+            conn.rollback()
+            raise HTTPException(
+                status_code=403,
+                detail='This report has been finalized and is permanently read-only.',
+            )
+        synced = _sync_scan_icd_codes(conn, scan_id, entries, update_findings_json=True)
+        conn.commit()
+        updated_scan = conn.execute('SELECT icdCode FROM scans WHERE id = ?', (scan_id,)).fetchone()
+        return {
+            'success': True,
+            'data': synced,
+            'icdCode': updated_scan['icdCode'] if updated_scan else '',
+        }
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f'Unable to save ICD codes: {exc}')
+    finally:
+        conn.close()
+
+
+# ==============================================================================
+# Versioned WHO ICD-11 MMS Dataset Endpoints (coexists alongside ICD-10-CM)
+# ==============================================================================
+def _get_active_icd11_release_id(conn) -> str:
+    row = conn.execute(
+        'SELECT release_id FROM icd11_datasets WHERE is_active = 1 ORDER BY imported_at DESC LIMIT 1'
+    ).fetchone()
+    if row and row['release_id']:
+        return str(row['release_id']).strip().upper()
+    fallback = conn.execute(
+        'SELECT release_id FROM icd11_datasets ORDER BY release_id DESC LIMIT 1'
+    ).fetchone()
+    return str(fallback['release_id']).strip().upper() if fallback else 'MMS-2026-01'
+
+
+def _has_icd11_fts5(conn) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'icd11_entities_fts'"
+    ).fetchone()
+    return bool(row)
+
+
+def _serialize_icd11_row(row) -> dict:
+    d = dict(row)
+    d['is_leaf'] = bool(d.get('is_leaf'))
+    d['is_residual'] = bool(d.get('is_residual'))
+    d['primary_tabulation'] = None if d.get('primary_tabulation') is None else bool(d.get('primary_tabulation'))
+    d['coding_system'] = 'ICD-11-MMS'
+    return d
+
+
+@app.get('/api/icd11/datasets')
+def list_icd11_datasets():
+    conn = get_db()
+    rows = conn.execute(
+        '''
+        SELECT release_id, linearization, release_version, is_active, record_count,
+               source_filename, imported_at
+        FROM icd11_datasets
+        ORDER BY release_id DESC
+        '''
+    ).fetchall()
+    conn.close()
+    datasets = [
+        {
+            'release_id': r['release_id'],
+            'linearization': r['linearization'],
+            'release_version': r['release_version'],
+            'is_active': bool(r['is_active']),
+            'record_count': r['record_count'],
+            'source_filename': r['source_filename'],
+            'imported_at': r['imported_at'],
+        }
+        for r in rows
+    ]
+    active_rel = next((d['release_id'] for d in datasets if d['is_active']), None)
+    return {'success': True, 'active_release_id': active_rel, 'data': datasets}
+
+
+@app.get('/api/icd11/search')
+def search_icd11_entities(
+    q: str = Query('', description='ICD-11 MMS code or title query'),
+    release_id: Optional[str] = Query(None),
+    categories_only: bool = Query(True),
+    leaf_only: bool = Query(False),
+    limit: int = Query(15, ge=1, le=50),
+):
+    term = str(q or '').strip()
+    if not term:
+        return {'success': True, 'release_id': release_id, 'query': '', 'count': 0, 'data': []}
+
+    conn = get_db()
+    target_rel = str(release_id).strip().upper() if release_id else _get_active_icd11_release_id(conn)
+    term_upper = term.upper()
+    filters = ["e.release_id = ?"]
+    base_params = [target_rel]
+    if categories_only:
+        filters.append("e.class_kind = 'Category'")
+    if leaf_only:
+        filters.append("e.is_leaf = 1")
+    where_base = ' AND '.join(filters)
+
+    select_cols = '''
+        e.release_id, e.foundation_uri, e.linearization_uri, e.code, e.block_id,
+        e.title, e.raw_title, e.class_kind, e.depth_in_kind, e.is_residual,
+        e.chapter_no, e.browser_url, e.is_leaf, e.primary_tabulation,
+        e.grouping1, e.grouping2, e.grouping3, e.grouping4, e.grouping5,
+        e.coding_note, e.parent_foundation_uri
+    '''
+    results = []
+    seen_uris = set()
+
+    # Tier 1: Exact code match
+    exact_rows = conn.execute(
+        f'SELECT {select_cols} FROM icd11_entities e WHERE {where_base} AND UPPER(e.code) = ? LIMIT 1',
+        (*base_params, term_upper),
+    ).fetchall()
+    for r in exact_rows:
+        item = _serialize_icd11_row(r)
+        item['match_type'] = 'exact'
+        results.append(item)
+        seen_uris.add(item['linearization_uri'])
+
+    # Tier 2: Code prefix matches
+    if len(results) < limit:
+        remaining = limit - len(results)
+        prefix_rows = conn.execute(
+            f'''
+            SELECT {select_cols} FROM icd11_entities e
+            WHERE {where_base} AND e.code IS NOT NULL AND e.code LIKE ? COLLATE NOCASE
+            ORDER BY LENGTH(e.code) ASC, e.code ASC
+            LIMIT ?
+            ''',
+            (*base_params, f'{term_upper}%', remaining + 5),
+        ).fetchall()
+        for r in prefix_rows:
+            if r['linearization_uri'] in seen_uris:
+                continue
+            item = _serialize_icd11_row(r)
+            item['match_type'] = 'prefix'
+            results.append(item)
+            seen_uris.add(item['linearization_uri'])
+            if len(results) >= limit:
+                break
+
+    # Tier 3: Title / coding_note search (FTS5 preferred, LIKE fallback)
+    if len(results) < limit:
+        remaining = limit - len(results)
+        if _has_icd11_fts5(conn):
+            fts_q = _build_fts_query(term)
+            if fts_q:
+                try:
+                    fts_rows = conn.execute(
+                        f'''
+                        SELECT {select_cols}, bm25(icd11_entities_fts, 10.0, 5.0, 2.0) AS rank
+                        FROM icd11_entities_fts
+                        INNER JOIN icd11_entities e ON e.id = icd11_entities_fts.rowid
+                        WHERE icd11_entities_fts MATCH ? AND {where_base}
+                        ORDER BY rank ASC, e.is_leaf DESC, COALESCE(e.code, '') ASC
+                        LIMIT ?
+                        ''',
+                        (fts_q, *base_params, remaining + 10),
+                    ).fetchall()
+                    for r in fts_rows:
+                        if r['linearization_uri'] in seen_uris:
+                            continue
+                        item = _serialize_icd11_row(r)
+                        item.pop('rank', None)
+                        item['match_type'] = 'description'
+                        results.append(item)
+                        seen_uris.add(item['linearization_uri'])
+                        if len(results) >= limit:
+                            break
+                except sqlite3.OperationalError:
+                    pass
+
+        if len(results) < limit:
+            remaining = limit - len(results)
+            like_pat = f'%{term}%'
+            like_rows = conn.execute(
+                f'''
+                SELECT {select_cols} FROM icd11_entities e
+                WHERE {where_base} AND (e.title LIKE ? OR e.coding_note LIKE ?)
+                ORDER BY
+                    CASE WHEN LOWER(e.title) LIKE LOWER(?) THEN 0 ELSE 1 END,
+                    e.is_leaf DESC,
+                    COALESCE(e.code, '') ASC
+                LIMIT ?
+                ''',
+                (*base_params, like_pat, like_pat, f'{term}%', remaining + 10),
+            ).fetchall()
+            for r in like_rows:
+                if r['linearization_uri'] in seen_uris:
+                    continue
+                item = _serialize_icd11_row(r)
+                item['match_type'] = 'description'
+                results.append(item)
+                seen_uris.add(item['linearization_uri'])
+                if len(results) >= limit:
+                    break
+
+    conn.close()
+    return {
+        'success': True,
+        'release_id': target_rel,
+        'query': term,
+        'count': len(results),
+        'data': results,
+    }
+
+
+@app.get('/api/icd11/codes/{code}')
+def get_icd11_code_detail(
+    code: str,
+    release_id: Optional[str] = Query(None),
+):
+    code_u = str(code or '').strip().upper()
+    conn = get_db()
+    target_rel = str(release_id).strip().upper() if release_id else _get_active_icd11_release_id(conn)
+    row = conn.execute(
+        '''
+        SELECT release_id, foundation_uri, linearization_uri, code, block_id,
+               title, raw_title, class_kind, depth_in_kind, is_residual,
+               chapter_no, browser_url, is_leaf, primary_tabulation,
+               grouping1, grouping2, grouping3, grouping4, grouping5,
+               coding_note, parent_foundation_uri
+        FROM icd11_entities
+        WHERE release_id = ? AND UPPER(code) = ?
+        LIMIT 1
+        ''',
+        (target_rel, code_u),
+    ).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f'ICD-11 MMS code {code_u} not found in {target_rel}')
+
+    data = _serialize_icd11_row(row)
+    parent = None
+    if data.get('parent_foundation_uri'):
+        p_row = conn.execute(
+            '''
+            SELECT code, block_id, title, class_kind, chapter_no, browser_url
+            FROM icd11_entities
+            WHERE release_id = ? AND foundation_uri = ?
+            LIMIT 1
+            ''',
+            (target_rel, data['parent_foundation_uri']),
+        ).fetchone()
+        if p_row:
+            parent = dict(p_row)
+
+    children = []
+    if data.get('foundation_uri'):
+        c_rows = conn.execute(
+            '''
+            SELECT code, block_id, title, class_kind, is_leaf, is_residual, browser_url
+            FROM icd11_entities
+            WHERE release_id = ? AND parent_foundation_uri = ?
+            ORDER BY COALESCE(code, block_id, title) ASC
+            LIMIT 200
+            ''',
+            (target_rel, data['foundation_uri']),
+        ).fetchall()
+        children = [_serialize_icd11_row(r) for r in c_rows]
+
+    conn.close()
+    return {
+        'success': True,
+        'data': {
+            **data,
+            'parent': parent,
+            'children': children,
+        },
+    }
+
 
 app.mount('/uploads', StaticFiles(directory=UPLOADS_DIR, check_dir=False), name='uploads')
 

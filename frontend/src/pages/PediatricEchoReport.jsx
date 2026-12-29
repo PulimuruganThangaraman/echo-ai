@@ -21,6 +21,7 @@ import ReportConfigModal from '../components/ReportConfigModal'
 import SearchableSelect from '../components/SearchableSelect'
 import ExistingScansModal from '../components/ExistingScansModal'
 import ReferralLetterModal from '../components/ReferralLetterModal'
+import IcdCommentsInput from '../components/IcdCommentsInput'
 import { formatPatientAgeYearsAndMonths } from '../data/locationData'
 
 const mainTabs = [
@@ -910,6 +911,10 @@ function ImpressionPanel({ report, updateReport }) {
           </label>
         </div>
         <textarea className="h-32 w-full resize-y rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-900 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100" value={impression.final_impression} onChange={(event) => updateReport(['impression', 'final_impression'], event.target.value)} />
+        <IcdCommentsInput
+          value={impression.icd_comments}
+          onChange={(entries) => updateReport(['impression', 'icd_comments'], entries)}
+        />
         <TextArea label="Disclaimer comments - (F11 - Show previous disclaimer comments)" value={impression.disclaimer_comments} onChange={(value) => updateReport(['impression', 'disclaimer_comments'], value)} rows={3} />
         <TextArea label="Internal Comments (Will not be printed) - (F11 - Show previous internal comments)" value={impression.internal_comments} onChange={(value) => updateReport(['impression', 'internal_comments'], value)} rows={3} />
       </div>
