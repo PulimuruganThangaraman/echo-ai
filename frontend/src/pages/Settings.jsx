@@ -5,6 +5,7 @@ import { Eye, Plus, Save, Trash2, Upload } from 'lucide-react'
 import { Field, FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
+import AppearanceSettings from './AppearanceSettings'
 
 const tabs = [
   'Company',
@@ -446,7 +447,16 @@ function PatientId({ data, setData }) {
 }
 
 function Preferences({ data, setData }) {
-  const [sub, setSub] = useState('General')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const subParam = searchParams.get('sub')
+  const [sub, setSubState] = useState(subParam || 'General')
+  useEffect(() => {
+    if (subParam) setSubState(subParam)
+  }, [subParam])
+  const setSub = (next) => {
+    setSubState(next)
+    setSearchParams({ tab: 'Preferences', sub: next })
+  }
   const groups = {
     General: [
       f('userWiseReport', 'User-wise report setting', 'checkbox'),
@@ -478,11 +488,7 @@ function Preferences({ data, setData }) {
       f('hisApiKey', 'HIS API key'),
       f('sendCompleted', 'Send completed reports', 'checkbox'),
     ],
-    Appearance: [
-      f('theme', 'Theme', 'select', ['Light', 'Dark', 'System']),
-      f('density', 'Display density', 'select', ['Comfortable', 'Compact']),
-      f('fontScale', 'Font scale', 'select', ['Small', 'Normal', 'Large']),
-    ],
+    Appearance: null,
     'Set default': [
       f('defaultScanType', 'Default scan type', 'select', ['Adult Echo', 'Pediatric Echo', 'Fetal Echo']),
       f('defaultCountry', 'Default country', 'select', ['Australia', 'India', 'USA', 'UK'], true),
@@ -492,9 +498,13 @@ function Preferences({ data, setData }) {
   return (
     <>
       <Tabs items={Object.keys(groups)} value={sub} onChange={setSub} />
-      <Section title={`${sub} preferences`}>
-        <FieldGrid fields={groups[sub]} data={data} setData={setData} />
-      </Section>
+      {sub === 'Appearance' ? (
+        <AppearanceSettings />
+      ) : (
+        <Section title={`${sub} preferences`}>
+          <FieldGrid fields={groups[sub] || groups.General} data={data} setData={setData} />
+        </Section>
+      )}
     </>
   )
 }

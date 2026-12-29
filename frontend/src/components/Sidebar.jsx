@@ -235,7 +235,7 @@ function Sidebar() {
                 type="button"
                 onClick={() => {
                   setProfileMenuOpen(false)
-                  navigate('/settings/appearance')
+                  navigate('/settings?tab=Preferences&sub=Appearance')
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-[#e9f3f0] hover:text-[#1f6b58] transition cursor-pointer"
               >
