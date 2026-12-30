@@ -1,27 +1,29 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Clock } from 'lucide-react'
-import { getISTTodayDateStr } from '../utils/dateTime'
+import { getISTCurrentTimeStr, getISTTodayDateStr } from '../utils/dateTime'
+import {
+  buildTimeSlotGroups,
+  buildTimeSlots,
+  filterAvailableTimeSlots,
+  resolveAppointmentHoursConfig,
+} from '../utils/appointmentHours'
 
-function buildSlots(startHour, endHour, period) {
-  const slots = []
-  for (let h = startHour; h <= endHour; h++) {
-    for (let m = 0; m < 60; m += 15) {
-      const value = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-      const hour12 = h % 12 === 0 ? 12 : h % 12
-      const label = `${String(hour12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`
-      slots.push({ value, label, minutes: h * 60 + m })
-    }
-  }
-  return slots
+const ACTIVE_GROUPS = buildTimeSlotGroups()
+const ACTIVE_SLOTS = buildTimeSlots(resolveAppointmentHoursConfig())
+
+export const AM_SLOTS = ACTIVE_SLOTS.filter((s) => s.hour < 12)
+export const PM_SLOTS = ACTIVE_SLOTS.filter((s) => s.hour >= 12)
+export const ALL_TIME_SLOTS = ACTIVE_SLOTS
+export const TIME_SLOT_GROUPS = ACTIVE_GROUPS
+
+function getCurrentISTMinutes() {
+  const [hStr, mStr] = getISTCurrentTimeStr().split(':')
+  const h = Number(hStr)
+  const m = Number(mStr)
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0
+  return h * 60 + m
 }
-
-export const AM_SLOTS = buildSlots(8, 11, 'AM')
-export const PM_SLOTS = [
-  ...buildSlots(12, 19, 'PM'),
-  { value: '20:00', label: '08:00 PM', minutes: 20 * 60 },
-]
-export const ALL_TIME_SLOTS = [...AM_SLOTS, ...PM_SLOTS]
 
 export function getAvailableTimeSlots({
   selectedDate = '',
@@ -29,31 +31,14 @@ export function getAvailableTimeSlots({
   hidePastSlots = false,
   currentValue = '',
 } = {}) {
-  const bookedSet = new Set(
-    (bookedSlots || [])
-      .map((s) => String(s || '').trim().slice(0, 5))
-      .filter(Boolean)
-  )
-  const normalizedCurrent = String(currentValue || '').trim().slice(0, 5)
-  const todayStr = getISTTodayDateStr()
-  const isToday = Boolean(selectedDate) && String(selectedDate).slice(0, 10) === todayStr
-  const now = new Date()
-  const currentMinutes = now.getHours() * 60 + now.getMinutes()
-
-  const filterList = (list) =>
-    list.filter((slot) => {
-      if (hidePastSlots && isToday && slot.minutes <= currentMinutes) {
-        return false
-      }
-      if (bookedSet.has(slot.value) && slot.value !== normalizedCurrent) {
-        return false
-      }
-      return true
-    })
-
-  const am = filterList(AM_SLOTS)
-  const pm = filterList(PM_SLOTS)
-  return { am, pm, all: [...am, ...pm] }
+  return filterAvailableTimeSlots({
+    selectedDate,
+    bookedSlots,
+    hidePastSlots,
+    currentValue,
+    todayStr: getISTTodayDateStr(),
+    currentMinutes: getCurrentISTMinutes(),
+  })
 }
 
 function formatTime12Hour(hhmm) {
@@ -65,6 +50,14 @@ function formatTime12Hour(hhmm) {
   const period = h >= 12 ? 'PM' : 'AM'
   const hour12 = h % 12 === 0 ? 12 : h % 12
   return `${String(hour12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`
+}
+
+function findGroupKeyForSlot(groups, hhmm) {
+  const normalized = String(hhmm || '').trim().slice(0, 5)
+  if (!normalized || !/^\d{2}:\d{2}$/.test(normalized)) return groups[0]?.key || 'AM'
+  const hour = Number(normalized.split(':')[0])
+  const match = groups.find((group) => group.slots.some((slot) => slot.hour === hour))
+  return match?.key || groups[0]?.key || 'AM'
 }
 
 export default function CustomTimePicker({
@@ -82,49 +75,71 @@ export default function CustomTimePicker({
   name,
   'aria-label': ariaLabel,
 }) {
+  const groups = TIME_SLOT_GROUPS
   const [isOpen, setIsOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState(() => {
-    const hour = value ? Number(String(value).split(':')[0]) : 9
-    return !Number.isNaN(hour) && hour >= 12 ? 'PM' : 'AM'
-  })
+  const [activeTab, setActiveTab] = useState(() => findGroupKeyForSlot(groups, value || '09:00'))
 
   const containerRef = useRef(null)
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
 
-  const disabledSet = useMemo(() => new Set(disabledSlots.map(String)), [disabledSlots])
-  const { am: availableAmSlots, pm: availablePmSlots } = useMemo(
-    () =>
-      getAvailableTimeSlots({
-        selectedDate,
-        bookedSlots,
-        hidePastSlots,
-        currentValue: value,
-      }),
-    [selectedDate, bookedSlots, hidePastSlots, value]
+  const disabledSet = useMemo(() => new Set(disabledSlots.map((s) => String(s || '').trim().slice(0, 5))), [disabledSlots])
+  const bookedSet = useMemo(
+    () => new Set((bookedSlots || []).map((s) => String(s || '').trim().slice(0, 5)).filter(Boolean)),
+    [bookedSlots]
   )
+  const normalizedValue = String(value || '').trim().slice(0, 5)
+
+  const groupViewModels = useMemo(() => {
+    const todayStr = getISTTodayDateStr()
+    const isToday = Boolean(selectedDate) && String(selectedDate).slice(0, 10) === todayStr
+    const currentMinutes = getCurrentISTMinutes()
+
+    return groups.map((group) => {
+      const displaySlots = group.slots
+        .filter((slot) => !(hidePastSlots && isToday && slot.minutes <= currentMinutes))
+        .map((slot) => {
+          const isBooked = bookedSet.has(slot.value) && slot.value !== normalizedValue
+          const isDisabled = disabledSet.has(slot.value)
+          return {
+            ...slot,
+            isBooked,
+            isDisabled,
+            isAvailable: !isBooked && !isDisabled,
+          }
+        })
+      const availableCount = displaySlots.filter((s) => s.isAvailable).length
+      const bookedCount = displaySlots.filter((s) => s.isBooked).length
+      return {
+        ...group,
+        displaySlots,
+        availableCount,
+        bookedCount,
+      }
+    })
+  }, [groups, selectedDate, hidePastSlots, bookedSet, disabledSet, normalizedValue])
 
   useEffect(() => {
     if (!isOpen) return
-    const hour = value ? Number(String(value).split(':')[0]) : 9
-    const preferred = !Number.isNaN(hour) && hour >= 12 ? 'PM' : 'AM'
-    if (hidePastSlots || bookedSlots.length > 0) {
-      if (preferred === 'AM' && availableAmSlots.length === 0 && availablePmSlots.length > 0) {
-        setActiveTab('PM')
-        return
-      }
-      if (preferred === 'PM' && availablePmSlots.length === 0 && availableAmSlots.length > 0) {
-        setActiveTab('AM')
-        return
-      }
+    const preferredKey = findGroupKeyForSlot(groups, value || getISTCurrentTimeStr())
+    const preferredGroup = groupViewModels.find((g) => g.key === preferredKey)
+    if (preferredGroup && preferredGroup.availableCount > 0) {
+      setActiveTab(preferredKey)
+      return
     }
-    setActiveTab(preferred)
-  }, [isOpen, value, hidePastSlots, bookedSlots.length, availableAmSlots.length, availablePmSlots.length])
+    const firstWithAvailable = groupViewModels.find((g) => g.availableCount > 0)
+    if (firstWithAvailable) {
+      setActiveTab(firstWithAvailable.key)
+      return
+    }
+    const firstWithAny = groupViewModels.find((g) => g.displaySlots.length > 0)
+    setActiveTab(firstWithAny?.key || preferredKey)
+  }, [isOpen, value, groups, groupViewModels])
 
   const [menuStyle, setMenuStyle] = useState({
     top: 0,
     left: 0,
-    width: 360,
+    width: 392,
     maxHeight: 380,
   })
 
@@ -138,11 +153,12 @@ export default function CustomTimePicker({
       const vh = window.innerHeight
       const margin = 12
       const gap = 6
-      const width = Math.max(360, Math.min(400, Math.max(rect.width, 360)))
+      const desiredWidth = groups.length > 2 ? 416 : 380
+      const width = Math.min(vw - margin * 2, Math.max(desiredWidth, Math.min(rect.width, 440)))
       const left = Math.max(margin, Math.min(rect.left, vw - width - margin))
       const spaceBelow = Math.max(0, vh - rect.bottom - gap - margin)
       const spaceAbove = Math.max(0, rect.top - gap - margin)
-      const preferredHeight = 320
+      const preferredHeight = 360
       const openUpward = spaceBelow < preferredHeight && spaceAbove > spaceBelow
       if (openUpward) {
         setMenuStyle({
@@ -150,7 +166,7 @@ export default function CustomTimePicker({
           top: undefined,
           left: Math.round(left),
           width: Math.round(width),
-          maxHeight: Math.round(Math.min(420, spaceAbove)),
+          maxHeight: Math.round(Math.min(440, spaceAbove)),
         })
       } else {
         setMenuStyle({
@@ -158,7 +174,7 @@ export default function CustomTimePicker({
           bottom: undefined,
           left: Math.round(left),
           width: Math.round(width),
-          maxHeight: Math.round(Math.min(420, spaceBelow)),
+          maxHeight: Math.round(Math.min(440, spaceBelow)),
         })
       }
     }
@@ -169,7 +185,7 @@ export default function CustomTimePicker({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [isOpen])
+  }, [isOpen, groups.length])
 
   useEffect(() => {
     if (!isOpen) return
@@ -193,20 +209,20 @@ export default function CustomTimePicker({
     }
   }, [isOpen])
 
-  const handleSelectSlot = (slotVal) => {
-    if (disabledSet.has(slotVal)) return
+  const handleSelectSlot = (slot) => {
+    if (!slot.isAvailable) return
     setIsOpen(false)
     if (onChange) {
-      onChange({ target: { value: slotVal, name, id } })
+      onChange({ target: { value: slot.value, name, id } })
     }
     triggerRef.current?.focus()
   }
 
   const displayText = formatTime12Hour(value)
   const hasErrorBorder = Boolean(error) || /\bborder-red-/.test(className)
-  const visibleSlots = activeTab === 'AM' ? availableAmSlots : availablePmSlots
-  const amCount = availableAmSlots.length
-  const pmCount = availablePmSlots.length
+  const activeGroup = groupViewModels.find((g) => g.key === activeTab) || groupViewModels[0]
+  const totalAvailableCount = groupViewModels.reduce((sum, g) => sum + g.availableCount, 0)
+  const tabGridCols = groups.length === 4 ? 'grid-cols-4' : 'grid-cols-2'
 
   return (
     <div ref={containerRef} className="relative w-full">
@@ -256,78 +272,89 @@ export default function CustomTimePicker({
               maxHeight: `${menuStyle.maxHeight}px`,
               zIndex: 9999,
             }}
-            className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 shadow-[0_12px_32px_rgba(15,23,42,0.14)] select-none"
+            className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 shadow-[0_12px_32px_rgba(15,23,42,0.14)] select-none"
           >
-            {/* AM / PM Segmented Tabs */}
-            <div className="mb-3 grid shrink-0 grid-cols-2 gap-1.5 rounded-lg bg-slate-100/90 p-1">
-              <button
-                type="button"
-                disabled={amCount === 0 && (hidePastSlots || bookedSlots.length > 0)}
-                onClick={() => setActiveTab('AM')}
-                className={`flex flex-col items-center justify-center rounded-md px-2.5 py-2 text-xs transition ${
-                  amCount === 0 && (hidePastSlots || bookedSlots.length > 0)
-                    ? 'text-slate-300 cursor-not-allowed'
-                    : activeTab === 'AM'
-                      ? 'bg-white text-[#0b7a53] font-bold shadow-xs cursor-pointer'
-                      : 'text-slate-600 hover:text-slate-900 font-semibold cursor-pointer'
-                }`}
-              >
-                <span>Morning (08:00 – 11:45 AM)</span>
-                <span className={`mt-0.5 text-[10px] font-medium ${activeTab === 'AM' ? 'text-[#0b7a53]/80' : 'text-slate-400'}`}>
-                  {amCount} {amCount === 1 ? 'slot' : 'slots'}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={pmCount === 0 && (hidePastSlots || bookedSlots.length > 0)}
-                onClick={() => setActiveTab('PM')}
-                className={`flex flex-col items-center justify-center rounded-md px-2.5 py-2 text-xs transition ${
-                  pmCount === 0 && (hidePastSlots || bookedSlots.length > 0)
-                    ? 'text-slate-300 cursor-not-allowed'
-                    : activeTab === 'PM'
-                      ? 'bg-white text-[#0b7a53] font-bold shadow-xs cursor-pointer'
-                      : 'text-slate-600 hover:text-slate-900 font-semibold cursor-pointer'
-                }`}
-              >
-                <span>Afternoon / Evening (12:00 – 08:00 PM)</span>
-                <span className={`mt-0.5 text-[10px] font-medium ${activeTab === 'PM' ? 'text-[#0b7a53]/80' : 'text-slate-400'}`}>
-                  {pmCount} {pmCount === 1 ? 'slot' : 'slots'}
-                </span>
-              </button>
+            {/* Period Segmented Tabs */}
+            <div className={`mb-2 grid shrink-0 ${tabGridCols} gap-1 rounded-lg bg-slate-100/90 p-1`}>
+              {groupViewModels.map((group) => {
+                const isActive = group.key === activeGroup?.key
+                const isTabEmpty = group.availableCount === 0 && group.bookedCount === 0 && (hidePastSlots || bookedSlots.length > 0)
+                return (
+                  <button
+                    key={group.key}
+                    type="button"
+                    disabled={isTabEmpty}
+                    onClick={() => setActiveTab(group.key)}
+                    title={`${group.label} (${group.rangeLabel})`}
+                    className={`flex flex-col items-center justify-center rounded-md px-1.5 py-1.5 text-[11px] transition ${
+                      isTabEmpty
+                        ? 'text-slate-300 cursor-not-allowed'
+                        : isActive
+                          ? 'bg-white text-[#0b7a53] font-bold shadow-xs cursor-pointer'
+                          : 'text-slate-600 hover:text-slate-900 font-semibold cursor-pointer'
+                    }`}
+                  >
+                    <span className="truncate max-w-full">
+                      {groups.length > 2 ? group.label : `${group.label} (${group.rangeLabel})`}
+                    </span>
+                    <span className={`mt-0.5 text-[10px] font-medium ${isActive ? 'text-[#0b7a53]/80' : 'text-slate-400'}`}>
+                      {group.availableCount} {group.availableCount === 1 ? 'slot' : 'slots'}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
+            {/* Active range & compact summary */}
+            {activeGroup && (
+              <div className="mb-2 flex shrink-0 items-center justify-between px-0.5 text-[10px] text-slate-500">
+                <span className="font-medium text-slate-600">{activeGroup.rangeLabel}</span>
+                <span>
+                  {totalAvailableCount} available
+                  {activeGroup.bookedCount > 0 ? ` · ${activeGroup.bookedCount} booked` : ''}
+                </span>
+              </div>
+            )}
+
             {/* 4-column 15-minute slot grid */}
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {visibleSlots.length === 0 ? (
+            <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+              {!activeGroup || activeGroup.displaySlots.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3 py-8 text-center">
                   <Clock className="mb-1.5 h-5 w-5 text-slate-400" />
                   <p className="text-xs font-semibold text-slate-600">
                     No available slots
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-400">
-                    All {activeTab === 'AM' ? 'morning' : 'afternoon'} slots are booked or have passed.
+                    All {activeGroup?.emptyLabel || 'period'} slots are booked or have passed.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-4 gap-2">
-                  {visibleSlots.map((slot) => {
-                    const isSelected = String(value).slice(0, 5) === slot.value
-                    const isSlotDisabled = disabledSet.has(slot.value)
+                <div className="grid grid-cols-4 gap-1.5">
+                  {activeGroup.displaySlots.map((slot) => {
+                    const isSelected = normalizedValue === slot.value
                     return (
                       <button
                         key={slot.value}
                         type="button"
-                        disabled={isSlotDisabled}
-                        onClick={() => handleSelectSlot(slot.value)}
-                        className={`rounded-lg border px-2 py-2.5 text-[11px] transition whitespace-nowrap ${
-                          isSlotDisabled
-                            ? 'border-slate-200/70 bg-slate-100 text-slate-300 cursor-not-allowed opacity-65'
-                            : isSelected
-                              ? 'border-[#0b7a53] bg-[#0b7a53] text-white font-semibold shadow-sm cursor-pointer'
-                              : 'border-slate-200 bg-white text-slate-700 hover:border-[#0b7a53] hover:bg-[#e9f3f0]/70 hover:text-[#0b7a53] font-medium cursor-pointer'
+                        disabled={!slot.isAvailable}
+                        onClick={() => handleSelectSlot(slot)}
+                        title={slot.isBooked ? `${slot.label} — Already booked` : slot.isDisabled ? `${slot.label} — Unavailable` : slot.label}
+                        className={`rounded-lg border px-1.5 py-2 text-[11px] leading-tight transition whitespace-nowrap ${
+                          slot.isBooked
+                            ? 'border-rose-200 bg-rose-50/70 text-rose-400 cursor-not-allowed'
+                            : slot.isDisabled
+                              ? 'border-slate-200/70 bg-slate-100 text-slate-300 cursor-not-allowed opacity-65'
+                              : isSelected
+                                ? 'border-[#0b7a53] bg-[#0b7a53] text-white font-semibold shadow-sm cursor-pointer'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-[#0b7a53] hover:bg-[#e9f3f0]/70 hover:text-[#0b7a53] font-medium cursor-pointer'
                         }`}
                       >
-                        {slot.label}
+                        <span className={`block ${slot.isBooked ? 'line-through' : ''}`}>{slot.label}</span>
+                        {slot.isBooked && (
+                          <span className="block text-[9px] font-semibold uppercase tracking-wide text-rose-500">
+                            Booked
+                          </span>
+                        )}
                       </button>
                     )
                   })}

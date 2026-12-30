@@ -23,7 +23,9 @@ import {
 } from 'lucide-react'
 import { scanService } from '../api/scanService'
 import { patientService } from '../api/patientService'
+import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
+import { buildConsultationReportRows } from '../utils/reportsList'
 import { formatPatientAge } from '../data/locationData'
 import { formatISTDate, formatISTTime, parseTimestamp } from '../utils/dateTime'
 import { resolvePatientDisplayId } from '../utils/patientId'
@@ -181,8 +183,10 @@ export default function Dashboard() {
       scanService.getDashboardStats(),
       scanService.getScans(),
       patientService.getPatients(),
+      patientService.getAllVisits({ registered_only: true }).catch(() => ({ data: [] })),
+      workspaceService.getReports({ registered_only: true }).catch(() => ({ data: [] })),
     ])
-      .then(([statsResult, scansResult, patientsResult]) => {
+      .then(([statsResult, scansResult, patientsResult, visitsResult, reportsResult]) => {
         if (statsResult.success && statsResult.data) {
           setStats((prev) => ({
             ...prev,
@@ -208,46 +212,94 @@ export default function Dashboard() {
             }
           }
         })
-        const scans = Array.from(uniqueScansById.values())
-          .sort((left, right) => {
-            const rightDate = new Date(right.scan_date || right.created_at || 0).getTime()
-            const leftDate = new Date(left.scan_date || left.created_at || 0).getTime()
-            return (rightDate - leftDate) || (right.id - left.id)
-          })
-          .map((scan) => {
-            const patient = findPatientForScan(scan, patientLookup)
-            const { dateTime, timeStr, rawDate } = formatScanDate(scan.scan_date || scan.created_at)
-            const patientName = formatPatientName(patient)
-            const initials = [patient?.first_name, patient?.last_name]
-              .filter(Boolean)
-              .map((part) => part.charAt(0).toUpperCase())
-              .join('')
-              .slice(0, 2) || 'AB'
+        const echoRows = Array.from(uniqueScansById.values()).map((scan) => {
+          const patient = findPatientForScan(scan, patientLookup)
+          const { dateTime, timeStr, rawDate } = formatScanDate(scan.scan_date || scan.created_at)
+          const patientName = formatPatientName(patient)
+          const initials = [patient?.first_name, patient?.last_name]
+            .filter(Boolean)
+            .map((part) => part.charAt(0).toUpperCase())
+            .join('')
+            .slice(0, 2) || 'AB'
 
-            return {
-              id: scan.id,
-              patientId: patient?.id || scan.patient_id || scan.patient_display_id,
-              visitId: scan.visit_id,
-              patientName,
-              patientCode: resolvePatientDisplayId(patient, scan),
-              demographics: formatDemographics(patient),
-              initials,
-              scanType: scan.scan_type || 'Echo',
-              scanRoute: scanRoutes[scan.scan_type] || '/echo-studies',
-              dateTime,
-              timeStr,
-              rawDate,
-              aiSummary: scan.conclusion || scan.findings || 'No findings recorded.',
-              importance: getClinicalImportance(scan),
-              priority: scan.priority,
-              priority_set_by: scan.priority_set_by,
-              abnormal: scan.abnormal,
-              status: scan.status,
-              completed_at: scan.completed_at || '',
-            }
-          })
+          return {
+            id: scan.id,
+            isConsultation: false,
+            patientId: patient?.id || scan.patient_id || scan.patient_display_id,
+            visitId: scan.visit_id,
+            patientName,
+            patientCode: resolvePatientDisplayId(patient, scan),
+            demographics: formatDemographics(patient),
+            initials,
+            scanType: scan.scan_type || 'Echo',
+            scanRoute: scanRoutes[scan.scan_type] || '/echo-studies',
+            dateTime,
+            timeStr,
+            rawDate,
+            aiSummary: scan.conclusion || scan.findings || 'No findings recorded.',
+            importance: getClinicalImportance(scan),
+            priority: scan.priority,
+            priority_set_by: scan.priority_set_by,
+            abnormal: scan.abnormal,
+            status: scan.status,
+            completed_at: scan.completed_at || '',
+          }
+        })
 
-        setRecentScans(scans)
+        const visits = asList(visitsResult)
+        const clinicalReports = asList(reportsResult)
+        const consultRows = buildConsultationReportRows({ visits, clinicalReports }).map((row) => {
+          const patient = findPatientForScan(row, patientLookup)
+          const { dateTime, timeStr, rawDate } = formatScanDate(row.visit_date || row.created_at)
+          const patientName = formatPatientName(patient)
+          const initials = [patient?.first_name, patient?.last_name]
+            .filter(Boolean)
+            .map((part) => part.charAt(0).toUpperCase())
+            .join('')
+            .slice(0, 2) || 'AB'
+
+          return {
+            id: row.id,
+            isConsultation: true,
+            patientId: patient?.id || row.patient_id,
+            visitId: row.visit_id,
+            patientName,
+            patientCode: resolvePatientDisplayId(patient, row),
+            demographics: formatDemographics(patient),
+            initials,
+            scanType: 'Doctor Consultation',
+            scanRoute: '/consultation-report',
+            dateTime,
+            timeStr,
+            rawDate,
+            aiSummary: row.hasSavedContent
+              ? row.impression
+              : row.consultant_doctor
+                ? `Consultant: ${row.consultant_doctor}`
+                : 'No consultation details saved.',
+            hasSavedContent: row.hasSavedContent,
+            isPrintable: row.isPrintable,
+            importance: '—',
+            priority: 'normal',
+            priority_set_by: '',
+            abnormal: false,
+            status: row.status || 'Consultation Not Started',
+            completed_at: '',
+          }
+        })
+
+        const combined = [...echoRows, ...consultRows].sort((left, right) => {
+          const rightDate = right.rawDate ? right.rawDate.getTime() : 0
+          const leftDate = left.rawDate ? left.rawDate.getTime() : 0
+          if (rightDate !== leftDate) return rightDate - leftDate
+          // Keep Echo Scan directly above Doctor Consultation for the same visit
+          if (String(left.visitId || '') === String(right.visitId || '')) {
+            return (left.isConsultation ? 1 : 0) - (right.isConsultation ? 1 : 0)
+          }
+          return (Number(right.id) || 0) - (Number(left.id) || 0)
+        })
+
+        setRecentScans(combined)
       })
       .catch(() => setRecentScans([]))
       .finally(() => setIsLoadingScans(false))
@@ -281,6 +333,7 @@ export default function Dashboard() {
   }, [])
 
   const canChangePriority = (scan) => {
+    if (scan?.isConsultation) return false
     if (currentUser?.isFrontDesk) return scan.priority_set_by !== 'doctor'
     return true
   }
@@ -331,19 +384,26 @@ export default function Dashboard() {
     )
 
     try {
-      const res = await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
-      const updatedCompletedAt = res?.data?.completed_at || (targetStatus === 'Scan completed' ? new Date().toISOString() : scan.completed_at)
-      if (updatedCompletedAt) {
-        setRecentScans((list) =>
-          list.map((s) => (String(s.id) === String(scan.id) ? { ...s, completed_at: updatedCompletedAt } : s))
-        )
+      if (scan.isConsultation && scan.visitId) {
+        await patientService.updateVisit(scan.patientId, scan.visitId, {
+          appointment_status: targetStatus,
+        })
+        showStatusToast('success', `Consultation marked as ${targetStatus}.`)
+      } else {
+        const res = await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
+        const updatedCompletedAt = res?.data?.completed_at || (targetStatus === 'Scan completed' ? new Date().toISOString() : scan.completed_at)
+        if (updatedCompletedAt) {
+          setRecentScans((list) =>
+            list.map((s) => (String(s.id) === String(scan.id) ? { ...s, completed_at: updatedCompletedAt } : s))
+          )
+        }
+        showStatusToast('success', `Scan marked as ${targetStatus}.`)
       }
-      showStatusToast('success', `Scan marked as ${targetStatus}.`)
     } catch (err) {
       setRecentScans((list) =>
         list.map((s) => (String(s.id) === String(scan.id) ? { ...s, status: previousStatus } : s))
       )
-      showStatusToast('error', formatApiError(err, 'Could not update scan status. Please try again.'))
+      showStatusToast('error', formatApiError(err, scan.isConsultation ? 'Could not update consultation status. Please try again.' : 'Could not update scan status. Please try again.'))
     } finally {
       statusUpdatingRef.current = null
       setStatusUpdating(null)
@@ -609,6 +669,7 @@ export default function Dashboard() {
               <option value="Adult Echo">Adult Echo</option>
               <option value="Fetal Echo">Fetal Echo</option>
               <option value="Pediatric Echo">Pediatric Echo</option>
+              <option value="Doctor Consultation">Doctor Consultation</option>
             </CustomSelect>
 
             {/* Datewise Filter Button */}
@@ -743,7 +804,9 @@ export default function Dashboard() {
                 const { value: priority, byAi } = getScanPriority(scan)
                 const isUrgent = priority === 'urgent'
                 const editable = canChangePriority(scan)
-                const lockedTitle = 'Priority set by doctor; front desk cannot change it'
+                const lockedTitle = scan.isConsultation
+                  ? 'Doctor consultation — no scan priority'
+                  : 'Priority set by doctor; front desk cannot change it'
                 const scanStatus = getNormalizedScanStatus(scan)
                 const statusMeta = getScanStatusMeta(scanStatus)
                 const StatusIcon = statusMeta.icon
@@ -810,7 +873,9 @@ export default function Dashboard() {
                   <td className="py-3.5 px-4">
                     <span
                       className={`inline-flex items-center text-[11px] font-bold ${
-                        scan.scanType === 'Adult Echo'
+                        scan.isConsultation
+                          ? 'rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-700 border border-emerald-200/70'
+                          : scan.scanType === 'Adult Echo'
                           ? 'text-purple-700'
                           : scan.scanType === 'Fetal Echo'
                           ? 'text-pink-700'
@@ -939,6 +1004,12 @@ export default function Dashboard() {
                             navigate('/reports')
                             return
                           }
+                          if (scan.isConsultation) {
+                            navigate(
+                              `/consultation-report?patient=${encodeURIComponent(String(scan.patientId || ''))}&visit=${encodeURIComponent(String(scan.visitId || ''))}`
+                            )
+                            return
+                          }
                           const normalized = getNormalizedScanStatus(scan)
                           const query = new URLSearchParams({
                             patient: String(scan.patientId || ''),
@@ -966,7 +1037,7 @@ export default function Dashboard() {
                         title={
                           currentUser?.isFrontDesk
                             ? (COMPLETED_STAGE_STATUSES.has(scanStatus) ? 'Open Reports Page' : 'Report available after scan is completed')
-                            : 'Open Echo Report'
+                            : (scan.isConsultation ? 'Open Consultation Report' : 'Open Echo Report')
                         }
                       >
                         <FileText className={`h-3.5 w-3.5 shrink-0 ${currentUser?.isFrontDesk && !COMPLETED_STAGE_STATUSES.has(scanStatus) ? 'text-slate-400' : 'text-[#1f6b58]'}`} />

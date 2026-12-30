@@ -4,9 +4,11 @@ import {
   ArrowLeft,
   CheckCircle2,
   FileText,
+  Lock,
   Printer,
   Save,
   Stethoscope,
+  X,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { workspaceService } from '../api/workspaceService'
@@ -39,6 +41,9 @@ export default function ConsultationReport() {
   const [existingReportId, setExistingReportId] = useState(null)
   const [form, setForm] = useState(EMPTY_REPORT)
   const [isFinalized, setIsFinalized] = useState(false)
+  const [finalizeModalOpen, setFinalizeModalOpen] = useState(false)
+  const [isFinalizing, setIsFinalizing] = useState(false)
+  const [finalizeError, setFinalizeError] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState(null)
@@ -81,13 +86,23 @@ export default function ConsultationReport() {
       setPatientVisitNumber(matchedIdx >= 0 ? matchedIdx + 1 : 1)
 
       const reports = Array.isArray(reportsRes?.data) ? reportsRes.data : []
+      const parseFindingsObj = (r) => {
+        if (typeof r?.findings === 'string' && r.findings.trim().startsWith('{')) {
+          try {
+            return JSON.parse(r.findings) || {}
+          } catch {}
+        }
+        return {}
+      }
       const matchedReport = reports.find((r) => {
         const typeMatch = String(r.scan_type || '').toLowerCase().includes('consultation')
         if (!typeMatch) return false
-        if (visitId && r.visit_id !== null && r.visit_id !== undefined) {
-          return String(r.visit_id) === String(visitId)
+        const parsedR = parseFindingsObj(r)
+        const reportVisitId = r.visit_id ?? parsedR.visitId ?? null
+        if (visitId && reportVisitId !== null && reportVisitId !== undefined && reportVisitId !== '') {
+          return String(reportVisitId) === String(visitId)
         }
-        return true
+        return !visitId
       })
       if (matchedReport) {
         setExistingReportId(matchedReport.id)
@@ -142,22 +157,36 @@ export default function ConsultationReport() {
     setForm((prev) => ({ ...prev, [key]: value }))
   }
 
+  const hasAnyContent = Object.values(form).some((v) => String(v || '').trim().length > 0)
+
   const handleSave = async (finalize = false) => {
-    if (saving || isFinalized) return
+    if (saving || isFinalized) return false
+    if (finalize && !hasAnyContent) {
+      const msg = 'Please enter consultation details before finalizing the consultation report.'
+      setFinalizeError(msg)
+      showToast('error', msg)
+      return false
+    }
     setSaving(true)
+    if (finalize) setIsFinalizing(true)
+    setFinalizeError('')
     try {
       const status = finalize ? 'Report finalized' : 'Report in progress'
       const payload = {
         patient_id: Number(patientId) || patientId,
         visit_id: visitId ? Number(visitId) || visitId : null,
         scan_type: 'Doctor Consultation',
+        report_title: 'Doctor Consultation Report',
         status,
         diagnosis: form.diagnosis || '',
+        conclusion: form.diagnosis || '',
         is_finalized: finalize ? 1 : 0,
         findings: JSON.stringify({
           ...form,
+          visitId: visitId ? Number(visitId) || visitId : null,
           isFinalized: finalize,
-          consultantDoctor: currentUser?.name || '',
+          finalized: finalize,
+          consultantDoctor: currentUser?.name || visit?.consultant_doctor || '',
           updatedAt: new Date().toISOString(),
         }),
       }
@@ -172,14 +201,26 @@ export default function ConsultationReport() {
           .updateVisit(patientId, visitId, { appointment_status: 'Report finalized' })
           .catch(() => {})
       }
-      if (finalize) setIsFinalized(true)
+      if (finalize) {
+        setIsFinalized(true)
+        setFinalizeModalOpen(false)
+      }
       window.dispatchEvent(new Event('echoai_scans_updated'))
       window.dispatchEvent(new Event('echoai_visits_updated'))
+      window.dispatchEvent(new Event('echoai_reports_updated'))
       showToast('success', finalize ? 'Consultation report finalized.' : 'Consultation report saved.')
+      if (finalize) {
+        window.setTimeout(() => navigate('/reports'), 600)
+      }
+      return true
     } catch (err) {
-      showToast('error', err?.response?.data?.detail || 'Could not save consultation report.')
+      const msg = err?.response?.data?.detail || 'Could not save consultation report.'
+      if (finalize) setFinalizeError(msg)
+      showToast('error', msg)
+      return false
     } finally {
       setSaving(false)
+      if (finalize) setIsFinalizing(false)
     }
   }
 
@@ -232,8 +273,19 @@ export default function ConsultationReport() {
           )}
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            disabled={!isFinalized || !hasAnyContent}
+            onClick={() => {
+              if (!isFinalized || !hasAnyContent) return
+              window.print()
+            }}
+            title={
+              !hasAnyContent
+                ? 'Save consultation details before printing'
+                : !isFinalized
+                  ? 'Finalize consultation report before printing'
+                  : 'Print finalized consultation report'
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>Print</span>
@@ -247,13 +299,23 @@ export default function ConsultationReport() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-white px-3.5 py-2 text-xs font-semibold text-[#0b7a53] hover:bg-[#e9f3f0] transition cursor-pointer disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>{saving ? 'Saving…' : 'Save Draft'}</span>
+                <span>{saving && !isFinalizing ? 'Saving…' : 'Save Draft'}</span>
               </button>
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => handleSave(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-4 py-2 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                onClick={() => {
+                  if (!hasAnyContent) {
+                    const msg = 'Please enter at least one consultation detail (e.g. Chief Complaints, Clinical Findings, or Diagnosis) before finalizing.'
+                    setFinalizeError(msg)
+                    showToast('error', msg)
+                    return
+                  }
+                  setFinalizeError('')
+                  setFinalizeModalOpen(true)
+                }}
+                title="Finalize consultation report"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-4 py-2 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Finalize Report</span>
@@ -449,6 +511,63 @@ export default function ConsultationReport() {
           </div>
         </div>
       </div>
+
+      {finalizeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="finalize-consultation-report-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                  <Lock className="h-5 w-5" />
+                </div>
+                <h3 id="finalize-consultation-report-title" className="text-base font-bold text-slate-900">
+                  Finalize Consultation Report
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isFinalizing}
+                onClick={() => setFinalizeModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">
+              Are you sure you want to finalize this consultation report? Once finalized, this report will become permanently read-only. You will no longer be able to edit any consultation details.
+            </p>
+            {finalizeError && (
+              <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {finalizeError}
+              </div>
+            )}
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isFinalizing}
+                onClick={() => setFinalizeModalOpen(false)}
+                className="secondary-button"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isFinalizing}
+                onClick={() => handleSave(true)}
+                className="primary-button disabled:opacity-50"
+              >
+                {isFinalizing ? 'Finalizing…' : 'Confirm Finalization'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

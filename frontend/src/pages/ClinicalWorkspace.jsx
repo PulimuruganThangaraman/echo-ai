@@ -7,6 +7,7 @@ import CustomSelect from '../components/CustomSelect'
 import FetalEchoTemplateReport from '../components/FetalEchoTemplateReport'
 import ReportImagesTab from '../components/ReportImagesTab'
 import IcdCommentsInput from '../components/IcdCommentsInput'
+import ConsultationReportSection from '../components/ConsultationReportSection'
 import { normalizeIcdEntries } from '../data/icd10Codes'
 import {
   ADDITIONAL_FETAL_ZSCORE_EQUATIONS,
@@ -273,6 +274,8 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
   const [savedTick, setSavedTick] = useState(0)
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false)
   const [isFinalizing, setIsFinalizing] = useState(false)
+  const [consultationOpen, setConsultationOpen] = useState(false)
+  const consultationSectionRef = useRef(null)
   const [currentUser, setCurrentUser] = useState(() => getCurrentUser())
   const [zScoreRefs, setZScoreRefs] = useState({})
   const [facilitySettings, setFacilitySettings] = useState(null)
@@ -1006,6 +1009,15 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
       const ok = await save({ finalize: true })
       if (ok) {
         setFinalizeModalOpen(false)
+        const activeVisit = visits.find((v) => String(v.id) === String(visitId))
+        const vType = `${activeVisit?.appointment_type || ''} ${activeVisit?.scan_type || ''} ${activeVisit?.visit_type || ''}`.toLowerCase()
+        const hasConsultation = vType.includes('consultation') || vType.includes('both')
+        if (hasConsultation && patientId && visitId) {
+          navigate(
+            `/consultation-report?patient=${encodeURIComponent(String(patientId))}&visit=${encodeURIComponent(String(visitId))}`
+          )
+          return
+        }
         setActiveTab('Preview')
       }
     } finally {
@@ -1202,7 +1214,7 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               Finalized / Read-only
             </span>
           )}
-          {isFinalized && (() => {
+          {(() => {
             const activeVisit = visits.find((v) => String(v.id) === String(visitId))
             const vType = `${activeVisit?.appointment_type || ''} ${activeVisit?.scan_type || ''} ${activeVisit?.visit_type || ''}`.toLowerCase()
             const hasConsultation = vType.includes('consultation') || vType.includes('both')
@@ -1210,15 +1222,22 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
             return (
               <button
                 type="button"
-                onClick={() =>
-                  navigate(
-                    `/consultation-report?patient=${encodeURIComponent(String(patientId || ''))}&visit=${encodeURIComponent(String(visitId || ''))}`
-                  )
-                }
+                aria-expanded={consultationOpen}
+                onClick={() => {
+                  setConsultationOpen((prev) => {
+                    const next = !prev
+                    if (next) {
+                      window.requestAnimationFrame(() => {
+                        consultationSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                      })
+                    }
+                    return next
+                  })
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
               >
                 <FileText className="h-3.5 w-3.5" />
-                <span>Open Consultation Report →</span>
+                <span>{consultationOpen ? 'Hide Consultation Report' : 'Open Consultation Report'}</span>
               </button>
             )
           })()}
@@ -1737,6 +1756,25 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
         </div>
       )}
 
+      {(() => {
+        const activeVisit = visits.find((v) => String(v.id) === String(visitId))
+        const vType = `${activeVisit?.appointment_type || ''} ${activeVisit?.scan_type || ''} ${activeVisit?.visit_type || ''}`.toLowerCase()
+        const hasConsultation = vType.includes('consultation') || vType.includes('both')
+        if (!hasConsultation || !patientId || !visitId) return null
+        return (
+          <ConsultationReportSection
+            sectionRef={consultationSectionRef}
+            patientId={patientId}
+            visitId={visitId}
+            consultantDoctor={activeVisit?.consultant_doctor || ''}
+            currentUser={currentUser}
+            isDoctor={isDoctor}
+            isOpen={consultationOpen}
+            onToggle={() => setConsultationOpen((prev) => !prev)}
+          />
+        )
+      })()}
+
       {finalizeModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-labelledby="finalize-report-title">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
@@ -1767,22 +1805,14 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
                 {saveError}
               </div>
             )}
-            <div className="mt-5 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                disabled={isFinalizing}
-                onClick={() => setFinalizeModalOpen(false)}
-                className="secondary-button"
-              >
-                Cancel
-              </button>
+            <div className="mt-5 flex items-center justify-center">
               <button
                 type="button"
                 disabled={isFinalizing}
                 onClick={handleConfirmFinalization}
-                className="primary-button disabled:opacity-50"
+                className="primary-button w-full justify-center text-center disabled:opacity-50"
               >
-                {isFinalizing ? 'Finalizing…' : 'Confirm Finalization'}
+                {isFinalizing ? 'Finalizing…' : 'Confirm Finalization & Go to Consultation Report'}
               </button>
             </div>
           </div>

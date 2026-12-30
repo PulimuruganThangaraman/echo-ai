@@ -256,15 +256,11 @@ export default function HomeOverview() {
         return
       }
 
-      // Check if this is a combined "Both" / Scan + Consultation visit whose scan(s) are now completed
+      // Combined "Both" / Scan + Consultation visits display both services
+      // independently right away (do not wait for the Echo scan to complete).
       const typeStr = `${v.appointment_type || ''} ${v.scan_type || ''} ${v.visit_type || ''}`.toLowerCase()
       const hasConsultationPart = typeStr.includes('consultation') || typeStr.includes('both')
       if (!hasConsultationPart) return
-
-      const allScansCompleted = linkedScans.every((s) =>
-        COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap))
-      )
-      if (!allScansCompleted) return
 
       const consultStatusLower = String(v.appointment_status || '').trim().toLowerCase()
       const consultDone =
@@ -276,7 +272,7 @@ export default function HomeOverview() {
       if (consultDone) return
 
       rows.push({
-        id: `consult-after-scan-${v.id}`,
+        id: `consult-visit-${v.id}`,
         isConsultation: true,
         patient_id: v.patient_id,
         patient_display_id: v.patient_display_id,
@@ -331,7 +327,12 @@ export default function HomeOverview() {
         const aUpcoming = aTime >= now ? 0 : 1
         const bUpcoming = bTime >= now ? 0 : 1
         if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming
-        return aTime - bTime || (Number(a.id) || 0) - (Number(b.id) || 0)
+        if (aTime !== bTime) return aTime - bTime
+        // Keep Echo Scan and Doctor Consultation grouped together for the same visit
+        if (String(a.visit_id || '') === String(b.visit_id || '')) {
+          return (a.isConsultation ? 1 : 0) - (b.isConsultation ? 1 : 0)
+        }
+        return (Number(a.id) || 0) - (Number(b.id) || 0)
       })
       .slice(0, HOME_SCAN_LIMIT)
   }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
@@ -448,6 +449,13 @@ export default function HomeOverview() {
 
     const prevScans = scans
     const prevVisits = visits
+    const linkedVisit =
+      scan.visit_id !== undefined && scan.visit_id !== null
+        ? visitMap.get(String(scan.visit_id)) || null
+        : null
+    const linkedTypeStr = `${linkedVisit?.appointment_type || ''} ${linkedVisit?.scan_type || ''} ${linkedVisit?.visit_type || ''}`.toLowerCase()
+    const isCombinedVisit = linkedTypeStr.includes('both') || linkedTypeStr.includes('consultation')
+
     const nextApptStatus = scan.isConsultation
       ? targetStatus
       : COMPLETED_STAGE_STATUSES.has(targetStatus)
@@ -464,7 +472,8 @@ export default function HomeOverview() {
       setScans((list) =>
         list.map((s) => (String(s.id) === String(scan.id) ? { ...s, status: targetStatus } : s))
       )
-      if (scan.visit_id) {
+      // Keep Echo Scan and Doctor Consultation statuses independent for combined visits
+      if (scan.visit_id && !isCombinedVisit) {
         setVisits((list) =>
           list.map((v) =>
             String(v.id) === String(scan.visit_id) &&
@@ -501,7 +510,12 @@ export default function HomeOverview() {
         await scanService.updateScanStatus(scan.id, targetStatus, currentUser?.role)
       }
       await fetchOverviewData()
-      showStatusToast('success', `Scan marked as ${targetStatus}.`)
+      showStatusToast(
+        'success',
+        scan.isConsultation
+          ? `Consultation marked as ${targetStatus}.`
+          : `Scan marked as ${targetStatus}.`
+      )
     } catch (err) {
       setScans(prevScans)
       setVisits(prevVisits)
@@ -716,7 +730,13 @@ export default function HomeOverview() {
                         {patientName}
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
-                        {scan.isConsultation ? 'Doctor Consultation' : scan.scan_type || '—'}
+                        {scan.isConsultation ? (
+                          <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200/70">
+                            Doctor Consultation
+                          </span>
+                        ) : (
+                          scan.scan_type || '—'
+                        )}
                       </td>
                       <td className="py-3.5 px-4">
                         <button

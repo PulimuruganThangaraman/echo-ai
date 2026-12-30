@@ -1,3 +1,5 @@
+import { buildTimeSlots, resolveAppointmentHoursConfig } from './appointmentHours.js'
+
 export const IST_TIMEZONE = 'Asia/Kolkata'
 
 const istDateFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -179,17 +181,14 @@ export function resolveRegistrationTimestamp(patient, visit) {
 }
 
 /**
- * Return 15-minute HH:MM slots (08:00..17:45) that are already in the past for today's IST date.
+ * Return 15-minute HH:MM slots that are already in the past for today's IST date,
+ * based on the active appointment working-hour configuration.
  */
 export function getDisabledPastTimeSlots(dateStr) {
   if (!dateStr || dateStr !== getISTTodayDateStr()) return []
   const nowTimeStr = getISTCurrentTimeStr()
-  const disabled = []
-  for (let h = 8; h <= 17; h++) {
-    for (let m = 0; m < 60; m += 15) {
-      const slot = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-      if (slot < nowTimeStr) disabled.push(slot)
-    }
-  }
-  return disabled
+  const config = resolveAppointmentHoursConfig()
+  return buildTimeSlots(config)
+    .filter((slot) => slot.value <= nowTimeStr)
+    .map((slot) => slot.value)
 }

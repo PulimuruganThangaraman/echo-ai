@@ -9,6 +9,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Printer,
+  Stethoscope,
   X,
 } from 'lucide-react'
 import { getCurrentUser } from '../api/authService'
@@ -16,6 +17,15 @@ import { patientService } from '../api/patientService'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
+import {
+  SCAN_COMPLETED_AND_LATER_STATUSES,
+  buildConsultationReportRows,
+  getReportPrintEligibility,
+  groupReportsByPatientVisit,
+  isConsultationReportCompleted,
+  isReportPrintableStatus,
+  normalizeReportStatus,
+} from '../utils/reportsList'
 import CustomSelect from '../components/CustomSelect'
 import { ReportPreview } from './ClinicalWorkspace'
 
@@ -26,6 +36,7 @@ export default function Reports() {
   const isFrontDesk = Boolean(currentUser?.isFrontDesk)
   const [scans, setScans] = useState([])
   const [patients, setPatients] = useState([])
+  const [visits, setVisits] = useState([])
   const [clinicalReports, setClinicalReports] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
@@ -48,11 +59,13 @@ export default function Reports() {
       patientService.getPatients({ registered_only: true }),
       scanService.getScans({ registered_only: true }),
       workspaceService.getReports({ registered_only: true }).catch(() => ({ data: [] })),
+      patientService.getAllVisits({ registered_only: true }).catch(() => ({ data: [] })),
     ])
-      .then(([p, s, cr]) => {
+      .then(([p, s, cr, v]) => {
         setPatients(p.data || [])
         setScans(s.data || [])
         setClinicalReports(cr.data || [])
+        setVisits(v.data || [])
       })
       .catch((err) => console.error(err))
       .finally(() => setLoading(false))
@@ -92,62 +105,41 @@ export default function Reports() {
 
   const clinicalReportMap = useMemo(() => {
     const byScanId = new Map()
-    const byPatientAndType = new Map()
+    const byPatientAndTypeUnlinked = new Map()
     clinicalReports.forEach((cr) => {
       if (cr.scan_id !== null && cr.scan_id !== undefined && cr.scan_id !== '') {
         byScanId.set(String(cr.scan_id), cr)
+      } else {
+        const key = `${cr.patient_id}::${String(cr.scan_type || '').trim().toLowerCase()}`
+        byPatientAndTypeUnlinked.set(key, cr)
       }
-      const key = `${cr.patient_id}::${String(cr.scan_type || '').trim().toLowerCase()}`
-      byPatientAndType.set(key, cr)
     })
-    return { byScanId, byPatientAndType }
+    return { byScanId, byPatientAndTypeUnlinked }
   }, [clinicalReports])
 
   const getMatchedClinicalReport = (scan) => {
     return (
       (scan?.id && clinicalReportMap.byScanId.get(String(scan.id))) ||
-      clinicalReportMap.byPatientAndType.get(
+      clinicalReportMap.byPatientAndTypeUnlinked.get(
         `${scan?.patient_id}::${String(scan?.scan_type || '').trim().toLowerCase()}`,
       ) ||
       null
     )
   }
 
-  const normalizeReportStatus = (rawStatus) => {
-    const norm = String(rawStatus || '').trim().toLowerCase()
-    if (norm === 'report dispatch' || norm === 'report dispatched') return 'Report dispatch'
-    if (norm === 'report finalized') return 'Report finalized'
-    if (norm === 'report completed' || norm === 'completed') return 'Report completed'
-    if (
-      norm === 'pending sign-off' ||
-      norm === 'pending signoff' ||
-      norm === 'waiting for doctor sign' ||
-      norm === 'waiting for signature' ||
-      norm === 'pending'
-    ) {
-      return 'Waiting for Doctor Sign'
-    }
-    if (norm === 'report in progress') return 'Report in progress'
-    if (norm === 'in progress' || norm === 'in-progress') return 'Report in progress'
-    if (norm === 'scan completed') return 'Scan completed'
-    if (norm === 'scan pending') return 'Scan pending'
-    if (norm === 'scan in progress') return 'Scan In Progress'
-    if (norm === 'scan not started' || norm === 'not started' || norm === 'scheduled') return 'Scan not started'
-    return 'Draft'
-  }
-
-  const isReportPrintableStatus = (status) =>
-    status === 'Report completed' || status === 'Report finalized' || status === 'Report dispatch'
-
   const getEffectiveReportStatus = (scan) => {
+    if (scan?.isConsultationReport) {
+      return scan.status || 'Not Started'
+    }
     const matchedReport = getMatchedClinicalReport(scan)
     return normalizeReportStatus(matchedReport?.status || scan?.status || 'Draft')
   }
 
-  const isReportCompleteChecked = (scan) => {
+  const isReportFinalized = (scan) => {
+    const effStatus = getEffectiveReportStatus(scan)
+    if (effStatus === 'Report finalized' || effStatus === 'Report dispatch') return true
     if (scan?.is_finalized === 1 || scan?.is_finalized === true) return true
-    if (scan?.isConsultationReport && isReportPrintableStatus(getEffectiveReportStatus(scan))) return true
-    const matchedReport = getMatchedClinicalReport(scan)
+    const matchedReport = scan?.isConsultationReport ? null : getMatchedClinicalReport(scan)
 
     if (matchedReport) {
       if (matchedReport.is_finalized === 1 || matchedReport.is_finalized === true) return true
@@ -157,75 +149,76 @@ export default function Reports() {
           parsed = { ...parsed, ...JSON.parse(matchedReport.findings) }
         } catch {}
       }
-      return parsed.reportCompleted === true || parsed.isFinalized === true
+      if (parsed.isFinalized === true || parsed.finalized === true) return true
     }
 
     if (typeof scan?.findings === 'string' && scan.findings.trim().startsWith('{')) {
       try {
         const parsedScan = JSON.parse(scan.findings)
-        return parsedScan.reportCompleted === true || parsedScan.isFinalized === true
+        if (parsedScan.isFinalized === true || parsedScan.finalized === true) return true
       } catch {}
     }
 
     return false
   }
 
-  const SCAN_COMPLETED_AND_LATER_STATUSES = new Set([
-    'Scan completed',
-    'Report in progress',
-    'Waiting for Doctor Sign',
-    'Report completed',
-    'Report finalized',
-    'Report dispatch',
-  ])
-
   const filteredReports = useMemo(() => {
-    const consultationRows = clinicalReports
-      .filter((cr) => {
-        const typeStr = String(cr.scan_type || '').toLowerCase()
-        if (!typeStr.includes('consultation')) return false
-        const statusNorm = normalizeReportStatus(cr.status || (cr.is_finalized ? 'Report finalized' : 'Draft'))
-        return statusNorm === 'Report finalized' || statusNorm === 'Report completed' || statusNorm === 'Report dispatch'
-      })
-      .map((cr) => ({
-        id: `consult-report-${cr.id}`,
-        report_id: cr.id,
-        patient_id: cr.patient_id,
-        visit_id: cr.visit_id,
-        scan_type: 'Doctor Consultation',
-        status: cr.status || (cr.is_finalized ? 'Report finalized' : 'Report completed'),
-        diagnosis: cr.diagnosis || 'Consultation Report',
-        impression: cr.diagnosis || 'Consultation Report',
-        findings: cr.findings,
-        is_finalized: cr.is_finalized,
-        print_options_confirmed: true,
-        created_at: cr.updated_at || cr.created_at,
-        isConsultationReport: true,
-      }))
+    const consultationRows = buildConsultationReportRows({ visits, clinicalReports })
+    const eligibleEchoRows = scans.filter((scan) =>
+      SCAN_COMPLETED_AND_LATER_STATUSES.has(getEffectiveReportStatus(scan))
+    )
+    const grouped = groupReportsByPatientVisit({
+      echoRows: eligibleEchoRows,
+      consultationRows,
+      getEchoStatus: getEffectiveReportStatus,
+      getEchoFinalized: isReportFinalized,
+    })
 
-    const combined = [...scans, ...consultationRows]
-    return combined.filter((scan) => {
-      const rowStatus = getEffectiveReportStatus(scan)
-      // Only show reports once the scan has been completed (or finalized consultation report)
-      if (!SCAN_COMPLETED_AND_LATER_STATUSES.has(rowStatus)) {
-        return false
-      }
-      const p = patientMap.get(scan.patient_id) || {}
+    return grouped.filter((row) => {
+      const p = patientMap.get(row.patient_id) || {}
       const name = `${p.first_name || ''} ${p.last_name || ''}`.toLowerCase()
       const pid = String(p.patient_id || '').toLowerCase()
+      const doctorName = String(row.consultant_doctor || '').toLowerCase()
+      const typeLower = String(row.scan_type || '').toLowerCase()
       const query = searchQuery.toLowerCase()
-      const matchesSearch = !query || name.includes(query) || pid.includes(query)
-      const matchesType = selectedScanType === 'All' || scan.scan_type === selectedScanType
+      const matchesSearch =
+        !query ||
+        name.includes(query) ||
+        pid.includes(query) ||
+        doctorName.includes(query) ||
+        typeLower.includes(query)
+
+      const matchesType =
+        selectedScanType === 'All' ||
+        (row.isCombinedRow
+          ? row.echo_scan_type === selectedScanType || selectedScanType === 'Consultation'
+          : row.scan_type === selectedScanType)
+
+      if (selectedStatus === 'All') {
+        return matchesSearch && matchesType
+      }
+      if (row.isCombinedRow) {
+        const echoStatus = row.echoStatus
+        const consultStatus = row.consultationStatus
+        const matchesStatus =
+          selectedStatus === 'Unfinished'
+            ? !row.allFinalized
+            : selectedStatus === 'Pending'
+              ? echoStatus === 'Waiting for Doctor Sign'
+              : echoStatus === selectedStatus || consultStatus === selectedStatus
+        return matchesSearch && matchesType && matchesStatus
+      }
+
+      const rowStatus = getEffectiveReportStatus(row)
       const matchesStatus =
-        selectedStatus === 'All' ||
-        (selectedStatus === 'Unfinished'
-          ? !isReportPrintableStatus(rowStatus)
+        selectedStatus === 'Unfinished'
+          ? !isReportFinalized(row)
           : selectedStatus === 'Pending'
             ? rowStatus === 'Waiting for Doctor Sign'
-            : rowStatus === selectedStatus)
+            : rowStatus === selectedStatus
       return matchesSearch && matchesType && matchesStatus
     })
-  }, [scans, clinicalReports, patientMap, searchQuery, selectedScanType, selectedStatus])
+  }, [scans, visits, clinicalReports, patientMap, searchQuery, selectedScanType, selectedStatus])
 
   const totalItems = filteredReports.length
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
@@ -259,11 +252,37 @@ export default function Reports() {
   }
 
   const openReport = (scan, { preview = false } = {}) => {
-    if (isFrontDesk) return
-    if (scan?.isConsultationReport || String(scan?.scan_type || '').toLowerCase() === 'doctor consultation') {
-      navigate(
-        `/consultation-report?patient=${encodeURIComponent(String(scan.patient_id || ''))}&visit=${encodeURIComponent(String(scan.visit_id || ''))}${preview ? '&print=1' : ''}`
-      )
+    if (scan?.isCombinedRow) {
+      openReport(scan.echoRecord, { preview })
+      return
+    }
+    const isConsult =
+      scan?.isConsultationReport ||
+      String(scan?.scan_type || '').toLowerCase() === 'consultation' ||
+      String(scan?.scan_type || '').toLowerCase() === 'doctor consultation'
+    if (isConsult) {
+      setNavigationError('')
+      const q = new URLSearchParams({
+        patient: String(scan.patient_id || ''),
+        visit: String(scan.visit_id || ''),
+      })
+      if (scan.report_id) q.set('reportId', String(scan.report_id))
+      if (preview) q.set('print', '1')
+      navigate(`/consultation-report?${q.toString()}`)
+      return
+    }
+    if (isFrontDesk) {
+      const effectiveStatus = getEffectiveReportStatus(scan)
+      const eligibility = getReportPrintEligibility({
+        isConsultation: false,
+        status: effectiveStatus,
+        isFinalized: isReportFinalized(scan),
+      })
+      if (eligibility.canPrint) {
+        openFrontDeskPrintPreview(scan)
+        return
+      }
+      setNavigationError(eligibility.reason)
       return
     }
     const studyType = resolveStudyType(scan)
@@ -274,6 +293,7 @@ export default function Reports() {
       return
     }
     setNavigationError('')
+    const matchedReport = getMatchedClinicalReport(scan)
     const query = new URLSearchParams({
       patient: String(scan.patient_id || ''),
       visit: String(scan.visit_id || ''),
@@ -283,12 +303,12 @@ export default function Reports() {
     if (scan.id) {
       query.set('scanId', String(scan.id))
     }
-    if (scan.report_id) {
-      query.set('reportId', String(scan.report_id))
+    const resolvedReportId = scan.report_id || matchedReport?.id
+    if (resolvedReportId) {
+      query.set('reportId', String(resolvedReportId))
     }
-    const isCompleted =
-      getEffectiveReportStatus(scan) === 'Completed' || isReportCompleteChecked(scan)
-    if (preview || isCompleted) {
+    const finalized = isReportFinalized(scan)
+    if (preview || finalized) {
       query.set('tab', 'Preview')
     }
     navigate(`/echo-studies?${query.toString()}`)
@@ -296,7 +316,11 @@ export default function Reports() {
 
   const openFrontDeskPrintPreview = async (scan) => {
     if (!isReportPrintableStatus(getEffectiveReportStatus(scan))) return
-    if (scan?.isConsultationReport || String(scan?.scan_type || '').toLowerCase() === 'doctor consultation') {
+    if (
+      scan?.isConsultationReport ||
+      String(scan?.scan_type || '').toLowerCase() === 'consultation' ||
+      String(scan?.scan_type || '').toLowerCase() === 'doctor consultation'
+    ) {
       navigate(
         `/consultation-report?patient=${encodeURIComponent(String(scan.patient_id || ''))}&visit=${encodeURIComponent(String(scan.visit_id || ''))}&print=1`
       )
@@ -502,10 +526,11 @@ export default function Reports() {
             value={selectedScanType}
             onChange={(e) => setSelectedScanType(e.target.value)}
           >
-            <option value="All">All Study Types</option>
+            <option value="All">All Report Types</option>
             <option value="Fetal Echo">Fetal Echo</option>
             <option value="Pediatric Echo">Pediatric Echo</option>
             <option value="Adult Echo">Adult Echo</option>
+            <option value="Consultation">Consultation</option>
           </CustomSelect>
 
           <CustomSelect
@@ -515,6 +540,9 @@ export default function Reports() {
           >
             <option value="All">All Statuses</option>
             <option value="Unfinished">Unfinished (In Progress / Scan Completed)</option>
+            <option value="Not Started">Not Started</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Consultation Completed">Consultation Completed</option>
             <option value="Scan completed">Scan completed</option>
             <option value="Report in progress">Report in progress</option>
             <option value="Waiting for Doctor Sign">Waiting for Doctor Sign</option>
@@ -543,110 +571,211 @@ export default function Reports() {
             <tbody className="divide-y divide-slate-200">
               {paginatedReports.map((report, index) => {
                 const p = patientMap.get(report.patient_id) || {}
-                const isCompleteChecked = isReportCompleteChecked(report)
+                const isCombined = Boolean(report.isCombinedRow)
+                const finalized = isCombined ? Boolean(report.allFinalized) : isReportFinalized(report)
                 const serialNumber = startIndex + index + 1
                 const name = `${p.salutation || ''} ${p.first_name || ''} ${p.last_name || ''}`.trim() || p.patient_id || 'Unknown'
-                const effectiveStatus = getEffectiveReportStatus(report)
-                const isComplete = isReportPrintableStatus(effectiveStatus)
-                const isPendingSignOff = effectiveStatus === 'Waiting for Doctor Sign'
-                const isInProgress = effectiveStatus === 'Report in progress' || effectiveStatus === 'Scan In Progress'
-                const isScanCompleted = effectiveStatus === 'Scan completed'
+                const effectiveStatus = isCombined ? report.status : getEffectiveReportStatus(report)
+                const isComplete = isCombined ? Boolean(report.allFinalized) : isReportPrintableStatus(effectiveStatus)
+                const isPendingSignOff = !isCombined && effectiveStatus === 'Waiting for Doctor Sign'
+                const isInProgress = !isCombined && (effectiveStatus === 'Report in progress' || effectiveStatus === 'Scan In Progress')
+                const isScanCompleted = !isCombined && effectiveStatus === 'Scan completed'
                 const dateStr = report.created_at ? new Date(report.created_at).toLocaleDateString() : '—'
+                const printEligibility = isCombined
+                  ? report.echoPrintEligibility
+                  : getReportPrintEligibility({
+                      isConsultation: Boolean(report.isConsultationReport),
+                      status: effectiveStatus,
+                      isFinalized: finalized,
+                      hasSavedContent: report.isConsultationReport ? Boolean(report.hasSavedContent) : true,
+                    })
 
                 return (
                   <tr
                     key={report.id}
-                    className={`hover:bg-slate-50 transition ${isFrontDesk ? '' : 'cursor-pointer'}`}
-                    onClick={() => {
-                      if (!isFrontDesk) openReport(report)
+                    tabIndex={0}
+                    role="link"
+                    className="group cursor-pointer transition hover:bg-emerald-50/40 focus:outline-none focus:bg-emerald-50/50"
+                    onClick={() => openReport(report)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        openReport(report)
+                      }
                     }}
                   >
                     <td className="px-4 py-3.5 text-xs font-semibold text-slate-500 tabular-nums">
                       {serialNumber}
                     </td>
                     <td className="px-4 py-3.5 font-medium text-slate-900">
-                      <div>{name}</div>
+                      <div className="group-hover:text-[#0b7a53] group-hover:underline transition">{name}</div>
                       <div className="text-xs text-slate-500">{resolvePatientDisplayId(p, report)}</div>
                     </td>
                     <td className="px-4 py-3.5">
                       <span className={`inline-flex items-center text-xs font-bold ${
-                        report.scan_type === 'Fetal Echo'
+                        isCombined
+                          ? 'text-[#0b7a53]'
+                          : report.isConsultationReport
+                          ? 'text-emerald-700'
+                          : report.scan_type === 'Fetal Echo'
                           ? 'text-teal-700'
                           : report.scan_type === 'Pediatric Echo'
                           ? 'text-blue-700'
                           : 'text-purple-700'
                       }`}>
-                        {report.scan_type || 'Echo Report'}
+                        {isCombined
+                          ? report.scan_type
+                          : report.isConsultationReport
+                          ? 'Consultation'
+                          : (report.scan_type || 'Echo Report')}
                       </span>
+                      {(isCombined || report.isConsultationReport) && report.consultant_doctor && (
+                        <div className="mt-0.5 text-[11px] text-slate-500 max-w-[210px] truncate" title={report.consultant_doctor}>
+                          {report.consultant_doctor}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5">
-                      <span className={`inline-flex items-center text-xs font-semibold whitespace-nowrap ${
-                        isComplete
-                          ? 'text-emerald-700'
-                          : isPendingSignOff
-                          ? 'text-indigo-700'
-                          : isScanCompleted
-                          ? 'text-teal-700'
-                          : isInProgress
-                          ? 'text-amber-700'
-                          : 'text-slate-600'
-                      }`}>
-                        {effectiveStatus}
-                      </span>
+                      {isCombined ? (
+                        <div className="flex flex-col gap-0.5 text-[11px] font-semibold whitespace-nowrap">
+                          <span className={report.echoFinalized ? 'text-emerald-700' : 'text-amber-700'}>
+                            Scan: {report.echoDisplayStatus}
+                          </span>
+                          <span className={report.consultationFinalized ? 'text-emerald-700' : 'text-slate-600'}>
+                            Consultation: {report.consultationDisplayStatus}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className={`inline-flex items-center text-xs font-semibold whitespace-nowrap ${
+                          isComplete
+                            ? 'text-emerald-700'
+                            : isPendingSignOff
+                            ? 'text-indigo-700'
+                            : isScanCompleted
+                            ? 'text-teal-700'
+                            : isInProgress || effectiveStatus === 'In Progress'
+                            ? 'text-amber-700'
+                            : 'text-slate-600'
+                        }`}>
+                          {effectiveStatus}
+                        </span>
+                      )}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-700 max-w-xs truncate">
-                      {report.diagnosis || report.impression || 'NORMAL SCAN AND SEGMENTAL ANATOMY.'}
+                    <td
+                      className="px-4 py-3.5 text-xs text-slate-700 max-w-xs truncate"
+                      title={
+                        isCombined
+                          ? [
+                              report.diagnosis ? `Scan: ${report.diagnosis}` : '',
+                              report.impression ? `Consultation: ${report.impression}` : '',
+                            ].filter(Boolean).join(' | ') || 'Reports available'
+                          : report.isConsultationReport
+                          ? (report.impression || 'No consultation details saved yet')
+                          : (report.diagnosis || report.impression || 'NORMAL SCAN AND SEGMENTAL ANATOMY.')
+                      }
+                    >
+                      {isCombined ? (
+                        report.diagnosis || report.impression || (
+                          <span className="italic text-slate-400">Open scan or consultation report</span>
+                        )
+                      ) : report.isConsultationReport ? (
+                        report.hasSavedContent ? (
+                          report.impression
+                        ) : (
+                          <span className="italic text-slate-400">
+                            No consultation details saved yet
+                          </span>
+                        )
+                      ) : (
+                        report.diagnosis || report.impression || 'NORMAL SCAN AND SEGMENTAL ANATOMY.'
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">{dateStr}</td>
                     <td className="px-4 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-center">
-                        {isFrontDesk ? (
+                      <div className="flex items-center justify-center gap-1.5">
+                        {isCombined ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openReport(report.echoRecord)}
+                              title={`${report.echo_scan_type} Report — ${report.echoDisplayStatus}${report.echoFinalized ? ' (Read-only Preview)' : ' (Open to edit / finalize)'}`}
+                              aria-label={`Open ${report.echo_scan_type} report`}
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${
+                                report.echoFinalized
+                                  ? 'border-emerald-200 bg-emerald-50 text-[#0b7a53] hover:bg-emerald-100'
+                                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                              }`}
+                            >
+                              <FileText className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openReport(report.consultationRecord)}
+                              title={`Doctor Consultation Report — ${report.consultationDisplayStatus}${report.consultationFinalized ? ' (Finalized)' : ' (Open to edit / finalize)'}`}
+                              aria-label="Open Doctor Consultation report"
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${
+                                report.consultationFinalized
+                                  ? 'border-emerald-200 bg-emerald-50 text-[#0b7a53] hover:bg-emerald-100'
+                                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-[#0b7a53] hover:bg-[#e9f3f0] hover:text-[#0b7a53]'
+                              }`}
+                            >
+                              <Stethoscope className="h-4 w-4" />
+                            </button>
+                          </>
+                        ) : isFrontDesk ? (
                           <button
                             type="button"
-                            disabled={!isComplete || !report.print_options_confirmed || loadingPrintPreview}
+                            disabled={!printEligibility.canPrint || loadingPrintPreview}
                             onClick={() => {
-                              if (!isComplete || !report.print_options_confirmed) return
+                              if (!printEligibility.canPrint) return
                               openFrontDeskPrintPreview(report)
                             }}
-                            title={
-                              !isComplete
-                                ? `Print available after report completion (Current: ${effectiveStatus})`
-                                : !report.print_options_confirmed
-                                  ? 'Print options are pending Doctor confirmation.'
-                                  : 'Open print preview'
-                            }
-                            className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                              isComplete && report.print_options_confirmed
+                            title={printEligibility.reason}
+                            className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                              printEligibility.canPrint
                                 ? 'text-white bg-[#0b7a53] hover:bg-[#096444] cursor-pointer disabled:opacity-60'
-                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-70'
+                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-80'
                             }`}
                           >
                             <Printer className="h-3.5 w-3.5" />
-                            <span>
-                              {isComplete && !report.print_options_confirmed ? 'Pending Confirmation' : 'Print'}
-                            </span>
+                            <span>{printEligibility.state === 'incomplete' ? 'Print' : printEligibility.label}</span>
+                          </button>
+                        ) : report.isConsultationReport ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printEligibility.canPrint
+                                ? openReport(report, { preview: true })
+                                : openReport(report)
+                            }
+                            title={printEligibility.canPrint ? 'Print finalized Consultation Report' : printEligibility.reason}
+                            aria-label={printEligibility.canPrint ? 'Print Consultation Report' : 'Open Consultation Report'}
+                            className={`inline-flex h-8 items-center gap-1.5 justify-center rounded-lg px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                              printEligibility.canPrint
+                                ? 'text-white bg-[#0b7a53] hover:bg-[#096444]'
+                                : 'text-[#0b7a53] bg-[#e9f3f0] border border-[#cde3db] hover:bg-[#d8ebe4]'
+                            }`}
+                          >
+                            <Stethoscope className="h-3.5 w-3.5" />
+                            <span>{printEligibility.canPrint ? 'Print' : 'Open'}</span>
                           </button>
                         ) : (
                           <button
                             type="button"
-                            disabled={!(isCompleteChecked || isComplete)}
+                            disabled={!printEligibility.canPrint}
                             onClick={() => {
-                              if (!(isCompleteChecked || isComplete)) return
+                              if (!printEligibility.canPrint) return
                               openReport(report, { preview: true })
                             }}
-                            title={
-                              isCompleteChecked || isComplete
-                                ? 'Open report preview to print'
-                                : 'Mark Complete in Final Impression to enable printing'
-                            }
-                            className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                              isCompleteChecked || isComplete
+                            title={printEligibility.reason}
+                            className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                              printEligibility.canPrint
                                 ? 'text-white bg-[#0b7a53] hover:bg-[#096444] cursor-pointer'
-                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-70'
+                                : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-80'
                             }`}
                           >
                             <Printer className="h-3.5 w-3.5" />
-                            <span>Print</span>
+                            <span>{printEligibility.label}</span>
                           </button>
                         )}
                       </div>

@@ -2633,6 +2633,16 @@ def create_scan(data: dict):
 def _sync_visit_status_for_scan(conn, visit_id, scan_status):
     if not visit_id or not scan_status:
         return
+    # For combined (Echo Scan + Doctor Consultation) visits, keep scan and
+    # consultation statuses independent by not overwriting visits.appointment_status.
+    visit_row = conn.execute(
+        'SELECT appointment_type, scan_type, visit_type FROM visits WHERE id = ?',
+        (visit_id,),
+    ).fetchone()
+    if visit_row:
+        type_str = f"{visit_row['appointment_type'] or ''} {visit_row['scan_type'] or ''} {visit_row['visit_type'] or ''}".lower()
+        if 'both' in type_str or 'consultation' in type_str:
+            return
     norm = str(scan_status).strip().lower()
     if norm in ('completed', 'scan completed', 'report in progress', 'report completed', 'report finalized', 'report dispatch'):
         conn.execute(

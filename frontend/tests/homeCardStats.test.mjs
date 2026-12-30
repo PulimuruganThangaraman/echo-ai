@@ -93,3 +93,37 @@ test('Scheduled Appointments decreases 6 -> 5 -> 4 as records transition to Scan
     assert.equal(stats.pendingLeft, expectedPending)
   }
 })
+
+test('Combined (Both) appointment shows both services without double-counting scheduledCount', () => {
+  const visits = [
+    {
+      id: 18,
+      patient_id: 9,
+      visit_date: '2026-12-30T23:30',
+      appointment_type: 'Both',
+      scan_type: 'Adult Echo, Doctor Consultation',
+      appointment_status: 'Not Started',
+      is_draft: 0,
+      source_visit_id: 17,
+    },
+  ]
+  const scans = [
+    { id: 6, patient_id: 9, visit_id: 18, scan_type: 'Adult Echo', status: 'Scan not started' },
+  ]
+  const consultationRows = [
+    { id: 'consult-visit-18', isConsultation: true, patient_id: 9, visit_id: 18, scan_type: 'Doctor Consultation', status: 'Not Started' },
+  ]
+  const stats = computeHomeCardStats({
+    uniqueScans: scans,
+    consultationRows,
+    uniqueVisits: visits,
+    visitMap: makeVisitMap(visits),
+    reports: [],
+    patientMap: new Map([['9', { id: 9, salutation: 'Mrs.', first_name: 'Keerthi' }]]),
+    supersededVisitIds: new Set(['17']),
+    now: new Date('2026-12-30T22:58:00+05:30').getTime(),
+  })
+  // Both rows belong to visit 18, so scheduled appointments must stay 1 (not 2)
+  assert.equal(stats.scheduledCount, 1)
+  assert.equal(stats.pendingLeft, 0)
+})
