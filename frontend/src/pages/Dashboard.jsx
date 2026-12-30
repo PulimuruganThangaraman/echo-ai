@@ -902,8 +902,10 @@ export default function Dashboard() {
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(currentUser?.isFrontDesk) && !COMPLETED_STAGE_STATUSES.has(scanStatus)}
                         onClick={() => {
                           if (currentUser?.isFrontDesk) {
+                            if (!COMPLETED_STAGE_STATUSES.has(scanStatus)) return
                             navigate('/reports')
                             return
                           }
@@ -926,10 +928,18 @@ export default function Dashboard() {
                           }
                           navigate(`/echo-studies?${query.toString()}`)
                         }}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 text-[11px] font-semibold text-[#1f6b58] hover:bg-emerald-100/80 transition cursor-pointer whitespace-nowrap"
-                        title={currentUser?.isFrontDesk ? 'Open Reports Page' : 'Open Echo Report'}
+                        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition whitespace-nowrap ${
+                          currentUser?.isFrontDesk && !COMPLETED_STAGE_STATUSES.has(scanStatus)
+                            ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-70'
+                            : 'border-emerald-200/80 bg-emerald-50/80 text-[#1f6b58] hover:bg-emerald-100/80 cursor-pointer'
+                        }`}
+                        title={
+                          currentUser?.isFrontDesk
+                            ? (COMPLETED_STAGE_STATUSES.has(scanStatus) ? 'Open Reports Page' : 'Report available after scan is completed')
+                            : 'Open Echo Report'
+                        }
                       >
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]" />
+                        <FileText className={`h-3.5 w-3.5 shrink-0 ${currentUser?.isFrontDesk && !COMPLETED_STAGE_STATUSES.has(scanStatus) ? 'text-slate-400' : 'text-[#1f6b58]'}`} />
                         <span>Report</span>
                       </button>
                     </div>

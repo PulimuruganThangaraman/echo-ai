@@ -893,27 +893,39 @@ export default function FetalEchoTemplateReport({
           )
         })()}
 
-        {(firstLine || indication || headerComments) && (
+        {(!isEmptyValue(firstLine) || !isEmptyValue(indication) || headerComments) && (
           <div className="mb-8 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4 items-stretch">
-              <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
-                <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
-                  First Line of Report
-                </div>
-                <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
-                  {!isEmptyValue(firstLine) ? String(firstLine).trim() : '—'}
-                </div>
-              </div>
+            {(!isEmptyValue(firstLine) || !isEmptyValue(indication)) && (
+              <div
+                className={`grid grid-cols-1 ${
+                  !isEmptyValue(firstLine) && !isEmptyValue(indication)
+                    ? 'md:grid-cols-2 print:grid-cols-2'
+                    : ''
+                } gap-4 items-stretch`}
+              >
+                {!isEmptyValue(firstLine) && (
+                  <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
+                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
+                      First Line of Report
+                    </div>
+                    <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
+                      {String(firstLine).trim()}
+                    </div>
+                  </div>
+                )}
 
-              <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
-                <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
-                  Indication
-                </div>
-                <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
-                  {!isEmptyValue(indication) ? String(indication).trim() : '—'}
-                </div>
+                {!isEmptyValue(indication) && (
+                  <div className="rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col">
+                    <div className="text-[11px] font-bold text-teal-800 uppercase tracking-wider mb-1.5">
+                      Indication
+                    </div>
+                    <div className="text-xs sm:text-sm print:text-xs font-medium text-slate-900 leading-relaxed whitespace-pre-line break-words">
+                      {String(indication).trim()}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             {headerComments && (
               <div className={`rounded-lg border border-slate-300 bg-slate-50/60 p-4 sm:p-5 avoid-break flex flex-col ${!printSections.finalImpression ? 'print:hidden' : ''}`}>

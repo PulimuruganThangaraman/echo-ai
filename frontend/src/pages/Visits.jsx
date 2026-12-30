@@ -1595,13 +1595,14 @@ export default function Visits() {
                 <th className="py-3 px-4 whitespace-nowrap">Gender</th>
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
                 <th className="py-3 px-4 whitespace-nowrap">Scan / Appointment Type</th>
+                {!isPatientVisitsPage && (
+                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                )}
                 <th className="py-3 px-4 whitespace-nowrap">Priority</th>
                 {isPatientVisitsPage ? (
                   <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
                 ) : (
-                  currentUser.isFrontDesk && (
-                    <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
-                  )
+                  <th className="py-3 px-4 text-center whitespace-nowrap">Conversion</th>
                 )}
                 <th className="py-3 px-5 text-center whitespace-nowrap">Actions</th>
               </tr>
@@ -1668,7 +1669,9 @@ export default function Visits() {
                         ? (visit.isPatientOnly
                             ? 'N/A'
                             : (visit.visit_number ?? Math.max(1, filteredVisits.length - ((currentPage - 1) * pageSize + index))))
-                        : (currentPage - 1) * pageSize + index + 1}
+                        : (activeFilter.toLowerCase() === 'all'
+                            ? Math.max(1, filteredVisits.length - ((currentPage - 1) * pageSize + index))
+                            : (currentPage - 1) * pageSize + index + 1)}
                     </td>
 
                     {/* 2. ID (Actual unique Patient ID) */}
@@ -1707,6 +1710,37 @@ export default function Visits() {
                     <td className="py-3 px-4 whitespace-nowrap">
                       {getScanBadge(visit.scanType, visit.isConsultation)}
                     </td>
+
+                    {/* 6b. Current Status (Read-only) */}
+                    {!isPatientVisitsPage && (
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {(() => {
+                          const linkedStatus = convertedVisitStatusBySourceId.get(String(visit.id))
+                          const statusLabel = isCancelled
+                            ? 'Cancelled'
+                            : linkedStatus ||
+                              visit.matchedScanStatus ||
+                              visit.appointment_status ||
+                              (visit.is_draft ? 'Draft' : 'Scheduled')
+                          const sl = String(statusLabel).toLowerCase()
+                          const textClass =
+                            sl.includes('cancel')
+                              ? 'text-rose-600'
+                              : sl.includes('completed') || sl.includes('finalized') || sl.includes('dispatch')
+                                ? 'text-emerald-700'
+                                : sl.includes('progress')
+                                  ? 'text-blue-700'
+                                  : sl.includes('pending') || sl.includes('waiting')
+                                    ? 'text-amber-700'
+                                    : 'text-slate-600'
+                          return (
+                            <span className={`text-xs font-semibold ${textClass}`}>
+                              {statusLabel}
+                            </span>
+                          )
+                        })()}
+                      </td>
+                    )}
 
                     {/* 7. Priority */}
                     <td
@@ -1786,7 +1820,7 @@ export default function Visits() {
                           )
                         })()}
                       </td>
-                    ) : currentUser.isFrontDesk && (
+                    ) : (
                       <td
                         className="py-3 px-4 text-center whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
@@ -1800,13 +1834,9 @@ export default function Visits() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (currentUser.isFrontDesk) {
-                                navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
-                                  state: { visitRecord: visit },
-                                })
-                              } else {
-                                setConvertModalVisit(visit)
-                              }
+                              navigate(`/appointments/${encodeURIComponent(String(visit.id))}/convert-to-patient`, {
+                                state: { visitRecord: visit },
+                              })
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b7a53] bg-[#e9f3f0]/60 hover:bg-[#e9f3f0] px-2.5 py-1 text-[11px] font-semibold text-[#0b7a53] transition cursor-pointer whitespace-nowrap"
                           >

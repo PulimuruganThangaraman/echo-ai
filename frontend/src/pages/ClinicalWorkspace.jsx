@@ -446,14 +446,19 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
     return () => { cancelled = true }
   }, [patientId, visitId, scanType, visits])
 
-  // Sync visit notes into indication if indication is currently blank
+  // Sync visit notes into indication if indication is currently blank (strip internal Consultant: prefix)
   useEffect(() => {
     if (visitId && visits.length > 0) {
       const selectedVisit = visits.find((v) => String(v.id) === String(visitId))
-      if (selectedVisit?.notes) {
+      const cleanedNotes = String(selectedVisit?.notes || '')
+        .split('|')
+        .map((part) => part.trim())
+        .filter((part) => part && !/^Consultant:/i.test(part))
+        .join(' | ')
+      if (cleanedNotes) {
         setData((prev) => {
           if (!prev.indication) {
-            return { ...prev, indication: selectedVisit.notes }
+            return { ...prev, indication: cleanedNotes }
           }
           return prev
         })

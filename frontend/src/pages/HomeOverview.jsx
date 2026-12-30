@@ -269,7 +269,7 @@ export default function HomeOverview() {
       supersededVisitIds,
       now,
     })
-    const list = eligible.filter((scan) => {
+    const activeIncomplete = eligible.filter((scan) => {
       const normalizedStatus = getNormalizedScanStatus(scan, visitMap)
       if (COMPLETED_STAGE_STATUSES.has(normalizedStatus)) return false
       if (!term) return true
@@ -279,16 +279,19 @@ export default function HomeOverview() {
       const scanType = String(scan.isConsultation ? 'consultation' : scan.scan_type || '').toLowerCase()
       return name.includes(term) || pid.includes(term) || scanType.includes(term)
     })
+
+    // Prioritize next upcoming appointments from current system time onward (up to 5)
+    const upcomingOnly = activeIncomplete.filter((scan) => {
+      const apptTime = getAppointmentDate(scan, visitMap)?.getTime()
+      return apptTime ? apptTime >= now : true
+    })
+    const list = upcomingOnly.length > 0 ? upcomingOnly : activeIncomplete
+
     return list
       .sort((a, b) => {
-        const aUrgent = !a.isConsultation && getScanPriority(a).value === 'urgent' ? 1 : 0
-        const bUrgent = !b.isConsultation && getScanPriority(b).value === 'urgent' ? 1 : 0
-        if (bUrgent !== aUrgent) return bUrgent - aUrgent
-        return (
-          (getAppointmentDate(a, visitMap)?.getTime() || 0) -
-          (getAppointmentDate(b, visitMap)?.getTime() || 0) ||
-          (Number(a.id) || 0) - (Number(b.id) || 0)
-        )
+        const aTime = getAppointmentDate(a, visitMap)?.getTime() || 0
+        const bTime = getAppointmentDate(b, visitMap)?.getTime() || 0
+        return aTime - bTime || (Number(a.id) || 0) - (Number(b.id) || 0)
       })
       .slice(0, HOME_SCAN_LIMIT)
   }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
@@ -532,11 +535,11 @@ export default function HomeOverview() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
+            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits?filter=today' : '/reports?status=Scan+completed')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
+                navigate(currentUser?.isFrontDesk ? '/visits?filter=today' : '/reports?status=Scan+completed')
               }
             }}
             className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
@@ -560,11 +563,11 @@ export default function HomeOverview() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')}
+            onClick={() => navigate('/reports?status=Waiting+for+Doctor+Sign')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Pending')
+                navigate('/reports?status=Waiting+for+Doctor+Sign')
               }
             }}
             className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
@@ -585,11 +588,11 @@ export default function HomeOverview() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Unfinished')}
+            onClick={() => navigate('/reports?status=Unfinished')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                navigate(currentUser?.isFrontDesk ? '/visits' : '/reports?status=Unfinished')
+                navigate('/reports?status=Unfinished')
               }
             }}
             className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"

@@ -638,8 +638,11 @@ export default function CustomDatePicker({
             )}
 
             {pickerMode === 'years' && (
-              <div className="grid grid-cols-3 gap-1.5 py-1">
-                {yearList.map((yr) => {
+              <div className="grid max-h-52 grid-cols-3 gap-1.5 overflow-y-auto py-1 pr-0.5">
+                {Array.from(
+                  { length: (parsedToday.year + 10) - 1900 + 1 },
+                  (_, idx) => (parsedToday.year + 10) - idx
+                ).map((yr) => {
                   const isCurrent = yr === viewYear
                   return (
                     <button

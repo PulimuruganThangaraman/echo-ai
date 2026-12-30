@@ -159,15 +159,28 @@ export default function Reports() {
     return false
   }
 
+  const SCAN_COMPLETED_AND_LATER_STATUSES = new Set([
+    'Scan completed',
+    'Report in progress',
+    'Waiting for Doctor Sign',
+    'Report completed',
+    'Report finalized',
+    'Report dispatch',
+  ])
+
   const filteredReports = useMemo(() => {
     return scans.filter((scan) => {
+      const rowStatus = getEffectiveReportStatus(scan)
+      // Only show reports once the scan has been completed (applies to Doctor, Front Desk, and Clinician)
+      if (!SCAN_COMPLETED_AND_LATER_STATUSES.has(rowStatus)) {
+        return false
+      }
       const p = patientMap.get(scan.patient_id) || {}
       const name = `${p.first_name || ''} ${p.last_name || ''}`.toLowerCase()
       const pid = String(p.patient_id || '').toLowerCase()
       const query = searchQuery.toLowerCase()
       const matchesSearch = !query || name.includes(query) || pid.includes(query)
       const matchesType = selectedScanType === 'All' || scan.scan_type === selectedScanType
-      const rowStatus = getEffectiveReportStatus(scan)
       const matchesStatus =
         selectedStatus === 'All' ||
         (selectedStatus === 'Unfinished'
