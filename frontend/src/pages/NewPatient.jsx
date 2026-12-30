@@ -371,13 +371,27 @@ function NewPatient() {
         errors.patient_id = `Patient ID cannot be alphabets only. It must contain numbers (e.g. ${manualPrefix}1001234)`
       }
     }
-    if (!formData.first_name?.trim()) errors.first_name = 'First Name is required'
-    if (!formData.last_name?.trim()) errors.last_name = 'Last Name is required'
+    if (!formData.first_name?.trim()) {
+      errors.first_name = 'First Name is required'
+    } else if (!/^[A-Za-z][A-Za-z\s.'-]*$/.test(formData.first_name.trim())) {
+      errors.first_name = 'First Name must contain letters only'
+    }
+    if (!formData.last_name?.trim()) {
+      errors.last_name = 'Last Name is required'
+    } else if (!/^[A-Za-z][A-Za-z\s.'-]*$/.test(formData.last_name.trim())) {
+      errors.last_name = 'Last Name must contain letters only'
+    }
     if (!formData.dob?.trim()) errors.dob = 'Date of Birth is required'
     if (!formData.gender?.trim()) errors.gender = 'Gender is required'
     if (!formData.street?.trim()) errors.street = 'Street Address is required'
     if (!formData.country?.trim()) errors.country = 'Country is required'
     if (!formData.state?.trim()) errors.state = 'State is required'
+    if (String(formData.country || 'India').trim().toLowerCase() === 'india') {
+      const zipDigits = String(formData.zip_code || '').trim()
+      if (zipDigits && !/^\d{6}$/.test(zipDigits)) {
+        errors.zip_code = 'Enter a valid 6-digit Indian pincode'
+      }
+    }
     const currentDialCode = getDialCode(formData.country)
     const primaryPhoneErr = validatePhoneForCountry(formData.mobile, formData.country, currentDialCode, {
       required: true,
@@ -760,10 +774,16 @@ function NewPatient() {
     try {
       const allRes = await patientService.getPatients()
       const matches = findDuplicatePatients(allRes?.data || [], {
+        patient_id: formData.patient_id,
         first_name: formData.first_name,
         last_name: formData.last_name,
+        gender: formData.gender,
         dob: formData.dob,
         mobile: formData.mobile || formData.phone1,
+        street: formData.street || formData.address,
+        city: formData.district_city || formData.city,
+        state: formData.state,
+        pincode: formData.zip_code || formData.pincode,
       })
       setDuplicateMatches(matches)
     } catch {
@@ -1026,28 +1046,38 @@ function NewPatient() {
                         <p className="mt-1 text-xs text-red-600 font-medium">{formErrors.dob}</p>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className={labelClass}>Age</label>
-                        <input type="number" className={inputClass} value={formData.age} onChange={(e) => updateFormField('age', e.target.value)} placeholder="Age" />
-                      </div>
-                      <div>
-                        <label className={labelClass}>Unit</label>
-                        <CustomSelect
-                          className={selectClass}
-                          value={formData.age_unit || 'Years'}
-                          onChange={(e) => {
-                            const newUnit = e.target.value;
-                            const newAge = formData.dob ? calculateAgeForUnit(formData.dob, newUnit) : formData.age;
-                            setFormData({ ...formData, age_unit: newUnit, age: newAge });
-                            applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: newAge, unit: newUnit });
-                          }}
-                        >
-                          <option value="Years">Years</option>
-                          <option value="Months">Months</option>
-                          <option value="Days">Days</option>
-                        </CustomSelect>
-                      </div>
+                    <div>
+                      <label className={labelClass}>Age (from DOB)</label>
+                      <input
+                        type="text"
+                        readOnly
+                        className={`${inputClass} bg-slate-100 text-slate-700 font-medium cursor-not-allowed`}
+                        value={(() => {
+                          if (!formData.dob) return ''
+                          const birth = new Date(`${String(formData.dob).slice(0, 10)}T00:00:00`)
+                          if (Number.isNaN(birth.getTime())) return ''
+                          const today = new Date()
+                          today.setHours(0, 0, 0, 0)
+                          if (birth > today) return ''
+                          let years = today.getFullYear() - birth.getFullYear()
+                          let months = today.getMonth() - birth.getMonth()
+                          let days = today.getDate() - birth.getDate()
+                          if (days < 0) {
+                            months -= 1
+                            const prevMonth = new Date(today.getFullYear(), today.getMonth(), 0)
+                            days += prevMonth.getDate()
+                          }
+                          if (months < 0) {
+                            years -= 1
+                            months += 12
+                          }
+                          const yLabel = `${years} ${years === 1 ? 'year' : 'years'}`
+                          const mLabel = `${months} ${months === 1 ? 'month' : 'months'}`
+                          const dLabel = `${days} ${days === 1 ? 'day' : 'days'}`
+                          return `${yLabel} ${mLabel} - ${dLabel}`
+                        })()}
+                        placeholder="Select Date of Birth"
+                      />
                     </div>
                     <div>
                       <label className={labelClass}>Gender *</label>
@@ -1732,7 +1762,7 @@ function NewPatient() {
                         Possible Duplicate Patient Detected ({duplicateMatches.length})
                       </p>
                       <p className="text-[11px] text-amber-800">
-                        An existing registered patient matches the name, date of birth, or phone number you entered. Please verify before creating a new record.
+                        An existing registered patient matches all mandatory details (Patient ID, name, gender, DOB, mobile number, and address). Please verify before creating a new record.
                       </p>
                       <div className="mt-1.5 space-y-1">
                         {duplicateMatches.slice(0, 3).map((m) => (

@@ -2830,6 +2830,24 @@ def update_scan_status(scan_id: int, data: dict, request: Request):
             detail="Once a scan is completed, its status cannot be changed back.",
         )
 
+    # Enforce only one scan in progress at a time across the clinic
+    if normalized_status == 'Scan In Progress' and current_norm != 'Scan In Progress':
+        active_other = conn.execute(
+            '''
+            SELECT id, patient_display_id FROM scans
+            WHERE id != ?
+              AND LOWER(COALESCE(status, '')) IN ('scan in progress', 'in progress', 'in_progress', 'inprogress')
+            LIMIT 1
+            ''',
+            (scan_id,),
+        ).fetchone()
+        if active_other:
+            conn.close()
+            raise HTTPException(
+                status_code=409,
+                detail="Another scan is already in progress. Complete or pause it before starting a new scan.",
+            )
+
     existing_completed_at = dict(scan).get('completed_at')
     completed_at_to_save = existing_completed_at
     if normalized_status == 'Scan completed' and not existing_completed_at:

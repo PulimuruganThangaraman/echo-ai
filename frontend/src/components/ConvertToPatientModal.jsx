@@ -1858,7 +1858,7 @@ export function ConvertToPatientForm({
         </div>
         <div className="p-5 space-y-3 text-xs text-slate-700">
           <p className="leading-relaxed">
-            An existing registered patient matches the name, date of birth, or phone number you entered. Please verify before continuing.
+            An existing registered patient matches all mandatory details (Patient ID, name, gender, DOB, mobile number, and address). Please verify before continuing.
           </p>
           <div className="space-y-1.5">
             {duplicateWarningMatches.slice(0, 3).map((m) => (
