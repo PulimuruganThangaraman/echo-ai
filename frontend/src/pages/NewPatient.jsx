@@ -333,10 +333,14 @@ function NewPatient() {
     if (field === 'taluk' || field === 'area' || field === 'district_city') {
       autoFilledAddressRef.current[field] = false
     }
-    setFormData((prev) => ({ ...prev, [field]: value }))
-    syncFieldError(field, value, hasSubmitted)
+    let nextValue = value
+    if ((field === 'first_name' || field === 'last_name') && typeof value === 'string' && value.length > 0) {
+      nextValue = value.charAt(0).toUpperCase() + value.slice(1)
+    }
+    setFormData((prev) => ({ ...prev, [field]: nextValue }))
+    syncFieldError(field, nextValue, hasSubmitted)
     if (field === 'age') {
-      applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: value, unit: formData.age_unit })
+      applyAgeBasedScanTypeSuggestion({ dob: formData.dob, age: nextValue, unit: formData.age_unit })
     }
   }
 

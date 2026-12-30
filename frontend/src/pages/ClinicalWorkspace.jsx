@@ -1202,6 +1202,26 @@ export default function ClinicalWorkspace({ initialType = 'Adult Echo' }) {
               Finalized / Read-only
             </span>
           )}
+          {isFinalized && (() => {
+            const activeVisit = visits.find((v) => String(v.id) === String(visitId))
+            const vType = `${activeVisit?.appointment_type || ''} ${activeVisit?.scan_type || ''} ${activeVisit?.visit_type || ''}`.toLowerCase()
+            const hasConsultation = vType.includes('consultation') || vType.includes('both')
+            if (!hasConsultation) return null
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(
+                    `/consultation-report?patient=${encodeURIComponent(String(patientId || ''))}&visit=${encodeURIComponent(String(visitId || ''))}`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b7a53] hover:bg-[#096444] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Open Consultation Report →</span>
+              </button>
+            )
+          })()}
           <span
             className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${overallStatusBadgeClass}`}
             title="Overall report status"

@@ -637,33 +637,35 @@ export default function CustomDatePicker({
               </div>
             )}
 
-            {pickerMode === 'years' && (
-              <div className="grid max-h-52 grid-cols-3 gap-1.5 overflow-y-auto py-1 pr-0.5">
-                {Array.from(
-                  { length: (parsedToday.year + 10) - 1900 + 1 },
-                  (_, idx) => (parsedToday.year + 10) - idx
-                ).map((yr) => {
-                  const isCurrent = yr === viewYear
-                  return (
-                    <button
-                      key={yr}
-                      type="button"
-                      onClick={() => {
-                        setViewYear(yr)
-                        setPickerMode('days')
-                      }}
-                      className={`rounded-lg py-2 text-xs transition cursor-pointer ${
-                        isCurrent
-                          ? 'bg-[#0b7a53] text-white font-bold'
-                          : 'text-slate-700 font-medium hover:bg-[#e9f3f0] hover:text-[#1f6b58]'
-                      }`}
-                    >
-                      {yr}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+            {pickerMode === 'years' && (() => {
+              const maxYr = max ? (parseYmd(max)?.year ?? parsedToday.year) : parsedToday.year + 10
+              const minYr = min ? (parseYmd(min)?.year ?? 1900) : 1900
+              const count = Math.max(1, maxYr - minYr + 1)
+              return (
+                <div className="grid max-h-52 grid-cols-3 gap-1.5 overflow-y-auto py-1 pr-0.5">
+                  {Array.from({ length: count }, (_, idx) => maxYr - idx).map((yr) => {
+                    const isCurrent = yr === viewYear
+                    return (
+                      <button
+                        key={yr}
+                        type="button"
+                        onClick={() => {
+                          setViewYear(yr)
+                          setPickerMode('days')
+                        }}
+                        className={`rounded-lg py-2 text-xs transition cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#0b7a53] text-white font-bold'
+                            : 'text-slate-700 font-medium hover:bg-[#e9f3f0] hover:text-[#1f6b58]'
+                        }`}
+                      >
+                        {yr}
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })()}
 
             {/* Footer: Clear & Today */}
             <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2">

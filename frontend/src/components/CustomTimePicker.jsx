@@ -17,7 +17,10 @@ function buildSlots(startHour, endHour, period) {
 }
 
 export const AM_SLOTS = buildSlots(8, 11, 'AM')
-export const PM_SLOTS = buildSlots(12, 17, 'PM')
+export const PM_SLOTS = [
+  ...buildSlots(12, 19, 'PM'),
+  { value: '20:00', label: '08:00 PM', minutes: 20 * 60 },
+]
 export const ALL_TIME_SLOTS = [...AM_SLOTS, ...PM_SLOTS]
 
 export function getAvailableTimeSlots({
@@ -286,7 +289,7 @@ export default function CustomTimePicker({
                       : 'text-slate-600 hover:text-slate-900 font-semibold cursor-pointer'
                 }`}
               >
-                <span>Afternoon (12:00 – 05:45 PM)</span>
+                <span>Afternoon / Evening (12:00 – 08:00 PM)</span>
                 <span className={`mt-0.5 text-[10px] font-medium ${activeTab === 'PM' ? 'text-[#0b7a53]/80' : 'text-slate-400'}`}>
                   {pmCount} {pmCount === 1 ? 'slot' : 'slots'}
                 </span>

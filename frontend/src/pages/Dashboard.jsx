@@ -748,10 +748,40 @@ export default function Dashboard() {
                 const statusMeta = getScanStatusMeta(scanStatus)
                 const StatusIcon = statusMeta.icon
 
+                const openDoctorScan = () => {
+                  if (currentUser?.isFrontDesk) return
+                  const isConsultOnly = String(scan.scanType || '').toLowerCase() === 'doctor consultation'
+                  if (isConsultOnly) {
+                    navigate(
+                      `/consultation-report?patient=${encodeURIComponent(String(scan.patientId || ''))}&visit=${encodeURIComponent(String(scan.visitId || ''))}`
+                    )
+                    return
+                  }
+                  const normalized = getNormalizedScanStatus(scan)
+                  const query = new URLSearchParams({
+                    patient: String(scan.patientId || ''),
+                    visit: String(scan.visitId || ''),
+                    type: String(scan.scanType || 'Adult Echo'),
+                    from: 'dashboard',
+                  })
+                  if (scan.id) query.set('scanId', String(scan.id))
+                  if (
+                    normalized === 'Report completed' ||
+                    normalized === 'Report finalized' ||
+                    normalized === 'Report dispatch'
+                  ) {
+                    query.set('tab', 'Preview')
+                  } else if (normalized === 'Waiting for Doctor Sign') {
+                    query.set('tab', 'Final Impression')
+                  }
+                  navigate(`/echo-studies?${query.toString()}`)
+                }
+
                 return (
                 <tr
                   key={scan.id}
-                  className="cursor-default transition hover:bg-slate-50/80"
+                  onClick={openDoctorScan}
+                  className={`${currentUser?.isFrontDesk ? 'cursor-default' : 'cursor-pointer'} transition hover:bg-slate-50/80`}
                 >
                   {/* Row # */}
                   <td className="py-3.5 px-4 text-slate-400 font-semibold">{idx + 1}</td>
@@ -1004,7 +1034,10 @@ export default function Dashboard() {
             onClick={(e) => e.stopPropagation()}
             className="fixed z-50 w-48 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
           >
-            {getScanStatusOptionsForUser(currentUser).map((opt) => {
+            {getScanStatusOptionsForUser(
+              currentUser,
+              String(menuScan.scanType || '').toLowerCase() === 'doctor consultation'
+            ).map((opt) => {
               const Icon = opt.icon
               const isSelected = currentMenuStatus === opt.value
               return (

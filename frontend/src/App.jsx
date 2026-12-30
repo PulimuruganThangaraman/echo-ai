@@ -24,6 +24,7 @@ import Notifications from './pages/Notifications'
 import FetalEchoReport from './pages/FetalEchoReport'
 import AdultEchoReport from './pages/AdultEchoReport'
 import PediatricEchoReport from './pages/PediatricEchoReport'
+import ConsultationReport from './pages/ConsultationReport'
 import EchoScan from './pages/EchoScan'
 import Profile from './pages/Profile'
 import BillingInsurance from './pages/BillingInsurance'
@@ -133,6 +134,9 @@ function App() {
         } />
         <Route path="/echo-studies" element={
           <ClinicalPage><ClinicalWorkspace initialType="Adult Echo" /></ClinicalPage>
+        } />
+        <Route path="/consultation-report" element={
+          <ProtectedPage><ConsultationReport /></ProtectedPage>
         } />
         <Route path="/fetal-echo-report" element={
           <ClinicalPage><FetalEchoReport /></ClinicalPage>

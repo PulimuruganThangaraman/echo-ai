@@ -144,7 +144,7 @@ export function computeHomeCardStats({
   const scheduledVisitCandidates = []
   todayRecords.forEach((rec) => {
     const normStatus = getNormalizedScanStatus(rec, visitMap)
-    if (normStatus !== 'Scan not started') return
+    if (normStatus !== 'Scan not started' && normStatus !== 'Consultation Not Started') return
     const hasVisit = rec.visit_id !== undefined && rec.visit_id !== null && String(rec.visit_id).trim() !== ''
     const key = hasVisit ? `visit:${rec.visit_id}` : `scan:${rec.id}`
     if (uniqueAppointmentKeys.has(key)) return
@@ -156,10 +156,10 @@ export function computeHomeCardStats({
     (a, b) => (parseScanDate(a.visit_date)?.getTime() || 0) - (parseScanDate(b.visit_date)?.getTime() || 0)
   )
 
-  // Card 2: Pending Scans (records that have entered the scan workflow and are not yet completed)
-  const pendingScans = activeVisitScans.filter((s) => {
+  // Card 2: Pending Scans (records that have entered the scan/consultation workflow and are not yet completed)
+  const pendingScans = [...activeVisitScans, ...consultationRows].filter((s) => {
     const st = getNormalizedScanStatus(s, visitMap)
-    return st === 'Scan In Progress' || st === 'Scan pending'
+    return st === 'Scan In Progress' || st === 'Scan pending' || st === 'Consultation In Progress'
   })
   const doneScans = activeVisitScans.filter((s) =>
     COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(s, visitMap))

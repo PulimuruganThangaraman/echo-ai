@@ -116,6 +116,7 @@ export default function Visits() {
   const [deleteError, setDeleteError] = useState('')
   const [convertToVisitConfirm, setConvertToVisitConfirm] = useState(null)
   const [convertingToVisitRecord, setConvertingToVisitRecord] = useState(null)
+  const [editingVisitRecord, setEditingVisitRecord] = useState(null)
   const [appointmentCategory, setAppointmentCategory] = useState('Scan') // 'Scan' | 'Doctor'
   const [consultantDoctor, setConsultantDoctor] = useState('Dr. Shanthi (Pediatric Cardiologist & Fetal Specialist)')
 
@@ -938,6 +939,9 @@ export default function Visits() {
     { key: 'all', label: 'All Visits', count: filterCounts.all, icon: CalendarCheck, color: 'text-purple-600' },
     { key: 'today', label: "Today's Appointments", count: filterCounts.today, icon: Clock, color: 'text-emerald-600' },
     { key: 'upcoming', label: 'Upcoming', count: filterCounts.upcoming, icon: Calendar, color: 'text-blue-600' },
+    { key: 'pending-scan', label: 'Pending Scan', count: enrichedVisits.filter((v) => !['cancelled', 'canceled'].includes(String(v.appointment_status || '').toLowerCase()) && ['scan not started', 'scan in progress', 'scan pending', 'scheduled', 'not started', ''].includes(String(v.matchedScanStatus || v.appointment_status || '').toLowerCase())).length, icon: Clock, color: 'text-amber-600' },
+    { key: 'waiting-signature', label: 'Report Waiting for Signature', count: enrichedVisits.filter((v) => String(v.matchedScanStatus || '').toLowerCase().includes('sign') || String(v.matchedScanStatus || '').toLowerCase().includes('waiting')).length, icon: FileText, color: 'text-indigo-600' },
+    { key: 'unfinished-report', label: 'Report to be Completed', count: enrichedVisits.filter((v) => { const sl = String(v.matchedScanStatus || '').toLowerCase(); return sl.includes('scan completed') || sl.includes('report in progress') || sl === 'draft' }).length, icon: FileText, color: 'text-teal-600' },
     { key: 'Adult Echo', label: 'Adult Echo', count: filterCounts.adult, icon: Heart, color: 'text-sky-600' },
     { key: 'Fetal Echo', label: 'Fetal Echo', count: filterCounts.fetal, icon: Baby, color: 'text-purple-600' },
     { key: 'Pediatric Echo', label: 'Pediatric Echo', count: filterCounts.pediatric, icon: Smile, color: 'text-amber-600' },
@@ -972,6 +976,15 @@ export default function Visits() {
         if (!v.isConsultation) return false
       } else if (af === 'scans') {
         if (v.isConsultation) return false
+      } else if (af === 'pending-scan') {
+        const sl = String(v.matchedScanStatus || v.appointment_status || '').toLowerCase()
+        if (isCancelled || !['scan not started', 'scan in progress', 'scan pending', 'scheduled', 'not started', ''].includes(sl)) return false
+      } else if (af === 'waiting-signature') {
+        const sl = String(v.matchedScanStatus || '').toLowerCase()
+        if (!sl.includes('sign') && !sl.includes('waiting')) return false
+      } else if (af === 'unfinished-report') {
+        const sl = String(v.matchedScanStatus || '').toLowerCase()
+        if (!sl.includes('scan completed') && !sl.includes('report in progress') && sl !== 'draft') return false
       } else if (af === 'cancelled') {
         if (String(v.appointment_status || '').trim().toLowerCase() !== 'cancelled') return false
       }
@@ -1463,9 +1476,34 @@ export default function Visits() {
             )}
           </div>
 
-          {/* Row 2: Visit Type Dropdown (Left) + Search Input (Right) */}
+          {/* Row 2: Search Input (Left) + Visit Type Dropdown (Right) */}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            {/* Visit Type Dropdown */}
+            {/* Search Input */}
+            <div className="relative w-full sm:w-72 md:w-80">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search patient, ID, doctor, scan..."
+                value={tableSearchQuery}
+                onChange={(e) => {
+                  setTableSearchQuery(e.target.value)
+                  setCurrentPage(1)
+                }}
+                className="w-full h-9 pl-9 pr-8 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100 transition"
+              />
+              {tableSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setTableSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Visit Type Dropdown (Right) */}
             <div className="relative shrink-0" ref={visitTypeRef}>
               <label className="block text-[11px] font-medium text-slate-500 mb-1 leading-none">
                 Visit Type
@@ -1500,7 +1538,7 @@ export default function Visits() {
                 <div
                   role="listbox"
                   aria-label="Visit Type filter"
-                  className="absolute left-0 top-full mt-1.5 z-30 w-64 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl"
+                  className="absolute right-0 top-full mt-1.5 z-30 w-64 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl"
                 >
                   {filterTabs.map((tab) => {
                     const Icon = tab.icon
@@ -1538,31 +1576,6 @@ export default function Visits() {
                 </div>
               )}
             </div>
-
-            {/* Search Input */}
-            <div className="relative w-full sm:w-72 md:w-80">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search patient, ID, doctor, scan..."
-                value={tableSearchQuery}
-                onChange={(e) => {
-                  setTableSearchQuery(e.target.value)
-                  setCurrentPage(1)
-                }}
-                className="w-full h-9 pl-9 pr-8 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100 transition"
-              />
-              {tableSearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setTableSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                  aria-label="Clear search"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
           </div>
         </div>
         )}
@@ -1591,13 +1604,13 @@ export default function Visits() {
                 <th className="py-3 px-4 whitespace-nowrap">
                   {isPatientVisitsPage ? 'Visit Date & Time' : 'Appointment Registration'}
                 </th>
+                {!isPatientVisitsPage && (
+                  <th className="py-3 px-4 whitespace-nowrap">Visit Date</th>
+                )}
                 <th className="py-3 px-4 min-w-[170px] whitespace-nowrap">Name</th>
                 <th className="py-3 px-4 whitespace-nowrap">Gender</th>
                 <th className="py-3 px-4 whitespace-nowrap">Contact Details</th>
                 <th className="py-3 px-4 whitespace-nowrap">Scan / Appointment Type</th>
-                {!isPatientVisitsPage && (
-                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                )}
                 <th className="py-3 px-4 whitespace-nowrap">Priority</th>
                 {isPatientVisitsPage ? (
                   <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
@@ -1628,6 +1641,7 @@ export default function Visits() {
                 const handleRowAction = () => {
                   if (isRegistered && !isCancelled) {
                     setSchedulePatientId(String(visit.patient?.id || visit.patient_id || ''))
+                    setEditingVisitRecord(visit)
                     setAppointmentCategory('Scan')
                     setBookingModalOpen(true)
                     return
@@ -1686,6 +1700,15 @@ export default function Visits() {
                         : visit.registrationDateText}
                     </td>
 
+                    {/* 3b. Visit Date (Appointments Directory) */}
+                    {!isPatientVisitsPage && (
+                      <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
+                        {visit.dateInfo?.full && visit.dateInfo.full !== '—'
+                          ? visit.dateInfo.full
+                          : '—'}
+                      </td>
+                    )}
+
                     {/* 3. Name (Combined First Name + Last Name) */}
                     <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
                       {visit.patientName}
@@ -1710,37 +1733,6 @@ export default function Visits() {
                     <td className="py-3 px-4 whitespace-nowrap">
                       {getScanBadge(visit.scanType, visit.isConsultation)}
                     </td>
-
-                    {/* 6b. Current Status (Read-only) */}
-                    {!isPatientVisitsPage && (
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        {(() => {
-                          const linkedStatus = convertedVisitStatusBySourceId.get(String(visit.id))
-                          const statusLabel = isCancelled
-                            ? 'Cancelled'
-                            : linkedStatus ||
-                              visit.matchedScanStatus ||
-                              visit.appointment_status ||
-                              (visit.is_draft ? 'Draft' : 'Scheduled')
-                          const sl = String(statusLabel).toLowerCase()
-                          const textClass =
-                            sl.includes('cancel')
-                              ? 'text-rose-600'
-                              : sl.includes('completed') || sl.includes('finalized') || sl.includes('dispatch')
-                                ? 'text-emerald-700'
-                                : sl.includes('progress')
-                                  ? 'text-blue-700'
-                                  : sl.includes('pending') || sl.includes('waiting')
-                                    ? 'text-amber-700'
-                                    : 'text-slate-600'
-                          return (
-                            <span className={`text-xs font-semibold ${textClass}`}>
-                              {statusLabel}
-                            </span>
-                          )
-                        })()}
-                      </td>
-                    )}
 
                     {/* 7. Priority */}
                     <td
@@ -2060,12 +2052,14 @@ export default function Visits() {
           setBookingModalOpen(false)
           setSchedulePatientId('')
           setConvertingToVisitRecord(null)
+          setEditingVisitRecord(null)
         }}
         patients={patients}
         patientOptions={patientOptions}
         initialPatientId={schedulePatientId || selectedPatient || patientParam}
         initialCategory={appointmentCategory}
         conversionVisit={convertingToVisitRecord}
+        editVisit={editingVisitRecord}
         referralOptions={referralOptions}
         consultantDoctors={consultantDoctors}
         currentUser={currentUser}

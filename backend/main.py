@@ -1926,9 +1926,16 @@ def get_all_visits(registered_only: bool = Query(False), unregistered_only: bool
 @app.get('/api/visits/next-serial')
 def get_next_visit_serial():
     conn = get_db()
-    row = conn.execute('SELECT COALESCE(MAX(s_no), 0) AS max_s_no FROM visits').fetchone()
+    row = conn.execute(
+        '''
+        SELECT COUNT(*) AS active_count FROM visits
+        WHERE id NOT IN (
+            SELECT source_visit_id FROM visits WHERE source_visit_id IS NOT NULL
+        )
+        '''
+    ).fetchone()
     conn.close()
-    next_s_no = int((row['max_s_no'] if row else 0) or 0) + 1
+    next_s_no = int((row['active_count'] if row else 0) or 0) + 1
     return {"success": True, "data": {"next_s_no": next_s_no}}
 
 

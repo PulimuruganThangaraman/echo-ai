@@ -31,12 +31,28 @@ export const FRONT_DESK_SCAN_STATUS_OPTIONS = SCAN_STATUS_OPTIONS.filter((opt) =
   FRONT_DESK_ALLOWED_STATUS_VALUES.has(opt.value)
 )
 
-export function getScanStatusOptionsForUser(user) {
+export const CONSULTATION_STATUS_OPTIONS = [
+  { value: 'Consultation Not Started', label: 'Consultation Not Started', icon: Circle, tone: 'neutral' },
+  { value: 'Consultation In Progress', label: 'Consultation In Progress', icon: Play, tone: 'blue' },
+  { value: 'Consultation Completed', label: 'Consultation Completed', icon: CheckCircle2, tone: 'green' },
+  { value: 'Report finalized', label: 'Report finalized', icon: FileCheck2, tone: 'green-strong' },
+  { value: 'Report dispatch', label: 'Report dispatch', icon: Send, tone: 'slate' },
+]
+
+export const FRONT_DESK_CONSULTATION_STATUS_OPTIONS = CONSULTATION_STATUS_OPTIONS.filter((opt) =>
+  ['Consultation Not Started', 'Consultation In Progress', 'Consultation Completed'].includes(opt.value)
+)
+
+export function getScanStatusOptionsForUser(user, isConsultation = false) {
+  if (isConsultation) {
+    return user?.isFrontDesk ? FRONT_DESK_CONSULTATION_STATUS_OPTIONS : CONSULTATION_STATUS_OPTIONS
+  }
   return user?.isFrontDesk ? FRONT_DESK_SCAN_STATUS_OPTIONS : SCAN_STATUS_OPTIONS
 }
 
 export const COMPLETED_STAGE_STATUSES = new Set([
   'Scan completed',
+  'Consultation Completed',
   'Report in progress',
   'Report completed',
   'Report finalized',
@@ -56,25 +72,45 @@ export const LEGACY_STATUS_MAP = {
   'draft': 'Scan pending',
   'scan completed': 'Scan completed',
   'completed': 'Scan completed',
+  'consultation not started': 'Consultation Not Started',
+  'consultation in progress': 'Consultation In Progress',
+  'consultation completed': 'Consultation Completed',
   'report in progress': 'Report in progress',
   'report completed': 'Report completed',
   'report finalized': 'Report finalized',
+  'report finalised': 'Report finalized',
   'report dispatch': 'Report dispatch',
   'report dispatched': 'Report dispatch',
 }
 
 export function getNormalizedScanStatus(scan, visitMap = null) {
-  const raw = scan?.isConsultation
+  const isConsult = Boolean(scan?.isConsultation)
+  const raw = isConsult
     ? (scan.visit_id !== undefined && scan.visit_id !== null && visitMap
       ? visitMap.get(String(scan.visit_id))?.appointment_status
       : '')
     : scan?.status
   const key = String(raw || '').trim().toLowerCase()
+  if (isConsult) {
+    if (key === 'consultation in progress' || key === 'in progress' || key === 'in_progress') {
+      return 'Consultation In Progress'
+    }
+    if (key === 'consultation completed' || key === 'completed') {
+      return 'Consultation Completed'
+    }
+    if (key === 'report finalized' || key === 'report finalised') return 'Report finalized'
+    if (key === 'report dispatch' || key === 'report dispatched') return 'Report dispatch'
+    return 'Consultation Not Started'
+  }
   return LEGACY_STATUS_MAP[key] || 'Scan not started'
 }
 
 export function getScanStatusMeta(status) {
-  return SCAN_STATUS_OPTIONS.find((opt) => opt.value === status) || SCAN_STATUS_OPTIONS[0]
+  return (
+    SCAN_STATUS_OPTIONS.find((opt) => opt.value === status) ||
+    CONSULTATION_STATUS_OPTIONS.find((opt) => opt.value === status) ||
+    SCAN_STATUS_OPTIONS[0]
+  )
 }
 
 // Manual priority wins; before anyone sets it, fall back to the AI abnormal flag.

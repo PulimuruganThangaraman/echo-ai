@@ -71,6 +71,14 @@ export default function Reports() {
     }
   }, [fetchRegisteredReports])
 
+  // Keep selectedStatus synced with URL query param when navigating from Home cards
+  useEffect(() => {
+    const paramStatus = searchParams.get('status')
+    if (paramStatus !== null) {
+      setSelectedStatus(paramStatus || 'All')
+    }
+  }, [searchParams])
+
   // Reset to page 1 on filter or search changes
   useEffect(() => {
     setCurrentPage(1)
@@ -137,22 +145,25 @@ export default function Reports() {
   }
 
   const isReportCompleteChecked = (scan) => {
+    if (scan?.is_finalized === 1 || scan?.is_finalized === true) return true
+    if (scan?.isConsultationReport && isReportPrintableStatus(getEffectiveReportStatus(scan))) return true
     const matchedReport = getMatchedClinicalReport(scan)
 
     if (matchedReport) {
+      if (matchedReport.is_finalized === 1 || matchedReport.is_finalized === true) return true
       let parsed = matchedReport.data || {}
       if (typeof matchedReport.findings === 'string' && matchedReport.findings.trim().startsWith('{')) {
         try {
           parsed = { ...parsed, ...JSON.parse(matchedReport.findings) }
         } catch {}
       }
-      return parsed.reportCompleted === true
+      return parsed.reportCompleted === true || parsed.isFinalized === true
     }
 
     if (typeof scan?.findings === 'string' && scan.findings.trim().startsWith('{')) {
       try {
         const parsedScan = JSON.parse(scan.findings)
-        return parsedScan.reportCompleted === true
+        return parsedScan.reportCompleted === true || parsedScan.isFinalized === true
       } catch {}
     }
 
@@ -169,9 +180,33 @@ export default function Reports() {
   ])
 
   const filteredReports = useMemo(() => {
-    return scans.filter((scan) => {
+    const consultationRows = clinicalReports
+      .filter((cr) => {
+        const typeStr = String(cr.scan_type || '').toLowerCase()
+        if (!typeStr.includes('consultation')) return false
+        const statusNorm = normalizeReportStatus(cr.status || (cr.is_finalized ? 'Report finalized' : 'Draft'))
+        return statusNorm === 'Report finalized' || statusNorm === 'Report completed' || statusNorm === 'Report dispatch'
+      })
+      .map((cr) => ({
+        id: `consult-report-${cr.id}`,
+        report_id: cr.id,
+        patient_id: cr.patient_id,
+        visit_id: cr.visit_id,
+        scan_type: 'Doctor Consultation',
+        status: cr.status || (cr.is_finalized ? 'Report finalized' : 'Report completed'),
+        diagnosis: cr.diagnosis || 'Consultation Report',
+        impression: cr.diagnosis || 'Consultation Report',
+        findings: cr.findings,
+        is_finalized: cr.is_finalized,
+        print_options_confirmed: true,
+        created_at: cr.updated_at || cr.created_at,
+        isConsultationReport: true,
+      }))
+
+    const combined = [...scans, ...consultationRows]
+    return combined.filter((scan) => {
       const rowStatus = getEffectiveReportStatus(scan)
-      // Only show reports once the scan has been completed (applies to Doctor, Front Desk, and Clinician)
+      // Only show reports once the scan has been completed (or finalized consultation report)
       if (!SCAN_COMPLETED_AND_LATER_STATUSES.has(rowStatus)) {
         return false
       }
@@ -190,7 +225,7 @@ export default function Reports() {
             : rowStatus === selectedStatus)
       return matchesSearch && matchesType && matchesStatus
     })
-  }, [scans, patientMap, searchQuery, selectedScanType, selectedStatus])
+  }, [scans, clinicalReports, patientMap, searchQuery, selectedScanType, selectedStatus])
 
   const totalItems = filteredReports.length
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
@@ -225,6 +260,12 @@ export default function Reports() {
 
   const openReport = (scan, { preview = false } = {}) => {
     if (isFrontDesk) return
+    if (scan?.isConsultationReport || String(scan?.scan_type || '').toLowerCase() === 'doctor consultation') {
+      navigate(
+        `/consultation-report?patient=${encodeURIComponent(String(scan.patient_id || ''))}&visit=${encodeURIComponent(String(scan.visit_id || ''))}${preview ? '&print=1' : ''}`
+      )
+      return
+    }
     const studyType = resolveStudyType(scan)
     if (!studyType) {
       setNavigationError(
@@ -255,6 +296,12 @@ export default function Reports() {
 
   const openFrontDeskPrintPreview = async (scan) => {
     if (!isReportPrintableStatus(getEffectiveReportStatus(scan))) return
+    if (scan?.isConsultationReport || String(scan?.scan_type || '').toLowerCase() === 'doctor consultation') {
+      navigate(
+        `/consultation-report?patient=${encodeURIComponent(String(scan.patient_id || ''))}&visit=${encodeURIComponent(String(scan.visit_id || ''))}&print=1`
+      )
+      return
+    }
     const studyType = resolveStudyType(scan)
     if (!studyType) {
       setNavigationError(
@@ -582,18 +629,18 @@ export default function Reports() {
                         ) : (
                           <button
                             type="button"
-                            disabled={!isCompleteChecked}
+                            disabled={!(isCompleteChecked || isComplete)}
                             onClick={() => {
-                              if (!isCompleteChecked) return
+                              if (!(isCompleteChecked || isComplete)) return
                               openReport(report, { preview: true })
                             }}
                             title={
-                              isCompleteChecked
+                              isCompleteChecked || isComplete
                                 ? 'Open report preview to print'
                                 : 'Mark Complete in Final Impression to enable printing'
                             }
                             className={`inline-flex items-center gap-1.5 justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                              isCompleteChecked
+                              isCompleteChecked || isComplete
                                 ? 'text-white bg-[#0b7a53] hover:bg-[#096444] cursor-pointer'
                                 : 'text-slate-400 bg-slate-100 cursor-not-allowed opacity-70'
                             }`}
