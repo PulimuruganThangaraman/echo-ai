@@ -7,6 +7,7 @@ import {
   Users,
   Calendar,
   FileText,
+  BarChart3,
   Settings,
   Power,
   User,
@@ -78,6 +79,9 @@ function Sidebar() {
       { path: '/patients', icon: Users, label: 'Patients' },
       { path: '/visits', icon: Calendar, label: 'Appointment' },
       { path: '/reports', icon: FileText, label: 'Reports' },
+      ...(!currentUser.isClinician
+        ? [{ path: '/analytics', icon: BarChart3, label: 'Analytics' }]
+        : []),
       { path: '/settings', icon: Settings, label: 'Settings' },
     ]
 

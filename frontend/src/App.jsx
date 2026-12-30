@@ -27,7 +27,7 @@ import PediatricEchoReport from './pages/PediatricEchoReport'
 import EchoScan from './pages/EchoScan'
 import Profile from './pages/Profile'
 import BillingInsurance from './pages/BillingInsurance'
-import { getCurrentUser } from './api/authService'
+import { getCurrentUser, isDoctorOnlyRole } from './api/authService'
 import { ThemeProvider } from './context/ThemeContext'
 
 function isSignedIn() {
@@ -57,6 +57,27 @@ function ClinicalPage({ children }) {
     return (
       <Layout>
         <AccessRestricted />
+      </Layout>
+    )
+  }
+
+  return <Layout>{children}</Layout>
+}
+
+// Doctor/Founder-only routes (excludes both Front Desk and Clinician)
+function DoctorOnlyPage({ children }) {
+  if (!isSignedIn()) {
+    return <Navigate to="/" replace />
+  }
+
+  const user = getCurrentUser()
+  if (!isDoctorOnlyRole(user)) {
+    return (
+      <Layout>
+        <AccessRestricted
+          title="Analytics Access Restricted"
+          message="The Analytics workspace is currently restricted to Doctor / Founder accounts only."
+        />
       </Layout>
     )
   }
@@ -174,7 +195,7 @@ function App() {
           <Navigate to="/dashboard" replace />
         } />
         <Route path="/analytics" element={
-          <ClinicalPage><Analytics /></ClinicalPage>
+          <DoctorOnlyPage><Analytics /></DoctorOnlyPage>
         } />
         <Route path="/administration" element={
           <ClinicalPage><Administration /></ClinicalPage>

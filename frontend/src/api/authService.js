@@ -60,6 +60,11 @@ export function hasClinicalAccess(userOrRole) {
   return !isFrontDeskRole(role)
 }
 
+export function isDoctorOnlyRole(userOrRole) {
+  const role = typeof userOrRole === 'string' ? userOrRole : userOrRole?.role
+  return !isFrontDeskRole(role) && !isClinicianRole(role)
+}
+
 function resolveRoleLabel(role) {
   if (isFrontDeskRole(role)) return 'Front Desk Assistant'
   if (isClinicianRole(role)) return 'Clinician'
@@ -74,6 +79,7 @@ export function getCurrentUser() {
       const role = parsed.role || 'Founder'
       const isFrontDesk = isFrontDeskRole(role)
       const isClinician = isClinicianRole(role)
+      const isDoctor = !isFrontDesk && !isClinician
       return {
         name: parsed.name || (isFrontDesk ? 'Priya Sharma' : isClinician ? 'Dr Arjun Nair' : 'Dr Shanthi'),
         role: role,
@@ -83,6 +89,7 @@ export function getCurrentUser() {
         department: parsed.department || (isFrontDesk ? 'Patient Intake & Reception' : isClinician ? 'Clinical Echocardiography' : 'Pediatric & Fetal Cardiology'),
         isFrontDesk,
         isClinician,
+        isDoctor,
       }
     }
   } catch (e) {
@@ -99,6 +106,7 @@ export function getCurrentUser() {
     department: 'Pediatric & Fetal Cardiology',
     isFrontDesk: false,
     isClinician: false,
+    isDoctor: true,
   }
 }
 

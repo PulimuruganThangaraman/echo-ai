@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CustomSelect from '../components/CustomSelect'
 import {
@@ -13,7 +13,13 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  BarChart3,
+  Bookmark,
   Eye,
+  FileText,
+  Layers,
+  Stethoscope,
+  Users,
   CheckCircle2,
   AlertTriangle,
   X,
@@ -22,9 +28,17 @@ import {
   Calendar,
 } from 'lucide-react'
 import { FieldGrid, Section, Tabs, Workspace } from '../components/WorkspaceUI'
+import {
+  AnalyticsFilterBar,
+  OverviewTab,
+  PatientsAppointmentsTab,
+  ConsultationsTab,
+  ClinicalReportsTab,
+} from '../components/AnalyticsOverview'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
+import { computeAnalyticsDataset, DATE_RANGE_PRESETS } from '../utils/analyticsStats'
 
 const f = (key, label, type = 'text', options, addable = false) => ({
   key,
@@ -80,24 +94,71 @@ const columnNames = [
 ]
 
 export default function Analytics() {
-  const [tab, setTab] = useState('Advanced query')
+  const [tab, setTab] = useState('Overview')
   const [patients, setPatients] = useState([])
+  const [visits, setVisits] = useState([])
   const [scans, setScans] = useState([])
+  const [clinicalReports, setClinicalReports] = useState([])
   const [saved, setSaved] = useState([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState(initial)
   const [columns, setColumns] = useState(columnNames)
 
-  useEffect(() => {
+  // Shared filters for Analytics dashboard tabs
+  const [preset, setPreset] = useState('30d')
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
+  const [scanTypeFilter, setScanTypeFilter] = useState('All')
+  const [granularity, setGranularity] = useState('day')
+  const [registeredOnly, setRegisteredOnly] = useState(true)
+
+  const loadAnalyticsData = useCallback(() => {
     Promise.all([
-      patientService.getPatients(),
-      scanService.getScans(),
-      workspaceService.list('saved-queries'),
-    ]).then(([p, s, q]) => {
-      setPatients(p.data || [])
-      setScans(s.data || [])
-      setSaved(q.data || [])
-    })
+      patientService.getPatients().catch(() => ({ data: [] })),
+      patientService.getAllVisits().catch(() => ({ data: [] })),
+      scanService.getScans().catch(() => ({ data: [] })),
+      workspaceService.getReports().catch(() => ({ data: [] })),
+      workspaceService.list('saved-queries').catch(() => ({ data: [] })),
+    ])
+      .then(([p, v, s, cr, q]) => {
+        setPatients(p?.data || [])
+        setVisits(v?.data || [])
+        setScans(s?.data || [])
+        setClinicalReports(cr?.data || [])
+        setSaved(q?.data || [])
+      })
+      .finally(() => setLoading(false))
   }, [])
+
+  useEffect(() => {
+    loadAnalyticsData()
+    const handleSync = () => loadAnalyticsData()
+    window.addEventListener('echoai_scans_updated', handleSync)
+    window.addEventListener('echoai_visits_updated', handleSync)
+    window.addEventListener('echoai_patients_updated', handleSync)
+    return () => {
+      window.removeEventListener('echoai_scans_updated', handleSync)
+      window.removeEventListener('echoai_visits_updated', handleSync)
+      window.removeEventListener('echoai_patients_updated', handleSync)
+    }
+  }, [loadAnalyticsData])
+
+  const analytics = useMemo(
+    () =>
+      computeAnalyticsDataset({
+        patients,
+        visits,
+        scans,
+        clinicalReports,
+        preset,
+        customFrom,
+        customTo,
+        scanType: scanTypeFilter,
+        granularity,
+        registeredOnly,
+      }),
+    [patients, visits, scans, clinicalReports, preset, customFrom, customTo, scanTypeFilter, granularity, registeredOnly],
+  )
 
   const rows = useMemo(
     () =>
@@ -252,22 +313,108 @@ export default function Analytics() {
     ]
   }, [rows])
 
+  const isOverviewTab =
+    tab === 'Overview' ||
+    tab === 'Patients & Appointments' ||
+    tab === 'Consultations' ||
+    tab === 'Clinical & Reports'
+
+  const analyticsTabs = [
+    { key: 'Overview', label: 'Overview', icon: BarChart3 },
+    { key: 'Patients & Appointments', label: 'Patients & Appointments', icon: Users },
+    { key: 'Consultations', label: 'Consultations', icon: Stethoscope },
+    { key: 'Clinical & Reports', label: 'Clinical & Reports', icon: FileText },
+    { key: 'Advanced query', label: 'Advanced query', icon: Layers },
+    { key: 'Saved queries', label: 'Saved queries', icon: Bookmark },
+  ]
+
   return (
-    <Workspace
-      title="Queries & analytics"
-      description="Advanced clinical queries, reusable search definitions, printable columns and scan statistics."
-      actions={
-        <button className="secondary-button" onClick={() => exportCsv()}>
-          <Download className="h-4 w-4" />
-          Export selected columns
-        </button>
-      }
-    >
-      <Tabs
-        items={['Advanced query', 'Saved queries', 'Statistics']}
-        value={tab}
-        onChange={setTab}
-      />
+    <div className="space-y-4">
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eaf5f0] text-[#147a57]">
+            <BarChart3 className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 leading-tight">
+              Analytics &amp; Queries
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Doctor-only practice trends, patient &amp; appointment breakdowns, consultation statistics, and saved query tools.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {(tab === 'Advanced query' || tab === 'Saved queries') ? (
+            <button className="secondary-button" onClick={() => exportCsv()}>
+              <Download className="h-4 w-4" />
+              Export selected columns
+            </button>
+          ) : (
+            <div className="relative flex items-center w-48">
+              <Calendar className="pointer-events-none absolute left-3 z-10 h-3.5 w-3.5 text-slate-600" />
+              <CustomSelect
+                aria-label="Quick Date Range"
+                value={preset}
+                onChange={(e) => setPreset(e?.target ? e.target.value : e)}
+                options={DATE_RANGE_PRESETS}
+                className="h-9 w-full rounded-full border border-slate-200 bg-white pl-8 pr-3.5 text-xs font-medium text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Horizontal Pill Tabs with Icons */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+        {analyticsTabs.map((item) => {
+          const TabIcon = item.icon
+          const active = tab === item.key
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setTab(item.key)}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-medium transition cursor-pointer ${
+                active
+                  ? 'bg-[#147a57] text-white shadow-2xs'
+                  : 'bg-white text-slate-700 border border-slate-200/90 hover:bg-[#f4f9f6] hover:text-[#147a57]'
+              }`}
+            >
+              <TabIcon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-white' : 'text-slate-500'}`} />
+              <span>{item.label}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {isOverviewTab && (
+        <AnalyticsFilterBar
+          preset={preset}
+          setPreset={setPreset}
+          customFrom={customFrom}
+          setCustomFrom={setCustomFrom}
+          customTo={customTo}
+          setCustomTo={setCustomTo}
+          scanType={scanTypeFilter}
+          setScanType={setScanTypeFilter}
+          granularity={granularity}
+          setGranularity={setGranularity}
+          registeredOnly={registeredOnly}
+          setRegisteredOnly={setRegisteredOnly}
+        />
+      )}
+
+      {tab === 'Overview' && (
+        <OverviewTab analytics={analytics} loading={loading} onNavigateTab={setTab} />
+      )}
+
+      {tab === 'Patients & Appointments' && <PatientsAppointmentsTab analytics={analytics} />}
+
+      {tab === 'Consultations' && <ConsultationsTab analytics={analytics} scanType={scanTypeFilter} />}
+
+      {tab === 'Clinical & Reports' && <ClinicalReportsTab analytics={analytics} />}
 
       {tab === 'Advanced query' && (
         <>
@@ -452,7 +599,7 @@ export default function Analytics() {
           </Section>
         </>
       )}
-    </Workspace>
+    </div>
   )
 }
 
