@@ -68,19 +68,26 @@ export function MeasurementInput({ field, data, setData, error, manualOverride =
   )
 }
 
-const PEDIATRIC_Z_HINT = 'Manual entry: no validated pediatric reference is configured'
+const PEDIATRIC_Z_HINT = 'No published Z-score reference'
 
 function ZScoreInput({ field, data, setData, hint = PEDIATRIC_Z_HINT }) {
   const key = `${field.key}ZScore`
+  const manual = data[key] ?? ''
+  const autoZ = data[`${field.key}ZScoreCalc`] ?? ''
+  const isAuto = isBlank(manual) && !isBlank(autoZ)
+  const displayValue = isAuto ? autoZ : manual
+  const resolvedHint = typeof hint === 'function' ? hint(field) : hint
   return (
     <input
       type="text"
       inputMode="decimal"
       aria-label={`${field.label} Z-score`}
-      title={hint === PEDIATRIC_Z_HINT && PEDIATRIC_Z_REFERENCES[field.key]?.source || hint}
+      title={resolvedHint === PEDIATRIC_Z_HINT ? (PEDIATRIC_Z_REFERENCES[field.key]?.source || resolvedHint) : resolvedHint}
       placeholder="Z"
-      value={data[key] ?? ''}
-      className="field-control h-9 px-2 text-center"
+      value={displayValue}
+      className={`field-control h-9 px-2 text-center ${
+        isAuto ? 'border-dashed bg-slate-100 font-semibold text-teal-800' : ''
+      }`}
       onChange={(e) => {
         if (/^[-+]?\d*\.?\d*$/.test(e.target.value)) setKey(setData, key, e.target.value)
       }}

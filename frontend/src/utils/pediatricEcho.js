@@ -8,32 +8,209 @@ import {
   pediatricMModeFields,
   pediatricRetiredFields,
 } from '../data/pediatricEchoFields.js'
-import { bernoulli, fractionalShortening, isBlank, mostellerBsa, positive, ratio } from './echoMath.js'
+import {
+  bernoulli,
+  duboisBsaNum,
+  fractionalShortening,
+  haycockBsaNum,
+  isBlank,
+  mostellerBsa,
+  positive,
+  ratio,
+  resolveAgeMonths,
+} from './echoMath.js'
 
 export const PED_SCHEMA_VERSION = 2
 
 export { isBlank }
 
-// ---- Z-scores ----
-// No validated pediatric reference ships with the app: the existing ones are fetal and use gestational age, so
-// they must not be applied here. To enable automatic Z-scores, register a verified equation per field key:
-//   tvAnnulus: { source: 'citation', zScore: ({ value, height, weight, bsa }) => number }
-// `value` is in the field's own unit and `bsa` is Mosteller. If the reference used another BSA formula (many use
-// Haycock), derive BSA inside zScore from height and weight.
-export const PEDIATRIC_Z_REFERENCES = {}
+// ---- Z-scores (Echo_Zscore_Calculator.xlsx: Lopez 2017, Pettersen 2008, Koestenberger 2009 & 2012) ----
+const lopezRef = (k, sdK) => ({
+  source: 'BSA (Haycock) · Lopez 2017, Pediatric Heart Network',
+  zScore: ({ value, bsaHaycock }) => {
+    if (!bsaHaycock || bsaHaycock <= 0) return NaN
+    const rootBsa = Math.sqrt(bsaHaycock)
+    const sd = sdK * rootBsa
+    if (!Number.isFinite(sd) || sd <= 0) return NaN
+    return (value - k * rootBsa) / sd
+  },
+})
 
-export function calculatePediatricZScore(key, data, references = PEDIATRIC_Z_REFERENCES) {
+const pettersenRef = (b0, b1, b2, b3, mse, isMm = false) => ({
+  source: 'BSA (Du Bois) · Pettersen 2008',
+  zScore: ({ value, bsaDuBois }) => {
+    if (!bsaDuBois || bsaDuBois <= 0) return NaN
+    const valueCm = isMm ? value / 10 : value
+    if (!valueCm || valueCm <= 0) return NaN
+    const predicted = b0 + b1 * bsaDuBois + b2 * bsaDuBois ** 2 + b3 * bsaDuBois ** 3
+    const sd = Math.sqrt(mse)
+    if (!Number.isFinite(sd) || sd <= 0) return NaN
+    return (Math.log(valueCm) - predicted) / sd
+  },
+})
+
+// Koestenberger 2009 (TAPSE): [fromMonths, meanCm, minus2SdCm, plus2SdCm]
+export const PEDIATRIC_TAPSE_TABLE = [
+  [0, 0.91, 0.68, 1.15],
+  [1, 1.14, 0.85, 1.42],
+  [4, 1.31, 1.01, 1.65],
+  [7, 1.44, 1.13, 1.77],
+  [12, 1.55, 1.25, 1.88],
+  [24, 1.65, 1.36, 1.94],
+  [36, 1.74, 1.48, 2.02],
+  [48, 1.82, 1.56, 2.07],
+  [60, 1.87, 1.6, 2.13],
+  [72, 1.9, 1.62, 2.18],
+  [84, 1.94, 1.64, 2.25],
+  [96, 1.97, 1.67, 2.28],
+  [108, 2.01, 1.73, 2.3],
+  [120, 2.05, 1.79, 2.31],
+  [132, 2.1, 1.83, 2.36],
+  [144, 2.14, 1.84, 2.43],
+  [156, 2.2, 1.85, 2.54],
+  [168, 2.26, 1.87, 2.65],
+  [180, 2.33, 1.93, 2.75],
+  [192, 2.39, 1.98, 2.78],
+  [204, 2.45, 2.04, 2.88],
+  [216, 2.47, 2.05, 2.91],
+]
+
+// Koestenberger 2012 (MAPSE): [fromMonths, minus2SdCm, plus2SdCm] (12-23 months has no data in source)
+export const PEDIATRIC_MAPSE_TABLE = [
+  [0, 0.38, 0.76],
+  [1, 0.47, 0.86],
+  [2, 0.5, 0.96],
+  [3, 0.56, 0.97],
+  [6, 0.63, 1.06],
+  [9, 0.7, 1.13],
+  [12, null, null],
+  [24, 0.87, 1.28],
+  [36, 0.92, 1.31],
+  [48, 0.93, 1.36],
+  [60, 0.92, 1.48],
+  [72, 1.03, 1.54],
+  [84, 1.08, 1.49],
+  [96, 1.05, 1.53],
+  [108, 1.04, 1.73],
+  [120, 1.11, 1.64],
+  [132, 1.2, 1.55],
+  [144, 1.16, 1.66],
+  [156, 1.2, 1.71],
+  [168, 1.21, 1.69],
+  [180, 1.32, 1.84],
+  [192, 1.34, 1.93],
+  [204, 1.3, 1.93],
+  [216, 1.31, 1.95],
+]
+
+function lookupAgeRow(table, ageMonths) {
+  if (ageMonths === null || ageMonths === undefined || !Number.isFinite(ageMonths) || ageMonths < 0 || ageMonths >= 228) {
+    return null
+  }
+  let matched = null
+  for (const row of table) {
+    if (ageMonths >= row[0]) matched = row
+    else break
+  }
+  return matched
+}
+
+export const PEDIATRIC_Z_REFERENCES = {
+  // 2D measurements (Lopez 2017, Haycock BSA; DAO uses Pettersen 2008, Du Bois BSA)
+  mvAnnulus4ch: lopezRef(2.23, 0.22),
+  mvAnnulusLat: lopezRef(2.31, 0.24),
+  tvAnnulus: lopezRef(2.36, 0.29),
+  avAnnulus: lopezRef(1.48, 0.14),
+  pvAnnulus: lopezRef(2.01, 0.28),
+  mpa: lopezRef(1.82, 0.24),
+  rpa: lopezRef(1.07, 0.18),
+  lpa: lopezRef(1.1, 0.18),
+  aoSinus: lopezRef(2.06, 0.18),
+  stj: lopezRef(1.69, 0.16),
+  ascendingAo: lopezRef(1.79, 0.18),
+  descendingAo: pettersenRef(-0.922, 2.1, -1.411, 0.371, 0.018),
+  archProximal: lopezRef(1.53, 0.23),
+  archDistal: lopezRef(1.36, 0.19),
+  // M-mode (Pettersen 2008, Du Bois BSA) - rvidD is in mm, all others in cm
+  rvidD: pettersenRef(-0.317, 1.85, -1.274, 0.335, 0.058, true),
+  ivsD: pettersenRef(-1.242, 1.272, -0.762, 0.208, 0.046),
+  ivsS: pettersenRef(-1.048, 1.751, -1.177, 0.318, 0.034),
+  lvidD: pettersenRef(0.105, 2.859, -2.119, 0.552, 0.01),
+  lvidS: pettersenRef(-0.371, 2.833, -2.081, 0.538, 0.016),
+  lvpwD: pettersenRef(-1.586, 1.849, -1.188, 0.313, 0.037),
+  lvpwS: pettersenRef(-0.947, 1.907, -1.259, 0.33, 0.023),
+  mmLa: pettersenRef(-0.208, 2.164, -1.597, 0.429, 0.02),
+  // Age-based lookup tables
+  tapse: {
+    source: 'Age · Koestenberger 2009',
+    requiresAgeOnly: true,
+    zScore: ({ value, ageMonths }) => {
+      const row = lookupAgeRow(PEDIATRIC_TAPSE_TABLE, ageMonths)
+      if (!row) return NaN
+      const [, mean, lower, upper] = row
+      const sd = (upper - lower) / 4
+      if (!Number.isFinite(sd) || sd <= 0) return NaN
+      return (value - mean) / sd
+    },
+  },
+  mapse: {
+    source: 'Age · Koestenberger 2012',
+    requiresAgeOnly: true,
+    zScore: ({ value, ageMonths }) => {
+      const row = lookupAgeRow(PEDIATRIC_MAPSE_TABLE, ageMonths)
+      if (!row || row[1] === null || row[2] === null) return NaN
+      const [, lower, upper] = row
+      const mean = (lower + upper) / 2
+      const sd = (upper - lower) / 4
+      if (!Number.isFinite(sd) || sd <= 0) return NaN
+      return (value - mean) / sd
+    },
+  },
+  lvMassD: {
+    source: 'BSA (Haycock) · Lopez 2017 (PHN)',
+    zScore: ({ value, bsaHaycock }) => {
+      if (!bsaHaycock || bsaHaycock <= 0) return NaN
+      const denom = 9.06 * Math.pow(bsaHaycock, 1.25)
+      if (!Number.isFinite(denom) || denom <= 0) return NaN
+      return (value - 53.02 * Math.pow(bsaHaycock, 1.25)) / denom
+    },
+  },
+}
+
+export function calculatePediatricZScore(key, data, references = PEDIATRIC_Z_REFERENCES, patient = null) {
   const reference = references[key]
-  const value = positive(data[key]), height = positive(data.height), weight = positive(data.weight)
-  if (!reference || !value || !height || !weight) return ''
-  const z = reference.zScore({ value, height, weight, bsa: Math.sqrt((height * weight) / 3600) })
-  return Number.isFinite(z) ? z.toFixed(2) : ''
+  const value = positive(data[key]) ?? (key === 'lvMassD' ? positive(data.lvMassDCalc) : null)
+  if (!reference || !value) return ''
+
+  const height = positive(data.height)
+  const weight = positive(data.weight)
+  const ageMonths = resolveAgeMonths(data, patient)
+
+  if (!reference.requiresAgeOnly && (!height || !weight)) return ''
+  if (reference.requiresAgeOnly && ageMonths === null) return ''
+
+  const bsaMosteller = height && weight ? Math.sqrt((height * weight) / 3600) : null
+  const bsaHaycock = height && weight ? haycockBsaNum(height, weight) : null
+  const bsaDuBois = height && weight ? duboisBsaNum(height, weight) : null
+
+  const z = reference.zScore({
+    value,
+    height,
+    weight,
+    bsa: bsaMosteller,
+    bsaHaycock,
+    bsaDuBois,
+    ageMonths,
+  })
+  if (!Number.isFinite(z)) return ''
+  const formatted = z.toFixed(2)
+  return formatted === '-0.00' ? '0.00' : formatted
 }
 
 const zScoreFields = [...pediatric2DFields, ...pediatricMModeFields].filter((f) => f.z)
 
 // Always returns every derived key, '' when it cannot be calculated, so stale results never survive a merge.
-export function calculatePediatric(data = {}, references = PEDIATRIC_Z_REFERENCES) {
+export function calculatePediatric(data = {}, references = PEDIATRIC_Z_REFERENCES, patient = null) {
   const height = positive(data.height), weight = positive(data.weight)
   const ivs = positive(data.ivsD), lvid = positive(data.lvidD), pw = positive(data.lvpwD)
   const next = {
@@ -51,7 +228,7 @@ export function calculatePediatric(data = {}, references = PEDIATRIC_Z_REFERENCE
     lvFsCalc: fractionalShortening(data.lvidD, data.lvidS),
   }
   zScoreFields.forEach(({ key }) => {
-    next[`${key}ZScoreCalc`] = calculatePediatricZScore(key, { ...data, ...next }, references)
+    next[`${key}ZScoreCalc`] = calculatePediatricZScore(key, { ...data, ...next }, references, patient)
   })
   return next
 }

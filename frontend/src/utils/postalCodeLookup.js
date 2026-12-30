@@ -1,4 +1,4 @@
-import { lookupPincode, resolveCountryIsoCode } from '../data/locationData'
+import { lookupPincode, resolveCountryIsoCode } from '../data/locationData.js'
 
 const POSTAL_CODE_PATTERNS = {
   IN: /^\d{6}$/,
@@ -281,4 +281,88 @@ export function validatePostalMatch({ selectedCountry, selectedState, selectedDi
   }
 
   return { matched: true }
+}
+
+const reverseLookupCache = new Map()
+
+async function queryIndiaPostOfficesByName(name, signal) {
+  const cleaned = String(name || '').trim()
+  if (!cleaned) return []
+  const res = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(cleaned)}`, {
+    signal,
+  })
+  if (!res.ok) {
+    throw new Error(`India Post reverse API error: ${res.status}`)
+  }
+  const json = await res.json()
+  const entry = Array.isArray(json) ? json[0] : null
+  if (!entry || entry.Status !== 'Success' || !Array.isArray(entry.PostOffice)) {
+    return []
+  }
+  return entry.PostOffice
+}
+
+export async function lookupPostalCodesByLocation({ state = '', district = '', taluk = '', signal } = {}) {
+  const st = String(state || '').trim()
+  const dist = String(district || '').trim()
+  const tlk = String(taluk || '').trim()
+
+  if (!st || (!dist && !tlk)) {
+    return { status: 'insufficient', pincode: '', pincodes: [] }
+  }
+
+  const cacheKey = `${st.toLowerCase()}|${dist.toLowerCase()}|${tlk.toLowerCase()}`
+  if (reverseLookupCache.has(cacheKey)) {
+    return reverseLookupCache.get(cacheKey)
+  }
+
+  try {
+    let postOffices = []
+    if (tlk) {
+      postOffices = await queryIndiaPostOfficesByName(tlk, signal)
+    }
+    if (postOffices.length === 0 && dist) {
+      postOffices = await queryIndiaPostOfficesByName(dist, signal)
+    }
+
+    const matchingPincodes = Array.from(
+      new Set(
+        postOffices
+          .filter((po) => {
+            if (!po?.Pincode || !/^\d{6}$/.test(String(po.Pincode).trim())) return false
+            if (st && po.State && !doLocationsMatch(st, po.State)) return false
+            if (dist && po.District && !doLocationsMatch(dist, po.District)) return false
+            if (tlk) {
+              const block = po.Block && po.Block !== 'NA' ? po.Block : ''
+              const poTaluk = po.Taluk && po.Taluk !== 'NA' ? po.Taluk : ''
+              const poName = po.Name || ''
+              const poDiv = po.Division || ''
+              const talukMatch =
+                (block && doLocationsMatch(tlk, block)) ||
+                (poTaluk && doLocationsMatch(tlk, poTaluk)) ||
+                (poName && doLocationsMatch(tlk, poName)) ||
+                (poDiv && doLocationsMatch(tlk, poDiv))
+              if (!talukMatch) return false
+            }
+            return true
+          })
+          .map((po) => String(po.Pincode).trim())
+      )
+    )
+
+    let result
+    if (matchingPincodes.length === 1) {
+      result = { status: 'unique', pincode: matchingPincodes[0], pincodes: matchingPincodes }
+    } else if (matchingPincodes.length > 1) {
+      result = { status: 'multiple', pincode: '', pincodes: matchingPincodes.slice(0, 12) }
+    } else {
+      result = { status: 'not_found', pincode: '', pincodes: [] }
+    }
+
+    reverseLookupCache.set(cacheKey, result)
+    return result
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+    return { status: 'error', pincode: '', pincodes: [] }
+  }
 }

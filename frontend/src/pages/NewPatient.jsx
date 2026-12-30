@@ -49,8 +49,8 @@ import {
 import {
   findMatchingOption,
   lookupPostalCode,
+  lookupPostalCodesByLocation,
   validatePostalCodeFormat,
-  validatePostalMatch,
 } from '../utils/postalCodeLookup'
 import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 
@@ -98,12 +98,18 @@ function NewPatient() {
   const [isReferralModalOpen, setIsReferralModalOpen] = useState(false)
   const [zipLookupStatus, setZipLookupStatus] = useState('')
   const [zipLookupMessage, setZipLookupMessage] = useState('')
+  const [multiplePincodes, setMultiplePincodes] = useState([])
   const autoFilledAddressRef = useRef({
     taluk: false,
     area: false,
     district_city: false,
     state: false,
+    zip_code: false,
   })
+  const skipNextForwardLookupRef = useRef(false)
+  const skipNextReverseLookupRef = useRef(false)
+  const forwardLookupSeqRef = useRef(0)
+  const reverseLookupSeqRef = useRef(0)
   const [showVisitLinkedMsg, setShowVisitLinkedMsg] = useState(false)
   const [currentUser, setCurrentUser] = useState(getCurrentUser())
   const [patientIdConfig, setPatientIdConfig] = useState({ idMode: 'Increase Serial No. one by one', prefix: 'TM' })
@@ -468,11 +474,35 @@ function NewPatient() {
   const handleStateChange = useCallback((state) => {
     autoFilledAddressRef.current.state = false
     autoFilledAddressRef.current.district_city = false
-    setFormData(prev => ({ ...prev, state, district_city: '' }))
+    autoFilledAddressRef.current.taluk = false
+    autoFilledAddressRef.current.zip_code = false
+    setMultiplePincodes([])
+    setZipLookupStatus('')
+    setZipLookupMessage('')
+    setFormData(prev => ({ ...prev, state, district_city: '', taluk: '', zip_code: '' }))
     syncFieldError('state', state, hasSubmitted)
   }, [hasSubmitted, syncFieldError])
 
+  const handleDistrictChange = useCallback((district_city) => {
+    autoFilledAddressRef.current.district_city = false
+    autoFilledAddressRef.current.taluk = false
+    autoFilledAddressRef.current.zip_code = false
+    setMultiplePincodes([])
+    setZipLookupStatus('')
+    setZipLookupMessage('')
+    setFormData(prev => ({ ...prev, district_city, taluk: '', zip_code: '' }))
+  }, [])
+
+  const handleTalukChange = useCallback((taluk) => {
+    autoFilledAddressRef.current.taluk = false
+    autoFilledAddressRef.current.zip_code = false
+    setMultiplePincodes([])
+    setFormData(prev => ({ ...prev, taluk }))
+  }, [])
+
   const handleZipChange = useCallback((zip) => {
+    autoFilledAddressRef.current.zip_code = false
+    setMultiplePincodes([])
     setFormData(prev => ({ ...prev, zip_code: zip }))
     if (!String(zip || '').trim()) {
       setZipLookupStatus('')
@@ -480,7 +510,12 @@ function NewPatient() {
     }
   }, [])
 
+  // Scenario A: Forward lookup (PIN / Postal code -> State, District/City, Taluk, Area)
   useEffect(() => {
+    if (skipNextForwardLookupRef.current) {
+      skipNextForwardLookupRef.current = false
+      return undefined
+    }
     const formatCheck = validatePostalCodeFormat(formData.zip_code, formData.country)
     if (!formatCheck.supported || !formatCheck.valid) {
       setZipLookupStatus('')
@@ -488,21 +523,23 @@ function NewPatient() {
       return undefined
     }
 
+    const reqSeq = ++forwardLookupSeqRef.current
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       setZipLookupStatus('loading')
       setZipLookupMessage('')
+      setMultiplePincodes([])
       try {
         const result = await lookupPostalCode({
           postalCode: formData.zip_code,
           country: formData.country,
           signal: controller.signal,
         })
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || reqSeq !== forwardLookupSeqRef.current) return
 
         if (result.status === 'not_found' || result.status === 'invalid_format') {
-          setZipLookupStatus('')
-          setZipLookupMessage('')
+          setZipLookupStatus('not_found')
+          setZipLookupMessage('Invalid or unavailable PIN code — please check or enter address manually')
           return
         }
 
@@ -512,44 +549,22 @@ function NewPatient() {
           return
         }
 
-        const match = validatePostalMatch({
-          selectedCountry: formData.country,
-          selectedState: formData.state,
-          selectedDistrict: formData.district_city,
-          lookupData: result.data,
-        })
-
-        if (!match.matched) {
-          const fieldLabel =
-            match.reason === 'country'
-              ? 'Country'
-              : match.reason === 'state'
-                ? 'State'
-                : 'District/City'
-          setZipLookupStatus('mismatch')
-          setZipLookupMessage(
-            `Postal code belongs to ${match.expectedValue}, which differs from selected ${fieldLabel}`,
-          )
-          return
-        }
-
         const autoFilled = autoFilledAddressRef.current
+        skipNextReverseLookupRef.current = true
         setFormData((prev) => {
           const next = { ...prev }
 
-          if (result.data.state && (!prev.state || autoFilled.state)) {
+          if (result.data.state) {
             const matchedState = findMatchingOption(
               getStatesForCountry(prev.country),
               result.data.state,
-            )
-            if (matchedState) {
-              next.state = matchedState
-              autoFilled.state = true
-              syncFieldError('state', matchedState, hasSubmitted)
-            }
+            ) || result.data.state
+            next.state = matchedState
+            autoFilled.state = true
+            syncFieldError('state', matchedState, hasSubmitted)
           }
 
-          if (result.data.district && (!prev.district_city || autoFilled.district_city)) {
+          if (result.data.district) {
             const stateForCities = next.state || prev.state
             const cityOptions = getCitiesForState(stateForCities, prev.country)
             const matchedCity =
@@ -558,10 +573,8 @@ function NewPatient() {
             autoFilled.district_city = true
           }
 
-          if (result.data.taluk && (!prev.taluk || autoFilled.taluk)) {
-            next.taluk = result.data.taluk
-            autoFilled.taluk = true
-          }
+          next.taluk = result.data.taluk || ''
+          autoFilled.taluk = Boolean(result.data.taluk)
 
           if (result.data.area && (!prev.area || autoFilled.area)) {
             next.area = result.data.area
@@ -584,7 +597,61 @@ function NewPatient() {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [formData.zip_code, formData.country, formData.state, formData.district_city, hasSubmitted, syncFieldError])
+  }, [formData.zip_code, formData.country, hasSubmitted, syncFieldError])
+
+  // Scenario B: Reverse lookup (State + District/City + Taluk -> PIN code)
+  useEffect(() => {
+    if (skipNextReverseLookupRef.current) {
+      skipNextReverseLookupRef.current = false
+      return undefined
+    }
+    const countryNorm = String(formData.country || 'India').trim().toLowerCase()
+    if (countryNorm !== 'india') return undefined
+    if (!formData.state || (!formData.district_city && !formData.taluk)) return undefined
+    const currentZip = String(formData.zip_code || '').trim()
+    if (currentZip && !autoFilledAddressRef.current.zip_code) return undefined
+
+    const reqSeq = ++reverseLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setZipLookupStatus('loading')
+      setZipLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const res = await lookupPostalCodesByLocation({
+          state: formData.state,
+          district: formData.district_city,
+          taluk: formData.taluk,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== reverseLookupSeqRef.current) return
+
+        if (res.status === 'unique' && res.pincode) {
+          skipNextForwardLookupRef.current = true
+          autoFilledAddressRef.current.zip_code = true
+          setFormData((prev) => ({ ...prev, zip_code: res.pincode }))
+          setZipLookupStatus('found')
+          setZipLookupMessage('✓ PIN code auto-detected')
+        } else if (res.status === 'multiple' && res.pincodes.length > 1) {
+          setMultiplePincodes(res.pincodes)
+          setZipLookupStatus('multiple')
+          setZipLookupMessage('Multiple PIN codes match this location — please select one:')
+        } else {
+          setZipLookupStatus('')
+          setZipLookupMessage('')
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setZipLookupStatus('')
+        setZipLookupMessage('')
+      }
+    }, 450)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [formData.country, formData.state, formData.district_city, formData.taluk, formData.zip_code])
 
   const [confirmModalOpen, setConfirmModalOpen] = useState(false)
   const [pendingSubmitMode, setPendingSubmitMode] = useState('save')
@@ -1084,7 +1151,7 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>Taluk</label>
-                      <input type="text" className={inputClass} value={formData.taluk} onChange={(e) => updateFormField('taluk', e.target.value)} placeholder="Auto-filled by zip code" />
+                      <input type="text" className={inputClass} value={formData.taluk} onChange={(e) => handleTalukChange(e.target.value)} placeholder="Auto-filled by zip code" />
                     </div>
                     <div className="lg:col-span-2">
                       <label className={labelClass}>Area</label>
@@ -1106,8 +1173,32 @@ function NewPatient() {
                       {zipLookupStatus === 'found' && zipLookupMessage && (
                         <p className="mt-1 text-xs text-teal-600 font-medium">{zipLookupMessage}</p>
                       )}
-                      {zipLookupStatus === 'mismatch' && zipLookupMessage && (
-                        <p className="mt-1 text-xs text-amber-600 font-medium">{zipLookupMessage}</p>
+                      {zipLookupStatus === 'not_found' && zipLookupMessage && (
+                        <p className="mt-1 text-xs text-red-600 font-medium">{zipLookupMessage}</p>
+                      )}
+                      {zipLookupStatus === 'multiple' && zipLookupMessage && (
+                        <div className="mt-1.5 space-y-1">
+                          <p className="text-xs text-amber-700 font-medium">{zipLookupMessage}</p>
+                          <div className="flex flex-wrap gap-1">
+                            {multiplePincodes.map((pin) => (
+                              <button
+                                key={pin}
+                                type="button"
+                                onClick={() => {
+                                  skipNextForwardLookupRef.current = true
+                                  autoFilledAddressRef.current.zip_code = false
+                                  setMultiplePincodes([])
+                                  setZipLookupStatus('found')
+                                  setZipLookupMessage('✓ PIN code selected')
+                                  setFormData((prev) => ({ ...prev, zip_code: pin }))
+                                }}
+                                className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                              >
+                                {pin}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       )}
                       {zipLookupStatus === 'error' && zipLookupMessage && (
                         <p className="mt-1 text-xs text-slate-500 font-medium">{zipLookupMessage}</p>
@@ -1152,7 +1243,7 @@ function NewPatient() {
                     </div>
                     <div>
                       <label className={labelClass}>District/City</label>
-                      <AddableSelect field="patient_district_city" className={selectClass} options={availableCities} value={formData.district_city} onChange={(value) => updateFormField('district_city', value)} />
+                      <AddableSelect field="patient_district_city" className={selectClass} options={availableCities} value={formData.district_city} onChange={handleDistrictChange} />
                     </div>
                   </div>
                 </div>

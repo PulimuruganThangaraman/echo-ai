@@ -477,13 +477,12 @@
   }
 
   /* 3. NEUTRALIZE SCREEN FLEXBOX / FULLSCREEN WRAPPERS */
-  .flex,
   .flex.h-screen,
   div[class*="flex"][class*="h-screen"],
   main,
-  .overflow-hidden,
-  .overflow-auto,
-  .overflow-y-auto {
+  .overflow-hidden:not(.printable-report *),
+  .overflow-auto:not(.printable-report *),
+  .overflow-y-auto:not(.printable-report *) {
     display: block !important;
     height: auto !important;
     max-height: none !important;
@@ -494,6 +493,12 @@
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
+  }
+
+  .printable-report .overflow-hidden,
+  .printable-report .overflow-auto,
+  .printable-report .overflow-y-auto {
+    overflow: visible !important;
   }
 
   /* 4. MODAL BACKDROP RESET FOR PRINTING */

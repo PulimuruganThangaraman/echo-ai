@@ -22,8 +22,14 @@ import {
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
-import { COUNTRY_STATES, formatPatientAge } from '../data/locationData'
+import { COUNTRY_STATES, formatPatientAge, getCitiesForState, getStatesForCountry } from '../data/locationData'
 import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
+import {
+  findMatchingOption,
+  lookupPostalCode,
+  lookupPostalCodesByLocation,
+  validatePostalCodeFormat,
+} from '../utils/postalCodeLookup'
 import {
   formatISTDateTime,
   getISTCurrentTimeStr,
@@ -139,6 +145,7 @@ const createInitialFormState = (defaultDoctor) => ({
   email: '',
   street: '',
   address_line_2: '',
+  taluk: '',
   city: '',
   state: '',
   pincode: '',
@@ -206,6 +213,14 @@ export function BookAppointmentForm({
   const [outsideAttemptFeedback, setOutsideAttemptFeedback] = useState(false)
   const outsideFeedbackTimerRef = useRef(null)
   const audioCtxRef = useRef(null)
+  const [pinLookupStatus, setPinLookupStatus] = useState('')
+  const [pinLookupMessage, setPinLookupMessage] = useState('')
+  const [multiplePincodes, setMultiplePincodes] = useState([])
+  const autoFilledAddressRef = useRef({ state: false, city: false, taluk: false, address_line_2: false, pincode: false })
+  const skipNextForwardLookupRef = useRef(false)
+  const skipNextReverseLookupRef = useRef(false)
+  const forwardLookupSeqRef = useRef(0)
+  const reverseLookupSeqRef = useRef(0)
 
   useEffect(() => {
     return () => {
@@ -268,6 +283,10 @@ export function BookAppointmentForm({
     setErrors({})
     setSubmitError('')
     setSuccessMsg('')
+    setPinLookupStatus('')
+    setPinLookupMessage('')
+    setMultiplePincodes([])
+    autoFilledAddressRef.current = { state: false, city: false, taluk: false, address_line_2: false, pincode: false }
     submissionRequestIdRef.current = `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 
     const base = createInitialFormState(defaultDoctor)
@@ -455,6 +474,7 @@ export function BookAppointmentForm({
         email: p.email || '',
         street: p.street || p.address || '',
         address_line_2: p.address_line_2 || p.area || '',
+        taluk: p.taluk || '',
         city: p.district_city || p.city || '',
         state: p.state || '',
         pincode: p.zip_code || p.pincode || '',
@@ -854,6 +874,7 @@ export function BookAppointmentForm({
         address: form.street.trim(),
         address_line_2: form.address_line_2.trim(),
         area: form.address_line_2.trim(),
+        taluk: (form.taluk || '').trim(),
         city: form.city.trim(),
         district_city: form.city.trim(),
         state: form.state,
@@ -982,6 +1003,135 @@ export function BookAppointmentForm({
       setSaving(false)
     }
   }
+
+  // Scenario A: PIN code -> State, City, Taluk, Area (when editable)
+  useEffect(() => {
+    if (!open || isConversionMode) return undefined
+    if (skipNextForwardLookupRef.current) {
+      skipNextForwardLookupRef.current = false
+      return undefined
+    }
+    const formatCheck = validatePostalCodeFormat(form.pincode, 'India')
+    if (!formatCheck.supported || !formatCheck.valid) {
+      setPinLookupStatus('')
+      setPinLookupMessage('')
+      return undefined
+    }
+
+    const reqSeq = ++forwardLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const result = await lookupPostalCode({
+          postalCode: form.pincode,
+          country: 'India',
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== forwardLookupSeqRef.current) return
+
+        if (result.status === 'not_found' || result.status === 'invalid_format') {
+          setPinLookupStatus('not_found')
+          setPinLookupMessage('Invalid or unavailable PIN code — please check or enter address manually')
+          return
+        }
+        if (result.status === 'error') {
+          setPinLookupStatus('error')
+          setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+          return
+        }
+
+        const autoFilled = autoFilledAddressRef.current
+        skipNextReverseLookupRef.current = true
+        setForm((prev) => {
+          const next = { ...prev }
+          if (result.data.state) {
+            const matchedState = findMatchingOption(getStatesForCountry('India'), result.data.state) || result.data.state
+            next.state = matchedState
+            autoFilled.state = true
+          }
+          if (result.data.district) {
+            const cityOptions = getCitiesForState(next.state || prev.state, 'India')
+            next.city = findMatchingOption(cityOptions, result.data.district) || result.data.district
+            autoFilled.city = true
+          }
+          next.taluk = result.data.taluk || ''
+          autoFilled.taluk = Boolean(result.data.taluk)
+          if (result.data.area && (!prev.address_line_2 || autoFilled.address_line_2)) {
+            next.address_line_2 = result.data.area
+            autoFilled.address_line_2 = true
+          }
+          return next
+        })
+        setPinLookupStatus('found')
+        setPinLookupMessage('✓ Address details auto-filled')
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('error')
+        setPinLookupMessage('Unable to fetch PIN code details — please enter address manually')
+      }
+    }, 400)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, isConversionMode, form.pincode])
+
+  // Scenario B: State + City + Taluk -> PIN code (when editable)
+  useEffect(() => {
+    if (!open || isConversionMode) return undefined
+    if (skipNextReverseLookupRef.current) {
+      skipNextReverseLookupRef.current = false
+      return undefined
+    }
+    if (!form.state || (!form.city && !form.taluk)) return undefined
+    const currentPin = String(form.pincode || '').trim()
+    if (currentPin && !autoFilledAddressRef.current.pincode) return undefined
+
+    const reqSeq = ++reverseLookupSeqRef.current
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setPinLookupStatus('loading')
+      setPinLookupMessage('')
+      setMultiplePincodes([])
+      try {
+        const res = await lookupPostalCodesByLocation({
+          state: form.state,
+          district: form.city,
+          taluk: form.taluk,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || reqSeq !== reverseLookupSeqRef.current) return
+
+        if (res.status === 'unique' && res.pincode) {
+          skipNextForwardLookupRef.current = true
+          autoFilledAddressRef.current.pincode = true
+          setForm((prev) => ({ ...prev, pincode: res.pincode }))
+          setPinLookupStatus('found')
+          setPinLookupMessage('✓ PIN code auto-detected')
+        } else if (res.status === 'multiple' && res.pincodes.length > 1) {
+          setMultiplePincodes(res.pincodes)
+          setPinLookupStatus('multiple')
+          setPinLookupMessage('Multiple PIN codes match this location — please select one:')
+        } else {
+          setPinLookupStatus('')
+          setPinLookupMessage('')
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return
+        setPinLookupStatus('')
+        setPinLookupMessage('')
+      }
+    }, 450)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, isConversionMode, form.state, form.city, form.taluk, form.pincode])
 
   const activeSection = visibleSections[activeSectionIdx] || visibleSections[0]
   const nextIdx = getNextSectionIdx(activeSectionIdx)
@@ -1635,13 +1785,23 @@ export function BookAppointmentForm({
                   </FormField>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                   <FormField label="State" required error={errors.state}>
                     <CustomSelect
                       disabled={isConversionMode}
                       value={form.state}
                       error={errors.state}
-                      onChange={(e) => updateField('state', e.target.value)}
+                      onChange={(e) => {
+                        const nextState = e.target.value
+                        autoFilledAddressRef.current.state = false
+                        autoFilledAddressRef.current.city = false
+                        autoFilledAddressRef.current.taluk = false
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        setPinLookupStatus('')
+                        setPinLookupMessage('')
+                        setForm((prev) => ({ ...prev, state: nextState, city: '', taluk: '', pincode: '' }))
+                      }}
                       className={isConversionMode ? readOnlyInputClass : inputClass(errors.state)}
                     >
                       <option value="">Select state</option>
@@ -1651,16 +1811,43 @@ export function BookAppointmentForm({
                     </CustomSelect>
                   </FormField>
 
-                  <FormField label="City" required error={errors.city}>
+                  <FormField label="District/City" required error={errors.city}>
                     <input
                       type="text"
-                      placeholder="Enter city"
+                      placeholder="Enter district / city"
                       readOnly={isConversionMode}
                       disabled={isConversionMode}
                       tabIndex={isConversionMode ? -1 : undefined}
                       value={form.city}
-                      onChange={(e) => updateField('city', e.target.value)}
+                      onChange={(e) => {
+                        const nextCity = e.target.value
+                        autoFilledAddressRef.current.city = false
+                        autoFilledAddressRef.current.taluk = false
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        setPinLookupStatus('')
+                        setPinLookupMessage('')
+                        setForm((prev) => ({ ...prev, city: nextCity, taluk: '', pincode: '' }))
+                      }}
                       className={isConversionMode ? readOnlyInputClass : inputClass(errors.city)}
+                    />
+                  </FormField>
+
+                  <FormField label="Taluk">
+                    <input
+                      type="text"
+                      placeholder="Auto-filled by pincode"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.taluk || ''}
+                      onChange={(e) => {
+                        autoFilledAddressRef.current.taluk = false
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        updateField('taluk', e.target.value)
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass()}
                     />
                   </FormField>
 
@@ -1674,9 +1861,49 @@ export function BookAppointmentForm({
                       disabled={isConversionMode}
                       tabIndex={isConversionMode ? -1 : undefined}
                       value={form.pincode}
-                      onChange={(e) => updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(e) => {
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))
+                      }}
                       className={isConversionMode ? readOnlyInputClass : inputClass(errors.pincode)}
                     />
+                    {pinLookupStatus === 'loading' && (
+                      <p className="mt-1 text-[11px] text-slate-500 font-medium">Looking up PIN code…</p>
+                    )}
+                    {pinLookupStatus === 'found' && pinLookupMessage && (
+                      <p className="mt-1 text-[11px] text-teal-600 font-medium">{pinLookupMessage}</p>
+                    )}
+                    {pinLookupStatus === 'not_found' && pinLookupMessage && (
+                      <p className="mt-1 text-[11px] text-red-600 font-medium">{pinLookupMessage}</p>
+                    )}
+                    {pinLookupStatus === 'error' && pinLookupMessage && (
+                      <p className="mt-1 text-[11px] text-slate-500 font-medium">{pinLookupMessage}</p>
+                    )}
+                    {pinLookupStatus === 'multiple' && pinLookupMessage && (
+                      <div className="mt-1.5 space-y-1">
+                        <p className="text-[11px] text-amber-700 font-medium">{pinLookupMessage}</p>
+                        <div className="flex flex-wrap gap-1">
+                          {multiplePincodes.map((pin) => (
+                            <button
+                              key={pin}
+                              type="button"
+                              onClick={() => {
+                                skipNextForwardLookupRef.current = true
+                                autoFilledAddressRef.current.pincode = false
+                                setMultiplePincodes([])
+                                setPinLookupStatus('found')
+                                setPinLookupMessage('✓ PIN code selected')
+                                updateField('pincode', pin)
+                              }}
+                              className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                            >
+                              {pin}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </FormField>
                 </div>
               </div>
