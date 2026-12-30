@@ -79,46 +79,46 @@ test('Pediatric Echo Z-scores match Excel (Haycock 2D, Du Bois M-mode, TAPSE/MAP
 
   const base = { height: '128', weight: '25', ageYears: '8', ageExtraMonths: '0' }
 
-  // 2D Lopez 2017 (cm): expected MV annulus 4ch = 2.23 * sqrt(haycock), MV annulus lat = 2.31 * sqrt(haycock)
-  assert.equal(calculatePediatricZScore('mvAnnulus4ch', { ...base, mvAnnulus4ch: (2.23 * Math.sqrt(haycock)).toFixed(4) }), '0.00')
-  assert.equal(calculatePediatricZScore('mvAnnulusLat', { ...base, mvAnnulusLat: (2.31 * Math.sqrt(haycock)).toFixed(4) }), '0.00')
-  assert.equal(calculatePediatricZScore('aoSinus', { ...base, aoSinus: (2.06 * Math.sqrt(haycock)).toFixed(4) }), '0.00')
+  // 2D Lopez 2017, entered in mm as in the sheet: expected MV annulus 4ch = 2.23 * sqrt(haycock) * 10
+  assert.equal(calculatePediatricZScore('mvAnnulus4ch', { ...base, mvAnnulus4ch: (2.23 * Math.sqrt(haycock) * 10).toFixed(4) }), '0.00')
+  assert.equal(calculatePediatricZScore('mvAnnulusLat', { ...base, mvAnnulusLat: (2.31 * Math.sqrt(haycock) * 10).toFixed(4) }), '0.00')
+  assert.equal(calculatePediatricZScore('aoSinus', { ...base, aoSinus: (2.06 * Math.sqrt(haycock) * 10).toFixed(4) }), '0.00')
   // Descending Ao (Pettersen 2008, Du Bois BSA)
   const expectedDaoCm = Math.exp(-0.922 + 2.1 * dubois - 1.411 * dubois ** 2 + 0.371 * dubois ** 3)
-  assert.equal(calculatePediatricZScore('descendingAo', { ...base, descendingAo: expectedDaoCm.toFixed(4) }), '0.00')
+  assert.equal(calculatePediatricZScore('descendingAo', { ...base, descendingAo: (expectedDaoCm * 10).toFixed(4) }), '0.00')
   // LV mass d (Lopez 2017, Haycock BSA)
   const expectedLvMass = 53.02 * Math.pow(haycock, 1.25)
   assert.equal(calculatePediatricZScore('lvMassD', { ...base, lvMassD: expectedLvMass.toFixed(4) }), '0.00')
 
-  // M-mode Pettersen 2008 (Du Bois BSA): rvidD is in mm, lvidD is in cm
+  // M-mode Pettersen 2008 (Du Bois BSA): all dimensions in mm
   const expectedRvidMm = Math.exp(-0.317 + 1.85 * dubois - 1.274 * dubois ** 2 + 0.335 * dubois ** 3) * 10
   assert.equal(calculatePediatricZScore('rvidD', { ...base, rvidD: expectedRvidMm.toFixed(4) }), '0.00')
   const expectedLvidCm = Math.exp(0.105 + 2.859 * dubois - 2.119 * dubois ** 2 + 0.552 * dubois ** 3)
-  assert.equal(calculatePediatricZScore('lvidD', { ...base, lvidD: expectedLvidCm.toFixed(4) }), '0.00')
+  assert.equal(calculatePediatricZScore('lvidD', { ...base, lvidD: (expectedLvidCm * 10).toFixed(4) }), '0.00')
 
   // AO & LA/AO have no reference
-  assert.equal(calculatePediatricZScore('mmAo', { ...base, mmAo: '2.0' }), '')
+  assert.equal(calculatePediatricZScore('mmAo', { ...base, mmAo: '20' }), '')
   assert.equal(calculatePediatricZScore('laAoRatio', { ...base, laAoRatio: '1.2' }), '')
 
-  // TAPSE (Koestenberger 2009) at 96 months: mean 1.97 cm, -2SD 1.67, +2SD 2.28
-  assert.equal(calculatePediatricZScore('tapse', { ...base, tapse: '1.97' }), '0.00')
-  assert.equal(interpretZScore(calculatePediatricZScore('tapse', { ...base, tapse: '1.50' })), 'Below normal')
+  // TAPSE (Koestenberger 2009) at 96 months: mean 19.7 mm, -2SD 16.7, +2SD 22.8
+  assert.equal(calculatePediatricZScore('tapse', { ...base, tapse: '19.7' }), '0.00')
+  assert.equal(interpretZScore(calculatePediatricZScore('tapse', { ...base, tapse: '15' })), 'Below normal')
 
-  // MAPSE (Koestenberger 2012) at 96 months: -2SD 1.05, +2SD 1.53 -> mean 1.29 cm
-  assert.equal(calculatePediatricZScore('mapse', { ...base, mapse: '1.29' }), '0.00')
+  // MAPSE (Koestenberger 2012) at 96 months: -2SD 10.5, +2SD 15.3 -> mean 12.9 mm
+  assert.equal(calculatePediatricZScore('mapse', { ...base, mapse: '12.9' }), '0.00')
   // MAPSE 12-23 months has no data in source -> ''
-  assert.equal(calculatePediatricZScore('mapse', { ageYears: '1', ageExtraMonths: '6', mapse: '1.00' }), '')
+  assert.equal(calculatePediatricZScore('mapse', { ageYears: '1', ageExtraMonths: '6', mapse: '10' }), '')
   // >= 228 months (19 years) -> out of pediatric range -> ''
-  assert.equal(calculatePediatricZScore('tapse', { ageYears: '19', tapse: '2.4' }), '')
+  assert.equal(calculatePediatricZScore('tapse', { ageYears: '19', tapse: '24' }), '')
 
   // Verify calculatePediatric + reportRows persistence
-  const calc = calculatePediatric({ ...base, mvAnnulus4ch: '2.16', tapse: '1.97' })
+  const calc = calculatePediatric({ ...base, mvAnnulus4ch: '21.6', tapse: '19.7' })
   assert.ok(calc.mvAnnulus4chZScoreCalc !== '')
   assert.equal(calc.tapseZScoreCalc, '0.00')
-  const [row] = reportRows([pediatric2DFields.find((f) => f.key === 'mvAnnulus4ch')], { ...base, mvAnnulus4ch: '2.16', ...calc })
+  const [row] = reportRows([pediatric2DFields.find((f) => f.key === 'mvAnnulus4ch')], { ...base, mvAnnulus4ch: '21.6', ...calc })
   assert.equal(row.zCalculated, true)
   assert.equal(row.z, calc.mvAnnulus4chZScoreCalc)
-  const [tapseRow] = reportRows([pediatricMModeFields.find((f) => f.key === 'tapse')], { ...base, tapse: '1.97', ...calc })
+  const [tapseRow] = reportRows([pediatricMModeFields.find((f) => f.key === 'tapse')], { ...base, tapse: '19.7', ...calc })
   assert.equal(tapseRow.z, '0.00')
 })
 

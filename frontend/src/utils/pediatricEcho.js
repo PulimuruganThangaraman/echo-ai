@@ -20,11 +20,14 @@ import {
   resolveAgeMonths,
 } from './echoMath.js'
 
-export const PED_SCHEMA_VERSION = 2
+export const PED_SCHEMA_VERSION = 3
 
 export { isBlank }
 
 // ---- Z-scores (Echo_Zscore_Calculator.xlsx: Lopez 2017, Pettersen 2008, Koestenberger 2009 & 2012) ----
+// Every dimension is entered in mm, as in the sheet; the published equations use cm, so values are divided by 10.
+const mmToCm = (value) => value / 10
+
 const lopezRef = (k, sdK) => ({
   source: 'BSA (Haycock) · Lopez 2017, Pediatric Heart Network',
   zScore: ({ value, bsaHaycock }) => {
@@ -32,15 +35,15 @@ const lopezRef = (k, sdK) => ({
     const rootBsa = Math.sqrt(bsaHaycock)
     const sd = sdK * rootBsa
     if (!Number.isFinite(sd) || sd <= 0) return NaN
-    return (value - k * rootBsa) / sd
+    return (mmToCm(value) - k * rootBsa) / sd
   },
 })
 
-const pettersenRef = (b0, b1, b2, b3, mse, isMm = false) => ({
+const pettersenRef = (b0, b1, b2, b3, mse) => ({
   source: 'BSA (Du Bois) · Pettersen 2008',
   zScore: ({ value, bsaDuBois }) => {
     if (!bsaDuBois || bsaDuBois <= 0) return NaN
-    const valueCm = isMm ? value / 10 : value
+    const valueCm = mmToCm(value)
     if (!valueCm || valueCm <= 0) return NaN
     const predicted = b0 + b1 * bsaDuBois + b2 * bsaDuBois ** 2 + b3 * bsaDuBois ** 3
     const sd = Math.sqrt(mse)
@@ -131,8 +134,8 @@ export const PEDIATRIC_Z_REFERENCES = {
   descendingAo: pettersenRef(-0.922, 2.1, -1.411, 0.371, 0.018),
   archProximal: lopezRef(1.53, 0.23),
   archDistal: lopezRef(1.36, 0.19),
-  // M-mode (Pettersen 2008, Du Bois BSA) - rvidD is in mm, all others in cm
-  rvidD: pettersenRef(-0.317, 1.85, -1.274, 0.335, 0.058, true),
+  // M-mode (Pettersen 2008, Du Bois BSA)
+  rvidD: pettersenRef(-0.317, 1.85, -1.274, 0.335, 0.058),
   ivsD: pettersenRef(-1.242, 1.272, -0.762, 0.208, 0.046),
   ivsS: pettersenRef(-1.048, 1.751, -1.177, 0.318, 0.034),
   lvidD: pettersenRef(0.105, 2.859, -2.119, 0.552, 0.01),
@@ -150,7 +153,7 @@ export const PEDIATRIC_Z_REFERENCES = {
       const [, mean, lower, upper] = row
       const sd = (upper - lower) / 4
       if (!Number.isFinite(sd) || sd <= 0) return NaN
-      return (value - mean) / sd
+      return (mmToCm(value) - mean) / sd
     },
   },
   mapse: {
@@ -163,7 +166,7 @@ export const PEDIATRIC_Z_REFERENCES = {
       const mean = (lower + upper) / 2
       const sd = (upper - lower) / 4
       if (!Number.isFinite(sd) || sd <= 0) return NaN
-      return (value - mean) / sd
+      return (mmToCm(value) - mean) / sd
     },
   },
   lvMassD: {
@@ -212,7 +215,9 @@ const zScoreFields = [...pediatric2DFields, ...pediatricMModeFields].filter((f) 
 // Always returns every derived key, '' when it cannot be calculated, so stale results never survive a merge.
 export function calculatePediatric(data = {}, references = PEDIATRIC_Z_REFERENCES, patient = null) {
   const height = positive(data.height), weight = positive(data.weight)
-  const ivs = positive(data.ivsD), lvid = positive(data.lvidD), pw = positive(data.lvpwD)
+  // LV mass formula uses cm; the dimensions are entered in mm.
+  const toCm = (v) => (positive(v) ? positive(v) / 10 : null)
+  const ivs = toCm(data.ivsD), lvid = toCm(data.lvidD), pw = toCm(data.lvpwD)
   const next = {
     bsa: mostellerBsa(height, weight),
     bmi: height && weight ? (weight / (height / 100) ** 2).toFixed(1) : '',
@@ -289,11 +294,12 @@ export const retiredEntries = (data, tab) => [
   ...(tab === PED_TABS.twoD ? customMeasurementEntries(data) : []),
 ]
 
-// ---- Reports saved before the 22 Dec MOM (no pedSchemaVersion) ----
-// Three earlier forms fed this screen: the original pediatric tabs, the fetal layout, and the 8 Dec MOM layout.
-// Every one of them labelled these dimensions mm, so the conversion to cm is safe. RVID d stays in mm.
-const MM_TO_CM_KEYS = [
-  'tvAnnulus', 'avAnnulus', 'pvAnnulus', 'mpa', 'rpa', 'lpa', 'aoSinus', 'stj', 'ascendingAo', 'archProximal', 'archDistal',
+// ---- Saved reports in older units ----
+// Version 2 stored every dimension except RVID d in cm; version 3 stores them in mm, as the Z-score sheet does.
+// Reports from before the 22 Dec MOM (no pedSchemaVersion) were already in mm, so they keep their numbers.
+const CM_TO_MM_KEYS = [
+  'tvAnnulus', 'mvAnnulus4ch', 'mvAnnulusLat', 'avAnnulus', 'pvAnnulus', 'mpa', 'rpa', 'lpa', 'aoSinus', 'stj',
+  'ascendingAo', 'descendingAo', 'archProximal', 'archDistal',
   'ivsD', 'ivsS', 'lvidD', 'lvidS', 'lvpwD', 'lvpwS', 'mmLa', 'mmAo', 'tapse', 'mapse',
 ]
 const scaled = (value, factor) => {
@@ -302,8 +308,15 @@ const scaled = (value, factor) => {
 }
 
 export function migratePediatricData(saved = {}) {
-  if (Number(saved.pedSchemaVersion) >= PED_SCHEMA_VERSION) return saved
+  const version = Number(saved.pedSchemaVersion) || 0
+  if (version >= PED_SCHEMA_VERSION) return saved
   const next = { ...saved, pedSchemaVersion: PED_SCHEMA_VERSION }
+  if (version === 2) {
+    CM_TO_MM_KEYS.forEach((key) => {
+      if (key in next) next[key] = scaled(next[key], 10)
+    })
+    return next
+  }
 
   const move = (from, to) => {
     if (!isBlank(next[from]) && isBlank(next[to])) {
@@ -320,9 +333,6 @@ export function migratePediatricData(saved = {}) {
   // Two earlier forms used `ascendingAorta` for a dimension in mm; the 8 Dec one used it for text.
   if (!isBlank(next.ascendingAorta) && Number.isFinite(Number(next.ascendingAorta))) move('ascendingAorta', 'ascendingAo')
 
-  MM_TO_CM_KEYS.forEach((key) => {
-    if (key in next) next[key] = scaled(next[key], 0.1)
-  })
   // TR jet E was recorded in m/s; it is now cm/s.
   if ('pdTrJetE' in next) next.pdTrJetE = scaled(next.pdTrJetE, 100)
 

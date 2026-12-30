@@ -17,11 +17,13 @@ test('Adult tab structure, sections, and field labels match Pediatric Echo', () 
   assert.deepEqual(F.adultAnatomySections.map((s) => s.title), PF.pediatricAnatomySections.map((s) => s.title))
   assert.deepEqual(F.adultAnatomySections.map((s) => s.fields.map((f) => f.label)), PF.pediatricAnatomySections.map((s) => s.fields.map((f) => f.label)))
   assert.deepEqual(F.adultBiometrySections.map((s) => s.title), PF.pediatric2DSections.map((s) => s.title))
-  assert.deepEqual(F.adultBiometryFields.map((f) => `${f.label} ${f.unit}`), PF.pediatric2DFields.map((f) => `${f.label} ${f.unit}`))
+  // Same labels; units follow Echo_Zscore_Calculator.xlsx: Adult sheet in cm, Pediatric sheet in mm.
+  assert.deepEqual(F.adultBiometryFields.map((f) => f.label), PF.pediatric2DFields.map((f) => f.label))
+  assert.ok(F.adultBiometryFields.every((f) => f.unit === 'cm') && PF.pediatric2DFields.every((f) => f.unit === 'mm'))
   assert.deepEqual(F.adultDopplerSites.map((s) => s.fields.map((f) => `${f.label} ${f.unit}`)), PF.pediatricDopplerSites.map((s) => s.fields.map((f) => `${f.label} ${f.unit}`)))
   assert.deepEqual(F.adultTdiSites.map((s) => s.fields.map((f) => `${f.label} ${f.unit}`)), PF.pediatricTdiSites.map((s) => s.fields.map((f) => `${f.label} ${f.unit}`)))
   assert.deepEqual(F.adultMModeSections.map((s) => s.title), PF.pediatricMModeSections.map((s) => s.title))
-  assert.deepEqual(F.adultMModeFields.map((f) => `${f.label} ${f.unit}`), PF.pediatricMModeFields.map((f) => `${f.label} ${f.unit}`))
+  assert.deepEqual(F.adultMModeFields.map((f) => f.label), PF.pediatricMModeFields.map((f) => f.label))
 })
 
 test('units: every 2D dimension is cm and RVID d is mm', () => {

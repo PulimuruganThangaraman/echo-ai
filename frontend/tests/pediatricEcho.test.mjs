@@ -18,8 +18,8 @@ test('no field key is used twice and every normal is a real option', () => {
 test('calculations', () => {
   const c = P.calculatePediatric({
     height: '100', weight: '16', pdTvE: '0.6', pdTvA: '0.4', pdRvWallEPrime: '0.12', pdMvE: '0.9', pdLvWallEPrime: '0.15',
-    pdTrJetPeakVel: '2.5', pdAoVPeakVel: '3', pdPulVPeakVel: '1', mmLa: '2.4', mmAo: '2',
-    ivsD: '0.6', lvidD: '3.5', lvidS: '2.1', lvpwD: '0.6',
+    pdTrJetPeakVel: '2.5', pdAoVPeakVel: '3', pdPulVPeakVel: '1', mmLa: '24', mmAo: '20',
+    ivsD: '6', lvidD: '35', lvidS: '21', lvpwD: '6',
   })
   assert.equal(c.bsa, '0.67')
   assert.equal(c.bmi, '16.0')
@@ -68,9 +68,9 @@ test('old reports: units converted once, values kept', () => {
     atria: 'Abnormal', atriaComment: 'RA dilated', ascendingAorta: 'Mildly dilated', pulmonaryValve: 'normal', mvAnnulus: '20',
   }
   const n = P.migratePediatricData(old)
-  assert.equal(n.tvAnnulus, '2.15')
+  assert.equal(n.tvAnnulus, '21.5')
   assert.equal(n.rvidD, '12')
-  assert.equal(n.tapse, '1.8')
+  assert.equal(n.tapse, '18')
   assert.equal(n.pdTrJetE, '250')
   assert.equal(n.abdominalSitus, 'Solitus')
   assert.equal(n.cardiacSitus, 'Solitus')
@@ -126,12 +126,12 @@ test('study matching never crosses visits', () => {
 })
 
 test('unit of every stored measurement: changing one needs a new schema version and a migration', () => {
-  assert.equal(P.PED_SCHEMA_VERSION, 2)
+  assert.equal(P.PED_SCHEMA_VERSION, 3)
   const byUnit = {}
   ;[...F.pediatric2DFields, ...F.pediatricDopplerFields, ...F.pediatricMModeFields].forEach((f) => (byUnit[f.unit] ??= []).push(f.key))
   assert.deepEqual(Object.fromEntries(Object.entries(byUnit).map(([u, keys]) => [u, keys.sort().join(' ')])), {
-    cm: 'aoSinus archDistal archProximal ascendingAo avAnnulus descendingAo ivsD ivsS lpa lvidD lvidS lvpwD lvpwS mapse mmAo mmLa mpa mvAnnulus4ch mvAnnulusLat pdAoVLvotVti pdPulVRvotVti pvAnnulus rpa stj tapse tvAnnulus',
-    mm: 'rvidD',
+    cm: 'pdAoVLvotVti pdPulVRvotVti',
+    mm: 'aoSinus archDistal archProximal ascendingAo avAnnulus descendingAo ivsD ivsS lpa lvidD lvidS lvpwD lvpwS mapse mmAo mmLa mpa mvAnnulus4ch mvAnnulusLat pvAnnulus rpa rvidD stj tapse tvAnnulus',
     'cm/s': 'pdTrJetE',
     'm/s': 'pdAoVPeakVel pdLvWallAPrime pdLvWallEPrime pdLvWallS pdMvA pdMvE pdPulVPeakVel pdRvWallAPrime pdRvWallEPrime pdRvWallS pdSeptalAPrime pdSeptalEPrime pdSeptalS pdTrJetA pdTrJetPeakVel pdTvA pdTvE',
     mmHg: 'pdAoVMeanGrad pdAoVPeakGrad pdMvMeanGrad pdMvPeakGrad pdPulVMeanGrad pdPulVPeakGrad pdTrJetMeanGrad pdTrJetPeakGrad pdTvMeanGrad pdTvPeakGrad',
@@ -152,10 +152,10 @@ test('M Mode groups', () => {
   ])
 })
 
-test('LV mass: published example (LVID 4.7, IVS 0.9, PW 0.9 cm = 142.7 g), end-diastolic inputs only', () => {
-  const d = { lvidD: '4.7', ivsD: '0.9', lvpwD: '0.9' }
+test('LV mass: published example (LVID 47, IVS 9, PW 9 mm = 142.7 g), end-diastolic inputs only', () => {
+  const d = { lvidD: '47', ivsD: '9', lvpwD: '9' }
   assert.equal(P.calculatePediatric(d).lvMassDCalc, '142.7')
-  assert.equal(P.calculatePediatric({ ...d, lvidS: '3', ivsS: '1.2', lvpwS: '1.4' }).lvMassDCalc, '142.7')
+  assert.equal(P.calculatePediatric({ ...d, lvidS: '30', ivsS: '12', lvpwS: '14' }).lvMassDCalc, '142.7')
   for (const k of Object.keys(d)) assert.equal(P.calculatePediatric({ ...d, [k]: '' }).lvMassDCalc, '', k)
 })
 
@@ -218,7 +218,7 @@ test('earlier forms: same measurement moves over, ambiguous velocities are never
     ascendingAorta: '18', aorticAnnulus: '12', aorticSinus: '16', rvId: '11', mvE: '90', trVmax: '2.4', pericardium: 'Absent',
     lvFs: '35', lvidD: '35', lvidS: '21', la: '20',
   })
-  assert.deepEqual([n.ascendingAo, n.avAnnulus, n.aoSinus, n.rvidD, n.pericardialEffusion], ['1.8', '1.2', '1.6', '11', 'Absent'])
+  assert.deepEqual([n.ascendingAo, n.avAnnulus, n.aoSinus, n.rvidD, n.pericardialEffusion], ['18', '12', '16', '11', 'Absent'])
   assert.equal(n.aortaComment, undefined)
   const shown = (tab) => Object.fromEntries(P.retiredEntries(n, tab).map((e) => [e.key, e.val]))
   assert.deepEqual(shown('Pulsed Doppler'), { mvE: '90 (unit not recorded)', trVmax: '2.4 (unit not recorded)' })
@@ -228,16 +228,35 @@ test('earlier forms: same measurement moves over, ambiguous velocities are never
   assert.deepEqual(P.migratePediatricData(n), n)
   // Both names filled: neither is overwritten, the older one stays visible.
   const both = P.migratePediatricData({ aorticAnnulus: '12', avAnnulus: '13' })
-  assert.equal(both.avAnnulus, '1.3')
+  assert.equal(both.avAnnulus, '13')
   assert.equal(P.retiredEntries(both, '2D Measurements')[0].val, '12 mm')
   // Text that is not a number is left as typed.
   assert.equal(P.migratePediatricData({ mpa: 'approx 14' }).mpa, 'approx 14')
 })
 
 test('report rows: unit, calculated flag and basis; screen-only values stay out', () => {
-  const d = { pdMvE: '0.9', pdLvWallEPrime: '0.15', lvidD: '3.5', lvidS: '2.1' }
+  const d = { pdMvE: '0.9', pdLvWallEPrime: '0.15', lvidD: '35', lvidS: '21' }
   const full = { ...d, ...P.calculatePediatric(d) }
   const ee = P.reportRows(F.pediatricDopplerFields, full).find((r) => r.val === '6.0')
   assert.deepEqual([ee.calculated, ee.basis], [true, "LV wall E'"])
-  assert.deepEqual(P.reportRows(F.pediatricMModeFields, full).map((r) => `${r.label} ${r.val} ${r.unit}`), ['LVID d 3.5 cm', 'LVID s 2.1 cm'])
+  assert.deepEqual(P.reportRows(F.pediatricMModeFields, full).map((r) => `${r.label} ${r.val} ${r.unit}`), ['LVID d 35 mm', 'LVID s 21 mm'])
+})
+
+test('version 2 reports (cm) are converted to mm once; RVID d was already mm', () => {
+  const v2 = { pedSchemaVersion: 2, tvAnnulus: '2.15', descendingAo: '1.1', lvidD: '3.5', tapse: '1.8', rvidD: '12', mpa: 'approx 1.4', lvMassD: '70' }
+  const n = P.migratePediatricData(v2)
+  assert.deepEqual([n.tvAnnulus, n.descendingAo, n.lvidD, n.tapse, n.rvidD, n.mpa, n.lvMassD], ['21.5', '11', '35', '18', '12', 'approx 1.4', '70'])
+  assert.equal(n.pedSchemaVersion, 3)
+  assert.deepEqual(P.migratePediatricData(n), n)
+})
+
+test('Z-scores match Echo_Zscore_Calculator.xlsx (8 y, 128 cm, 25 kg, values in mm)', () => {
+  const base = { height: '128', weight: '25', ageYears: '8' }
+  const z = (key, value) => P.calculatePediatricZScore(key, { ...base, [key]: value })
+  const hay = 0.024265 * 25 ** 0.5378 * 128 ** 0.3964
+  const dub = 0.007184 * 25 ** 0.425 * 128 ** 0.725
+  assert.equal(z('tvAnnulus', '25'), ((2.5 - 2.36 * hay ** 0.5) / (0.29 * hay ** 0.5)).toFixed(2))
+  const ln = 0.105 + 2.859 * dub - 2.119 * dub ** 2 + 0.552 * dub ** 3
+  assert.equal(z('lvidD', '38'), ((Math.log(3.8) - ln) / Math.sqrt(0.01)).toFixed(2))
+  assert.equal(z('tapse', '19'), ((1.9 - 1.97) / ((2.28 - 1.67) / 4)).toFixed(2))
 })

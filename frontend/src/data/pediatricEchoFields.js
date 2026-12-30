@@ -83,32 +83,33 @@ export const pediatricAnatomyFields = pediatricAnatomySections.flatMap((s) => s.
 // The MOM lists these without a unit; the usual clinical one is shown until a doctor confirms it.
 const UNCONFIRMED_UNIT = { note: 'Unit is not stated in the workbook; to be confirmed by the doctor' }
 const m = (key, label, unit, extra = {}) => ({ key, label, unit, ...extra })
-const cm = (key, label, extra) => m(key, label, 'cm', { z: true, ...extra })
+// Dimensions are entered in mm, as in Echo_Zscore_Calculator.xlsx (Pediatric sheet).
+const mm = (key, label, extra) => m(key, label, 'mm', { z: true, ...extra })
 
 export const pediatric2DSections = [
   {
     title: 'Annular Measurements',
     fields: [
-      cm('tvAnnulus', 'TV Annulus'),
-      cm('mvAnnulus4ch', 'MV Annulus – 4CH'),
-      cm('mvAnnulusLat', 'MV Annulus – Lateral'),
-      cm('avAnnulus', 'AoV Annulus'),
-      cm('pvAnnulus', 'PV Annulus'),
+      mm('tvAnnulus', 'TV Annulus'),
+      mm('mvAnnulus4ch', 'MV Annulus – 4CH'),
+      mm('mvAnnulusLat', 'MV Annulus – Lateral'),
+      mm('avAnnulus', 'AoV Annulus'),
+      mm('pvAnnulus', 'PV Annulus'),
     ],
   },
   {
     title: 'Pulmonary Artery Measurements',
-    fields: [cm('mpa', 'MPA'), cm('rpa', 'RPA'), cm('lpa', 'LPA')],
+    fields: [mm('mpa', 'MPA'), mm('rpa', 'RPA'), mm('lpa', 'LPA')],
   },
   {
     title: 'Aortic Measurements',
     fields: [
-      cm('aoSinus', 'Ao Sinus'),
-      cm('stj', 'Ao STJ'),
-      cm('ascendingAo', 'AAO'),
-      cm('descendingAo', 'DAO'),
-      cm('archProximal', 'Arch – Proximal'),
-      cm('archDistal', 'Arch – Distal'),
+      mm('aoSinus', 'Ao Sinus'),
+      mm('stj', 'Ao STJ'),
+      mm('ascendingAo', 'AAO'),
+      mm('descendingAo', 'DAO'),
+      mm('archProximal', 'Arch – Proximal'),
+      mm('archDistal', 'Arch – Distal'),
     ],
   },
 ]
@@ -171,17 +172,17 @@ const tdi = (prefix, title) => ({
 export const pediatricTdiSites = [tdi('pdRvWall', 'RV Wall'), tdi('pdLvWall', 'LV Wall'), tdi('pdSeptal', 'Septal')]
 
 export const LV_MASS_FORMULA =
-  'ASE-corrected cube formula: 0.8 × 1.04 × [(IVSd + LVIDd + LVPWd)³ − LVIDd³] + 0.6 g, all in cm'
+  'ASE-corrected cube formula: 0.8 × 1.04 × [(IVSd + LVIDd + LVPWd)³ − LVIDd³] + 0.6 g, dimensions converted from mm to cm'
 
 // TAPSE and MAPSE measure RV and LV longitudinal motion, so they sit with their ventricle.
 export const pediatricMModeSections = [
-  { title: 'Right Ventricle', fields: [m('rvidD', 'RVID d', 'mm', { z: true }), cm('tapse', 'TAPSE')] },
-  { title: 'Interventricular Septum', fields: [cm('ivsD', 'IVS d'), cm('ivsS', 'IVS s')] },
+  { title: 'Right Ventricle', fields: [mm('rvidD', 'RVID d'), mm('tapse', 'TAPSE')] },
+  { title: 'Interventricular Septum', fields: [mm('ivsD', 'IVS d'), mm('ivsS', 'IVS s')] },
   {
     title: 'Left Ventricle',
-    fields: [cm('lvidD', 'LVID d'), cm('lvidS', 'LVID s'), cm('lvpwD', 'LVPW d'), cm('lvpwS', 'LVPW s'), cm('mapse', 'MAPSE')],
+    fields: [mm('lvidD', 'LVID d'), mm('lvidS', 'LVID s'), mm('lvpwD', 'LVPW d'), mm('lvpwS', 'LVPW s'), mm('mapse', 'MAPSE')],
   },
-  { title: 'Left Atrium and Aorta', fields: [cm('mmLa', 'LA'), cm('mmAo', 'AO')] },
+  { title: 'Left Atrium and Aorta', fields: [mm('mmLa', 'LA'), mm('mmAo', 'AO')] },
   {
     title: 'Derived Calculations',
     fields: [
