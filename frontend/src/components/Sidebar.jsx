@@ -86,7 +86,8 @@ function Sidebar() {
       currentPath === '/echo-studies' ||
       currentPath.startsWith('/adult-echo-report') ||
       currentPath.startsWith('/pediatric-echo-report') ||
-      currentPath.startsWith('/fetal-echo-report')
+      currentPath.startsWith('/fetal-echo-report') ||
+      currentPath.startsWith('/consultation-report')
 
     if (!isReportRoute) return null
 
@@ -104,9 +105,6 @@ function Sidebar() {
     if (fromSource === 'home') return '/home'
     if (fromSource === 'dashboard') return '/dashboard'
 
-    if (currentPath === '/echo-studies' && params.get('visit')) {
-      return currentUser.isFrontDesk ? '/appointments' : '/visits'
-    }
     return '/reports'
   }
 
@@ -159,6 +157,11 @@ function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
+                onClick={() => {
+                  if (item.path === '/reports') {
+                    window.dispatchEvent(new CustomEvent('echoai_reset_reports_view'))
+                  }
+                }}
                 className={`flex items-center space-x-3 rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 ${active
                   ? 'bg-[#1f6b58] text-white font-semibold shadow-xs'
                   : 'font-medium text-slate-700 hover:bg-[#dcebe6] hover:text-slate-900'

@@ -43,11 +43,115 @@ export const FRONT_DESK_CONSULTATION_STATUS_OPTIONS = CONSULTATION_STATUS_OPTION
   ['Consultation Not Started', 'Consultation In Progress', 'Consultation Completed'].includes(opt.value)
 )
 
-export function getScanStatusOptionsForUser(user, isConsultation = false) {
+export const COMBINED_WORKFLOW_STATUS_OPTIONS = [
+  { value: 'Scan not started', label: 'Scan Not Started', icon: Circle, tone: 'neutral', group: 'scan' },
+  { value: 'Scan In Progress', label: 'Scan In Progress', icon: Play, tone: 'blue', group: 'scan' },
+  { value: 'Scan pending', label: 'Scan Pending', icon: Clock, tone: 'slate', group: 'scan' },
+  { value: 'Scan completed', label: 'Scan Completed', icon: CheckCircle2, tone: 'green', group: 'scan' },
+  { value: 'Consultation Not Started', label: 'Consultation Not Started', icon: Circle, tone: 'neutral', group: 'consultation' },
+  { value: 'Consultation In Progress', label: 'Consultation In Progress', icon: Play, tone: 'blue', group: 'consultation' },
+  { value: 'Consultation Completed', label: 'Consultation Completed', icon: CheckCircle2, tone: 'green', group: 'consultation' },
+]
+
+export function getScanStatusOptionsForUser(user, isConsultation = false, isCombined = false) {
+  if (isCombined) {
+    return COMBINED_WORKFLOW_STATUS_OPTIONS
+  }
   if (isConsultation) {
     return user?.isFrontDesk ? FRONT_DESK_CONSULTATION_STATUS_OPTIONS : CONSULTATION_STATUS_OPTIONS
   }
   return user?.isFrontDesk ? FRONT_DESK_SCAN_STATUS_OPTIONS : SCAN_STATUS_OPTIONS
+}
+
+export const SCAN_TO_CONSULT_DELAY_MS = 5000
+
+export function isScanCompletedStage(scanStatus) {
+  const key = String(scanStatus || '').trim().toLowerCase()
+  return (
+    key === 'scan completed' ||
+    key === 'completed' ||
+    key === 'report in progress' ||
+    key === 'report completed' ||
+    key === 'report finalized' ||
+    key === 'report finalised' ||
+    key === 'report dispatch' ||
+    key === 'report dispatched'
+  )
+}
+
+function parseCompletedAtMs(raw) {
+  if (!raw) return null
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? null : raw.getTime()
+  }
+  let str = String(raw).trim().replace(' ', 'T')
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(str) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+    str += 'Z'
+  }
+  const dt = new Date(str)
+  return Number.isNaN(dt.getTime()) ? null : dt.getTime()
+}
+
+/**
+ * Resolve the single current display status for a consolidated
+ * (Echo Scan + Doctor Consultation) visit without mutating either record.
+ *
+ * Independent options:
+ *   Scan (4 steps): Scan Not Started, Scan In Progress, Scan Pending, Scan Completed
+ *   Consultation (3 steps): Consultation Not Started, Consultation In Progress, Consultation Completed
+ *
+ * Automatic transition:
+ *   Once the scan reaches Scan Completed and 5 seconds have elapsed from
+ *   the persisted `completed_at` timestamp (and consultation hasn't started),
+ *   returns 'Consultation Not Started'.
+ */
+export function resolveCombinedOverallStatus(
+  scanStatus,
+  visitAppointmentStatus,
+  scanCompletedAt = null,
+  nowMs = Date.now()
+) {
+  const visitKey = String(visitAppointmentStatus || '').trim().toLowerCase()
+  const scanKey = String(scanStatus || '').trim().toLowerCase()
+
+  if (visitKey === 'consultation completed') {
+    return 'Consultation Completed'
+  }
+  if (visitKey === 'consultation in progress') {
+    return 'Consultation In Progress'
+  }
+  if (visitKey === 'consultation not started') {
+    return 'Consultation Not Started'
+  }
+  if (isScanCompletedStage(scanStatus)) {
+    const completedMs = parseCompletedAtMs(scanCompletedAt)
+    if (completedMs !== null && nowMs - completedMs >= SCAN_TO_CONSULT_DELAY_MS) {
+      return 'Consultation Not Started'
+    }
+    return 'Scan completed'
+  }
+  if (scanKey === 'scan pending' || scanKey === 'pending' || scanKey === 'draft') {
+    return 'Scan pending'
+  }
+  if (scanKey === 'scan in progress' || scanKey === 'in progress' || scanKey === 'in_progress' || scanKey === 'inprogress') {
+    return 'Scan In Progress'
+  }
+  return 'Scan not started'
+}
+
+export function getScanToConsultRemainingMs(scanStatus, visitAppointmentStatus, scanCompletedAt, nowMs = Date.now()) {
+  const visitKey = String(visitAppointmentStatus || '').trim().toLowerCase()
+  if (
+    visitKey === 'consultation not started' ||
+    visitKey === 'consultation in progress' ||
+    visitKey === 'consultation completed'
+  ) {
+    return null
+  }
+  if (!isScanCompletedStage(scanStatus)) return null
+  const completedMs = parseCompletedAtMs(scanCompletedAt)
+  if (completedMs === null) return null
+  return Math.max(0, SCAN_TO_CONSULT_DELAY_MS - (nowMs - completedMs))
 }
 
 export const COMPLETED_STAGE_STATUSES = new Set([

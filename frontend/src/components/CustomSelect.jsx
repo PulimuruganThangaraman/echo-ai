@@ -269,10 +269,10 @@ export default function CustomSelect({
         <span
           className={`truncate ${
             disabled
-              ? 'text-slate-500'
+              ? 'text-slate-500 font-normal'
               : isPlaceholderSelected
                 ? 'text-slate-400 font-normal'
-                : 'text-slate-900 font-medium'
+                : 'text-slate-900 font-normal'
           }`}
         >
           {displayLabel}
@@ -341,14 +341,14 @@ export default function CustomSelect({
                     aria-selected={isSelected}
                     disabled={opt.disabled}
                     onClick={() => !opt.disabled && commitValue(opt.value)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-normal transition ${
                       opt.disabled
                         ? 'text-slate-400 bg-slate-50/70 cursor-not-allowed opacity-65'
                         : isSelected
-                          ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold cursor-pointer'
+                          ? 'bg-[#e9f3f0] text-[#1f6b58] cursor-pointer'
                           : isHighlighted
-                            ? 'bg-slate-100 text-slate-900 font-medium cursor-pointer'
-                            : 'text-slate-700 hover:bg-slate-50 font-medium cursor-pointer'
+                            ? 'bg-slate-100 text-slate-900 cursor-pointer'
+                            : 'text-slate-700 hover:bg-slate-50 cursor-pointer'
                     }`}
                   >
                     <span className="truncate">{opt.label}</span>

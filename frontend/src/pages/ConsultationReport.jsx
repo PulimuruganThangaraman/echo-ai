@@ -196,9 +196,11 @@ export default function ConsultationReport() {
         const res = await workspaceService.createReport(payload)
         if (res?.data?.id) setExistingReportId(res.data.id)
       }
-      if (finalize && visitId && patientId) {
+      if (visitId && patientId) {
         await patientService
-          .updateVisit(patientId, visitId, { appointment_status: 'Report finalized' })
+          .updateVisit(patientId, visitId, {
+            appointment_status: finalize ? 'Report finalized' : 'Consultation In Progress',
+          })
           .catch(() => {})
       }
       if (finalize) {

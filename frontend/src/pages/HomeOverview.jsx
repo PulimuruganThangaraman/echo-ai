@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Calendar,
@@ -21,6 +22,9 @@ import {
   getNormalizedScanStatus,
   getScanStatusMeta,
   getScanPriority,
+  getScanToConsultRemainingMs,
+  isScanCompletedStage,
+  resolveCombinedOverallStatus,
 } from '../utils/scanStatus'
 import {
   computeHomeCardStats,
@@ -82,6 +86,7 @@ export default function HomeOverview() {
   const [previewVisitRecord, setPreviewVisitRecord] = useState(null)
   const [statusToast, setStatusToast] = useState(null)
   const toastTimerRef = useRef(null)
+  const transitionedVisitIdsRef = useRef(new Set())
 
   const greetingName = currentUser.isFrontDesk
     ? 'Priya Sharma'
@@ -144,25 +149,66 @@ export default function HomeOverview() {
     }
   }, [fetchOverviewData])
 
+  const statusTriggerRef = useRef(null)
+  const [menuStyle, setMenuStyle] = useState(null)
+
+  useLayoutEffect(() => {
+    if (!statusMenuState?.scan || !statusTriggerRef.current) {
+      setMenuStyle(null)
+      return undefined
+    }
+    const updatePosition = () => {
+      const triggerEl = statusTriggerRef.current
+      if (!triggerEl) return
+      const rect = triggerEl.getBoundingClientRect()
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const margin = 12
+      const gap = 4
+      const width = 224
+      const left = Math.max(margin, Math.min(rect.left, vw - width - margin))
+      const spaceBelow = Math.max(0, vh - rect.bottom - gap - margin)
+      const spaceAbove = Math.max(0, rect.top - gap - margin)
+      const openUp = spaceBelow < 160 && spaceAbove > spaceBelow
+      if (openUp) {
+        setMenuStyle({
+          bottom: Math.round(vh - rect.top + gap),
+          top: undefined,
+          left: Math.round(left),
+          maxHeight: Math.round(Math.max(120, Math.min(320, spaceAbove))),
+        })
+      } else {
+        setMenuStyle({
+          top: Math.round(rect.bottom + gap),
+          bottom: undefined,
+          left: Math.round(left),
+          maxHeight: Math.round(Math.max(120, Math.min(320, spaceBelow))),
+        })
+      }
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [statusMenuState])
+
   useEffect(() => {
     if (!statusMenuState) return
-    const closeMenu = () => setStatusMenuState(null)
-    const handleScroll = (e) => {
-      if (statusMenuRef.current && e?.target instanceof Node && statusMenuRef.current.contains(e.target)) {
-        return
-      }
-      closeMenu()
+    const closeMenu = () => {
+      statusTriggerRef.current = null
+      setStatusMenuState(null)
     }
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') closeMenu()
     }
     document.addEventListener('click', closeMenu)
     document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('scroll', handleScroll, true)
     return () => {
       document.removeEventListener('click', closeMenu)
       document.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('scroll', handleScroll, true)
     }
   }, [statusMenuState])
 
@@ -223,8 +269,9 @@ export default function HomeOverview() {
     return ids
   }, [uniqueVisits])
 
-  // Surface active visits without a linked scan row (doctor consultations or legacy/unlinked appointments),
-  // AND automatically surface the Consultation step once the Echo scan is completed for "Both" (Scan + Consultation) visits.
+  // Surface active visits without a linked scan row (consultation-only or legacy/unlinked appointments).
+  // Combined ("Both" = Echo Scan + Doctor Consultation) visits with a linked scan are rendered
+  // as a single consolidated row inside `displayedScans` rather than two separate rows.
   const consultationRows = useMemo(() => {
     const scansByVisitId = new Map()
     uniqueScans.forEach((s) => {
@@ -253,37 +300,10 @@ export default function HomeOverview() {
           status: v.appointment_status || (isConsult ? 'Consultation Not Started' : 'Scan not started'),
           priority: 'normal',
         })
-        return
       }
-
-      // Combined "Both" / Scan + Consultation visits display both services
-      // independently right away (do not wait for the Echo scan to complete).
-      const typeStr = `${v.appointment_type || ''} ${v.scan_type || ''} ${v.visit_type || ''}`.toLowerCase()
-      const hasConsultationPart = typeStr.includes('consultation') || typeStr.includes('both')
-      if (!hasConsultationPart) return
-
-      const consultStatusLower = String(v.appointment_status || '').trim().toLowerCase()
-      const consultDone =
-        consultStatusLower === 'consultation completed' ||
-        consultStatusLower === 'report finalized' ||
-        consultStatusLower === 'report finalised' ||
-        consultStatusLower === 'report dispatch' ||
-        consultStatusLower === 'report dispatched'
-      if (consultDone) return
-
-      rows.push({
-        id: `consult-visit-${v.id}`,
-        isConsultation: true,
-        patient_id: v.patient_id,
-        patient_display_id: v.patient_display_id,
-        visit_id: v.id,
-        scan_type: 'Doctor Consultation',
-        status: v.appointment_status || 'Consultation Not Started',
-        priority: 'normal',
-      })
     })
     return rows
-  }, [uniqueScans, uniqueVisits, visitMap, supersededVisitIds])
+  }, [uniqueScans, uniqueVisits, supersededVisitIds])
 
   const stats = useMemo(
     () =>
@@ -309,16 +329,51 @@ export default function HomeOverview() {
       supersededVisitIds,
       now,
     })
-    const activeIncomplete = eligible.filter((scan) => {
-      const normalizedStatus = getNormalizedScanStatus(scan, visitMap)
-      if (COMPLETED_STAGE_STATUSES.has(normalizedStatus)) return false
-      if (!term) return true
-      const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
-      const name = formatPatientName(p).toLowerCase()
-      const pid = String(p?.patient_id || scan.patient_display_id || '').toLowerCase()
-      const scanType = String(scan.isConsultation ? 'consultation' : scan.scan_type || '').toLowerCase()
-      return name.includes(term) || pid.includes(term) || scanType.includes(term)
-    })
+    const activeIncomplete = eligible
+      .map((scan) => {
+        if (scan.isConsultation || scan.visit_id === undefined || scan.visit_id === null) {
+          return scan
+        }
+        const linkedVisit = visitMap.get(String(scan.visit_id))
+        if (!linkedVisit) return scan
+        const typeStr = `${linkedVisit.appointment_type || ''} ${linkedVisit.scan_type || ''} ${linkedVisit.visit_type || ''}`.toLowerCase()
+        const isCombined = typeStr.includes('both') || typeStr.includes('consultation')
+        if (!isCombined) return scan
+        return {
+          ...scan,
+          isCombined: true,
+          isScanDone: isScanCompletedStage(scan.status),
+          combinedStatus: resolveCombinedOverallStatus(
+            scan.status,
+            linkedVisit.appointment_status,
+            scan.completed_at,
+            now
+          ),
+        }
+      })
+      .filter((scan) => {
+        const displayStatus = scan.isCombined
+          ? scan.combinedStatus
+          : getNormalizedScanStatus(scan, visitMap)
+        if (scan.isCombined) {
+          // Combined row stays visible until Consultation Completed (final step 7)
+          if (displayStatus === 'Consultation Completed') return false
+        } else if (COMPLETED_STAGE_STATUSES.has(displayStatus)) {
+          return false
+        }
+        if (!term) return true
+        const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
+        const name = formatPatientName(p).toLowerCase()
+        const pid = String(p?.patient_id || scan.patient_display_id || '').toLowerCase()
+        const scanType = String(
+          scan.isCombined
+            ? `${scan.scan_type || ''} doctor consultation`
+            : scan.isConsultation
+              ? 'consultation'
+              : scan.scan_type || ''
+        ).toLowerCase()
+        return name.includes(term) || pid.includes(term) || scanType.includes(term)
+      })
 
     return activeIncomplete
       .sort((a, b) => {
@@ -336,6 +391,61 @@ export default function HomeOverview() {
       })
       .slice(0, HOME_SCAN_LIMIT)
   }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
+
+  // Drive the exact 5-second Scan Completed -> Consultation Not Started transition
+  // from the backend-persisted `scans.completed_at` timestamp (survives refreshes).
+  useEffect(() => {
+    let minDelay = null
+    const toPersist = []
+
+    uniqueScans.forEach((scan) => {
+      if (scan.visit_id === undefined || scan.visit_id === null) return
+      const linkedVisit = visitMap.get(String(scan.visit_id))
+      if (!linkedVisit) return
+      const typeStr = `${linkedVisit.appointment_type || ''} ${linkedVisit.scan_type || ''} ${linkedVisit.visit_type || ''}`.toLowerCase()
+      const isCombined = typeStr.includes('both') || typeStr.includes('consultation')
+      if (!isCombined) return
+
+      const remaining = getScanToConsultRemainingMs(
+        scan.status,
+        linkedVisit.appointment_status,
+        scan.completed_at,
+        now
+      )
+      if (remaining === null) return
+
+      if (remaining <= 0) {
+        const vidKey = String(scan.visit_id)
+        if (!transitionedVisitIdsRef.current.has(vidKey)) {
+          toPersist.push({ visitId: scan.visit_id, patientId: scan.patient_id, vidKey })
+        }
+      } else if (minDelay === null || remaining < minDelay) {
+        minDelay = remaining
+      }
+    })
+
+    if (toPersist.length > 0) {
+      toPersist.forEach(({ visitId, patientId, vidKey }) => {
+        transitionedVisitIdsRef.current.add(vidKey)
+        setVisits((list) =>
+          list.map((v) =>
+            String(v.id) === vidKey ? { ...v, appointment_status: 'Consultation Not Started' } : v
+          )
+        )
+        patientService
+          .updateVisit(patientId, visitId, { appointment_status: 'Consultation Not Started' })
+          .catch(() => {
+            transitionedVisitIdsRef.current.delete(vidKey)
+          })
+      })
+    }
+
+    if (minDelay === null) return undefined
+    const timer = window.setTimeout(() => {
+      setNow(Date.now())
+    }, minDelay + 50)
+    return () => window.clearTimeout(timer)
+  }, [uniqueScans, visitMap, now])
 
   const handleReviewScan = (scan) => {
     const patient = patientMap.get(String(scan.patient_id)) || null
@@ -441,7 +551,9 @@ export default function HomeOverview() {
   const handleSelectScanStatus = async (scan, targetStatus) => {
     setStatusMenuState(null)
     if (!scan || statusUpdatingRef.current === scan.id) return
-    const currentStatus = getNormalizedScanStatus(scan, visitMap)
+    const currentStatus = scan.isCombined
+      ? scan.combinedStatus
+      : getNormalizedScanStatus(scan, visitMap)
     if (currentStatus === targetStatus) return
 
     statusUpdatingRef.current = scan.id
@@ -454,15 +566,18 @@ export default function HomeOverview() {
         ? visitMap.get(String(scan.visit_id)) || null
         : null
     const linkedTypeStr = `${linkedVisit?.appointment_type || ''} ${linkedVisit?.scan_type || ''} ${linkedVisit?.visit_type || ''}`.toLowerCase()
-    const isCombinedVisit = linkedTypeStr.includes('both') || linkedTypeStr.includes('consultation')
+    const isCombinedVisit = Boolean(scan.isCombined) || linkedTypeStr.includes('both') || linkedTypeStr.includes('consultation')
+    const isConsultStepTarget =
+      scan.isConsultation ||
+      (isCombinedVisit && String(targetStatus || '').toLowerCase().startsWith('consultation'))
 
-    const nextApptStatus = scan.isConsultation
+    const nextApptStatus = isConsultStepTarget
       ? targetStatus
       : COMPLETED_STAGE_STATUSES.has(targetStatus)
         ? 'Completed'
         : 'Scheduled'
 
-    if (scan.isConsultation && scan.visit_id) {
+    if (isConsultStepTarget && scan.visit_id) {
       setVisits((list) =>
         list.map((v) =>
           String(v.id) === String(scan.visit_id) ? { ...v, appointment_status: nextApptStatus } : v
@@ -489,7 +604,7 @@ export default function HomeOverview() {
 
     try {
       const isSyntheticVisitRow = typeof scan.id === 'string' && scan.id.startsWith('visit-')
-      if (scan.isConsultation && scan.visit_id) {
+      if (isConsultStepTarget && scan.visit_id) {
         await patientService.updateVisit(scan.patient_id, scan.visit_id, {
           appointment_status: nextApptStatus,
         })
@@ -512,9 +627,9 @@ export default function HomeOverview() {
       await fetchOverviewData()
       showStatusToast(
         'success',
-        scan.isConsultation
+        isConsultStepTarget
           ? `Consultation marked as ${targetStatus}.`
-          : `Scan marked as ${targetStatus}.`
+          : `Status updated to ${targetStatus}.`
       )
     } catch (err) {
       setScans(prevScans)
@@ -694,7 +809,7 @@ export default function HomeOverview() {
                   <th className="py-3 px-4 w-24">Time</th>
                   <th className="py-3 px-4 whitespace-nowrap">Patient ID</th>
                   <th className="py-3 px-4">Patient Name</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Scan type</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Scan / Consultation</th>
                   <th className="py-3 px-4 w-36">Priority</th>
                   <th className="py-3 px-4 w-40">Status</th>
                   <th className="py-3 px-4 text-right w-28">Actions</th>
@@ -712,7 +827,9 @@ export default function HomeOverview() {
                   const lockedTitle = scan.isConsultation
                     ? 'Doctor consultation — no scan priority'
                     : 'Priority set by doctor; front desk cannot change it'
-                  const scanStatus = getNormalizedScanStatus(scan, visitMap)
+                  const scanStatus = scan.isCombined
+                    ? scan.combinedStatus
+                    : getNormalizedScanStatus(scan, visitMap)
                   const statusMeta = getScanStatusMeta(scanStatus)
                   const StatusIcon = statusMeta.icon
                   return (
@@ -730,10 +847,15 @@ export default function HomeOverview() {
                         {patientName}
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
-                        {scan.isConsultation ? (
-                          <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200/70">
-                            Doctor Consultation
-                          </span>
+                        {scan.isCombined ? (
+                          <>
+                            <span className={scan.isScanDone ? 'text-[#0b7a53]' : ''}>
+                              {scan.scan_type || 'Adult Echo'}
+                            </span>
+                            <span> / Doctor Consultation</span>
+                          </>
+                        ) : scan.isConsultation ? (
+                          'Doctor Consultation'
                         ) : (
                           scan.scan_type || '—'
                         )}
@@ -763,21 +885,13 @@ export default function HomeOverview() {
                           onClick={(e) => {
                             e.stopPropagation()
                             if (statusUpdating === scan.id) return
-                            const rect = e.currentTarget.getBoundingClientRect()
-                            const menuHeight = 276
-                            const openUp = rect.bottom + menuHeight > window.innerHeight - 12
-                            const top = openUp
-                              ? Math.max(12, rect.top - menuHeight - 4)
-                              : Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - menuHeight - 12))
-                            setStatusMenuState((prev) =>
-                              prev?.scan?.id === scan.id
-                                ? null
-                                : {
-                                  scan,
-                                  top,
-                                  left: Math.max(12, Math.min(rect.left, window.innerWidth - 208)),
-                                }
-                            )
+                            if (statusMenuState?.scan?.id === scan.id) {
+                              statusTriggerRef.current = null
+                              setStatusMenuState(null)
+                            } else {
+                              statusTriggerRef.current = e.currentTarget
+                              setStatusMenuState({ scan })
+                            }
                           }}
                           disabled={statusUpdating === scan.id}
                           aria-haspopup="listbox"
@@ -817,19 +931,33 @@ export default function HomeOverview() {
         </div>
       </div>
 
-      {statusMenuState && statusMenuState.scan && (() => {
+      {statusMenuState && statusMenuState.scan && menuStyle && (() => {
         const menuScan = statusMenuState.scan
-        const currentMenuStatus = getNormalizedScanStatus(menuScan, visitMap)
-        return (
+        const currentMenuStatus = menuScan.isCombined
+          ? menuScan.combinedStatus
+          : getNormalizedScanStatus(menuScan, visitMap)
+        return createPortal(
           <div
             ref={statusMenuRef}
             role="listbox"
-            aria-label="Change scan status"
-            style={{ top: `${statusMenuState.top}px`, left: `${statusMenuState.left}px` }}
+            aria-label="Change status"
+            style={{
+              position: 'fixed',
+              ...(menuStyle.bottom !== undefined
+                ? { bottom: `${menuStyle.bottom}px` }
+                : { top: `${menuStyle.top}px` }),
+              left: `${menuStyle.left}px`,
+              maxHeight: `${menuStyle.maxHeight}px`,
+              zIndex: 9999,
+            }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 w-48 max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
+            className="w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
           >
-            {getScanStatusOptionsForUser(currentUser, Boolean(menuScan.isConsultation)).map((opt) => {
+            {getScanStatusOptionsForUser(
+              currentUser,
+              Boolean(menuScan.isConsultation),
+              Boolean(menuScan.isCombined)
+            ).map((opt) => {
               const Icon = opt.icon
               const isSelected = currentMenuStatus === opt.value
               return (
@@ -846,7 +974,8 @@ export default function HomeOverview() {
                 </button>
               )
             })}
-          </div>
+          </div>,
+          document.body
         )
       })()}
       {previewVisitRecord && (

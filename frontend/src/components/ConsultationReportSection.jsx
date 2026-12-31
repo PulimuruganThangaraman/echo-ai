@@ -184,9 +184,11 @@ export default function ConsultationReportSection({
         if (res?.data?.id) setExistingReportId(res.data.id)
       }
 
-      if (finalize && resolvedVisitId && patientId) {
+      if (resolvedVisitId && patientId) {
         await patientService
-          .updateVisit(patientId, resolvedVisitId, { appointment_status: 'Report finalized' })
+          .updateVisit(patientId, resolvedVisitId, {
+            appointment_status: finalize ? 'Report finalized' : 'Consultation In Progress',
+          })
           .catch(() => {})
       }
 

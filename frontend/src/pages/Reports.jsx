@@ -403,6 +403,15 @@ export default function Reports() {
   }
 
   useEffect(() => {
+    const handleResetReportsView = () => {
+      setPrintPreviewState(null)
+      setNavigationError('')
+    }
+    window.addEventListener('echoai_reset_reports_view', handleResetReportsView)
+    return () => window.removeEventListener('echoai_reset_reports_view', handleResetReportsView)
+  }, [])
+
+  useEffect(() => {
     if (printPreviewState) {
       const p = printPreviewState.patient || {}
       const label =

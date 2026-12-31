@@ -451,7 +451,7 @@ export default function CustomDatePicker({
             onChange={(e) => handleSegmentChange('day', e.target.value)}
             onKeyDown={(e) => handleSegmentKeyDown('day', e)}
             className={`w-[2.2ch] bg-transparent text-center text-xs outline-none placeholder:text-slate-400 ${
-              disabled ? 'cursor-not-allowed text-slate-500' : 'text-slate-900 font-medium'
+              disabled ? 'cursor-not-allowed text-slate-500 font-normal' : 'text-slate-900 font-normal'
             }`}
           />
           <span className="text-slate-400 select-none">/</span>
@@ -469,7 +469,7 @@ export default function CustomDatePicker({
             onChange={(e) => handleSegmentChange('month', e.target.value)}
             onKeyDown={(e) => handleSegmentKeyDown('month', e)}
             className={`w-[2.5ch] bg-transparent text-center text-xs outline-none placeholder:text-slate-400 ${
-              disabled ? 'cursor-not-allowed text-slate-500' : 'text-slate-900 font-medium'
+              disabled ? 'cursor-not-allowed text-slate-500 font-normal' : 'text-slate-900 font-normal'
             }`}
           />
           <span className="text-slate-400 select-none">/</span>
@@ -487,7 +487,7 @@ export default function CustomDatePicker({
             onChange={(e) => handleSegmentChange('year', e.target.value)}
             onKeyDown={(e) => handleSegmentKeyDown('year', e)}
             className={`w-[4.2ch] bg-transparent text-center text-xs outline-none placeholder:text-slate-400 ${
-              disabled ? 'cursor-not-allowed text-slate-500' : 'text-slate-900 font-medium'
+              disabled ? 'cursor-not-allowed text-slate-500 font-normal' : 'text-slate-900 font-normal'
             }`}
           />
         </div>

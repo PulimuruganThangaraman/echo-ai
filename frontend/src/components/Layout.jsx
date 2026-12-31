@@ -29,6 +29,7 @@ const ROUTE_LABELS = {
   'adult-echo-report': 'Adult Echo Report',
   'fetal-echo-report': 'Fetal Echo Report',
   'pediatric-echo-report': 'Pediatric Echo Report',
+  'consultation-report': 'Consultation Report',
   'referral-doctors': 'Referral Doctors',
 }
 
@@ -95,28 +96,25 @@ function buildBreadcrumbs(pathname, search, reportPatientDisplayId = '') {
     return crumbs
   }
 
-  if (first === 'echo-studies') {
+  if (
+    first === 'echo-studies' ||
+    first === 'adult-echo-report' ||
+    first === 'fetal-echo-report' ||
+    first === 'pediatric-echo-report' ||
+    first === 'consultation-report'
+  ) {
     const fromParam = String(params.get('from') || '').trim().toLowerCase()
     const openedFromAppointment =
       fromParam === 'appointment' ||
-      fromParam === 'visits' ||
-      (fromParam !== 'reports' && Boolean(params.get('visit')))
+      fromParam === 'visits'
     const appointmentRoute = fromParam === 'visits' ? '/visits' : '/appointments'
-    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: appointmentRoute } : { label: 'Reports', to: '/reports' })
-    crumbs.push({ label: reportPatientDisplayId || 'Report' })
-    return crumbs
-  }
-
-  if (
-    first === 'adult-echo-report' ||
-    first === 'fetal-echo-report' ||
-    first === 'pediatric-echo-report'
-  ) {
-    const fromParam = String(params.get('from') || '').trim().toLowerCase()
-    const openedFromAppointment = Boolean(params.get('visit')) || fromParam === 'appointment'
-    const appointmentRoute = fromParam === 'visits' ? '/visits' : '/appointments'
-    crumbs.push(openedFromAppointment ? { label: 'Appointment', to: appointmentRoute } : { label: 'Reports', to: '/reports' })
-    crumbs.push({ label: reportPatientDisplayId || formatSegmentLabel(first) })
+    crumbs.push(
+      openedFromAppointment
+        ? { label: 'Appointment', to: appointmentRoute }
+        : { label: 'Reports', to: '/reports' }
+    )
+    const fallbackLabel = first === 'echo-studies' ? 'Report' : formatSegmentLabel(first)
+    crumbs.push({ label: reportPatientDisplayId || fallbackLabel })
     return crumbs
   }
 
@@ -192,7 +190,8 @@ function Layout({ children }) {
       first === 'echo-studies' ||
       first === 'adult-echo-report' ||
       first === 'fetal-echo-report' ||
-      first === 'pediatric-echo-report'
+      first === 'pediatric-echo-report' ||
+      first === 'consultation-report'
 
     if (!isReportRoute) {
       setReportPatientDisplayId('')
@@ -274,7 +273,15 @@ function Layout({ children }) {
                   {isLast || !crumb.to ? (
                     <span className="font-semibold text-slate-900 truncate">{crumb.label}</span>
                   ) : (
-                    <Link to={crumb.to} className="hover:text-[#0b7a53] font-semibold transition truncate">
+                    <Link
+                      to={crumb.to}
+                      onClick={() => {
+                        if (crumb.to === '/reports') {
+                          window.dispatchEvent(new CustomEvent('echoai_reset_reports_view'))
+                        }
+                      }}
+                      className="hover:text-[#0b7a53] font-semibold transition truncate"
+                    >
                       {crumb.label}
                     </Link>
                   )}

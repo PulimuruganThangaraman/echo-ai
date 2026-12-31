@@ -109,7 +109,7 @@ export default function SearchableSelect({
           isOpen ? '!border-[#0b7a53] ring-2 ring-emerald-100' : ''
         }`}
       >
-        <span className={`block truncate ${!selectedOption ? 'text-slate-400' : 'font-medium'}`}>
+        <span className={`block truncate font-normal ${!selectedOption ? 'text-slate-400' : 'text-slate-900'}`}>
           {selectedOption ? (
             <span className="flex items-center gap-2 truncate">
               <span className="truncate">{selectedOption.label}</span>
@@ -201,14 +201,14 @@ export default function SearchableSelect({
                   <div
                     key={opt.value}
                     onClick={() => handleSelect(opt.value)}
-                    className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                    className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-xs font-normal transition-colors ${
                       isSelected
-                        ? 'bg-[#e9f3f0] font-semibold text-[#1f6b58]'
+                        ? 'bg-[#e9f3f0] text-[#1f6b58]'
                         : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
                     <div className="flex flex-col truncate pr-2">
-                      <span className="truncate font-medium">{opt.label}</span>
+                      <span className="truncate font-normal">{opt.label}</span>
                       {opt.phone && (
                         <span className="text-[11px] text-slate-400 font-normal">
                           Phone: {opt.phone}

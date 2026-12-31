@@ -55,9 +55,7 @@ export function resolveAppointmentHoursConfig({ enable24hOverride } = {}) {
 }
 
 export function formatSlotLabel(hour, minute) {
-  const period = hour >= 12 ? 'PM' : 'AM'
-  const hour12 = hour % 12 === 0 ? 12 : hour % 12
-  return `${String(hour12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${period}`
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
 
 export function buildTimeSlots({
@@ -97,14 +95,14 @@ export function buildTimeSlotGroups({ enable24hOverride } = {}) {
       {
         key: 'AM',
         label: 'Morning',
-        rangeLabel: '08:00 – 11:45 AM',
+        rangeLabel: '08:00 – 11:45',
         emptyLabel: 'morning',
         slots: allSlots.filter((s) => s.hour < 12),
       },
       {
         key: 'PM',
         label: 'Afternoon / Evening',
-        rangeLabel: '12:00 – 08:00 PM',
+        rangeLabel: '12:00 – 20:00',
         emptyLabel: 'afternoon',
         slots: allSlots.filter((s) => s.hour >= 12),
       },
@@ -115,29 +113,29 @@ export function buildTimeSlotGroups({ enable24hOverride } = {}) {
     {
       key: 'NIGHT',
       label: 'Night',
-      rangeLabel: '12:00 – 05:45 AM',
-      emptyLabel: 'early morning',
+      rangeLabel: '00:00 – 05:45',
+      emptyLabel: 'night',
       slots: allSlots.filter((s) => s.hour >= 0 && s.hour < 6),
     },
     {
       key: 'MORNING',
       label: 'Morning',
-      rangeLabel: '06:00 – 11:45 AM',
+      rangeLabel: '06:00 – 11:45',
       emptyLabel: 'morning',
       slots: allSlots.filter((s) => s.hour >= 6 && s.hour < 12),
     },
     {
       key: 'AFTERNOON',
       label: 'Afternoon',
-      rangeLabel: '12:00 – 05:45 PM',
+      rangeLabel: '12:00 – 17:45',
       emptyLabel: 'afternoon',
       slots: allSlots.filter((s) => s.hour >= 12 && s.hour < 18),
     },
     {
       key: 'EVENING',
       label: 'Evening',
-      rangeLabel: '06:00 – 11:45 PM',
-      emptyLabel: 'evening / late-night',
+      rangeLabel: '18:00 – 23:45',
+      emptyLabel: 'evening',
       slots: allSlots.filter((s) => s.hour >= 18),
     },
   ]

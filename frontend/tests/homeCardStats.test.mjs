@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { computeHomeCardStats, isExcludedVisitForScans } from '../src/utils/homeCardStats.js'
+import {
+  COMBINED_WORKFLOW_STATUS_OPTIONS,
+  getScanToConsultRemainingMs,
+  resolveCombinedOverallStatus,
+} from '../src/utils/scanStatus.js'
 
 const TODAY_NOW = new Date('2026-12-28T12:00:00+05:30').getTime()
 const makeVisitMap = (visits) => new Map(visits.map((v) => [String(v.id), v]))
@@ -126,4 +131,46 @@ test('Combined (Both) appointment shows both services without double-counting sc
   // Both rows belong to visit 18, so scheduled appointments must stay 1 (not 2)
   assert.equal(stats.scheduledCount, 1)
   assert.equal(stats.pendingLeft, 0)
+})
+
+test('7-step combined workflow preserves exact step order and maps independent backend statuses', () => {
+  assert.deepEqual(
+    COMBINED_WORKFLOW_STATUS_OPTIONS.map((o) => o.label),
+    [
+      'Scan Not Started',
+      'Scan In Progress',
+      'Scan Pending',
+      'Scan Completed',
+      'Consultation Not Started',
+      'Consultation In Progress',
+      'Consultation Completed',
+    ]
+  )
+
+  assert.equal(resolveCombinedOverallStatus('Scan not started', 'Not Started'), 'Scan not started')
+  assert.equal(resolveCombinedOverallStatus('Scan In Progress', 'Not Started'), 'Scan In Progress')
+  assert.equal(resolveCombinedOverallStatus('Scan pending', 'Not Started'), 'Scan pending')
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Not Started'), 'Scan completed')
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Consultation In Progress'), 'Consultation In Progress')
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Consultation Completed'), 'Consultation Completed')
+})
+
+test('Scan Completed automatically transitions to Consultation Not Started exactly 5s after completed_at', () => {
+  const completedAt = '2026-12-31T08:00:00.000Z'
+  const baseMs = Date.parse(completedAt)
+
+  // At 0s and 4.9s: still Scan completed
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Not Started', completedAt, baseMs), 'Scan completed')
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Not Started', completedAt, baseMs + 4999), 'Scan completed')
+  assert.equal(getScanToConsultRemainingMs('Scan completed', 'Not Started', completedAt, baseMs + 3000), 2000)
+
+  // At 5.0s and after refresh (e.g. 20s later): Consultation Not Started
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Not Started', completedAt, baseMs + 5000), 'Consultation Not Started')
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Not Started', completedAt, baseMs + 20000), 'Consultation Not Started')
+  assert.equal(getScanToConsultRemainingMs('Scan completed', 'Not Started', completedAt, baseMs + 5000), 0)
+
+  // Never overrides active or completed consultation
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Consultation In Progress', completedAt, baseMs + 20000), 'Consultation In Progress')
+  assert.equal(resolveCombinedOverallStatus('Scan completed', 'Consultation Completed', completedAt, baseMs + 20000), 'Consultation Completed')
+  assert.equal(getScanToConsultRemainingMs('Scan completed', 'Consultation Not Started', completedAt, baseMs + 20000), null)
 })

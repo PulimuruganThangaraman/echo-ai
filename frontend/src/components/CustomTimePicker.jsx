@@ -41,15 +41,13 @@ export function getAvailableTimeSlots({
   })
 }
 
-function formatTime12Hour(hhmm) {
+function formatTime24Hour(hhmm) {
   if (!hhmm || !/^\d{2}:\d{2}/.test(String(hhmm).trim())) return ''
   const [hStr, mStr] = String(hhmm).trim().split(':')
   const h = Number(hStr)
   const m = Number(mStr)
-  if (Number.isNaN(h) || Number.isNaN(m)) return ''
-  const period = h >= 12 ? 'PM' : 'AM'
-  const hour12 = h % 12 === 0 ? 12 : h % 12
-  return `${String(hour12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return ''
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
 function findGroupKeyForSlot(groups, hhmm) {
@@ -82,6 +80,7 @@ export default function CustomTimePicker({
   const containerRef = useRef(null)
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
+  const wasOpenRef = useRef(false)
 
   const disabledSet = useMemo(() => new Set(disabledSlots.map((s) => String(s || '').trim().slice(0, 5))), [disabledSlots])
   const bookedSet = useMemo(
@@ -119,8 +118,13 @@ export default function CustomTimePicker({
     })
   }, [groups, selectedDate, hidePastSlots, bookedSet, disabledSet, normalizedValue])
 
+  // Initialize activeTab ONLY when the popup opens (false -> true), so clicking
+  // Night / Morning / Afternoon / Evening never gets snapped back on re-renders.
   useEffect(() => {
-    if (!isOpen) return
+    const justOpened = isOpen && !wasOpenRef.current
+    wasOpenRef.current = isOpen
+    if (!justOpened) return
+
     const preferredKey = findGroupKeyForSlot(groups, value || getISTCurrentTimeStr())
     const preferredGroup = groupViewModels.find((g) => g.key === preferredKey)
     if (preferredGroup && preferredGroup.availableCount > 0) {
@@ -218,7 +222,7 @@ export default function CustomTimePicker({
     triggerRef.current?.focus()
   }
 
-  const displayText = formatTime12Hour(value)
+  const displayText = formatTime24Hour(value)
   const hasErrorBorder = Boolean(error) || /\bborder-red-/.test(className)
   const activeGroup = groupViewModels.find((g) => g.key === activeTab) || groupViewModels[0]
   const totalAvailableCount = groupViewModels.reduce((sum, g) => sum + g.availableCount, 0)
@@ -250,7 +254,7 @@ export default function CustomTimePicker({
             : ''
         }`}
       >
-        <span className={`truncate ${displayText ? 'text-slate-900 font-medium' : 'text-slate-400'}`}>
+        <span className={`truncate ${displayText ? 'text-slate-900 font-normal' : 'text-slate-400 font-normal'}`}>
           {displayText || placeholder}
         </span>
         <Clock className={`h-3.5 w-3.5 shrink-0 ${isOpen ? 'text-[#0b7a53]' : 'text-slate-400'}`} />
@@ -339,14 +343,14 @@ export default function CustomTimePicker({
                         disabled={!slot.isAvailable}
                         onClick={() => handleSelectSlot(slot)}
                         title={slot.isBooked ? `${slot.label} — Already booked` : slot.isDisabled ? `${slot.label} — Unavailable` : slot.label}
-                        className={`rounded-lg border px-1.5 py-2 text-[11px] leading-tight transition whitespace-nowrap ${
+                        className={`rounded-lg border px-1.5 py-2 text-[11px] font-normal leading-tight transition whitespace-nowrap ${
                           slot.isBooked
                             ? 'border-rose-200 bg-rose-50/70 text-rose-400 cursor-not-allowed'
                             : slot.isDisabled
                               ? 'border-slate-200/70 bg-slate-100 text-slate-300 cursor-not-allowed opacity-65'
                               : isSelected
-                                ? 'border-[#0b7a53] bg-[#0b7a53] text-white font-semibold shadow-sm cursor-pointer'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-[#0b7a53] hover:bg-[#e9f3f0]/70 hover:text-[#0b7a53] font-medium cursor-pointer'
+                                ? 'border-[#0b7a53] bg-[#0b7a53] text-white shadow-sm cursor-pointer'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-[#0b7a53] hover:bg-[#e9f3f0]/70 hover:text-[#0b7a53] cursor-pointer'
                         }`}
                       >
                         <span className={`block ${slot.isBooked ? 'line-through' : ''}`}>{slot.label}</span>
