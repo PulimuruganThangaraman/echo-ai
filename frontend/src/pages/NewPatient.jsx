@@ -92,6 +92,7 @@ function NewPatient() {
   const [phoneFocused, setPhoneFocused] = useState({ mobile: false, phone1: false })
   const [visitFormError, setVisitFormError] = useState('')
   const [visits, setVisits] = useState([])
+  const [existingClinicVisits, setExistingClinicVisits] = useState([])
   const [templates, setTemplates] = useState([])
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -267,6 +268,40 @@ function NewPatient() {
     'Medanta The Medicity',
     'Care Hospitals',
   ])
+
+  useEffect(() => {
+    const loadClinicVisits = () => {
+      patientService
+        .getAllVisits()
+        .then((res) => setExistingClinicVisits(Array.isArray(res?.data) ? res.data : []))
+        .catch(() => {})
+    }
+    loadClinicVisits()
+    window.addEventListener('echoai_visits_updated', loadClinicVisits)
+    return () => window.removeEventListener('echoai_visits_updated', loadClinicVisits)
+  }, [])
+
+  const bookedVisitSlotsForDate = useMemo(() => {
+    const dateKey = String((newVisitInput?.visit_date || '').split('T')[0] || '').slice(0, 10)
+    if (!dateKey) return []
+    const booked = []
+    existingClinicVisits.forEach((v) => {
+      const status = String(v?.appointment_status || '').trim().toLowerCase()
+      if (status === 'cancelled' || status === 'canceled') return
+      const dtStr = String(v?.visit_date || '')
+      if (dtStr.slice(0, 10) !== dateKey) return
+      const tPart = dtStr.split('T')[1]
+      if (tPart && tPart.length >= 5) booked.push(tPart.slice(0, 5))
+    })
+    // Also include staged visits added on this form before saving
+    visits.forEach((v) => {
+      const dtStr = String(v?.visit_date || '')
+      if (dtStr.slice(0, 10) !== dateKey) return
+      const tPart = dtStr.split('T')[1]
+      if (tPart && tPart.length >= 5) booked.push(tPart.slice(0, 5))
+    })
+    return Array.from(new Set(booked))
+  }, [existingClinicVisits, visits, newVisitInput?.visit_date])
 
   const loadReferralDoctors = useCallback(async () => {
     try {
@@ -704,11 +739,17 @@ function NewPatient() {
       const createdVisits = []
       for (const visit of visitsToCreate) {
         const { id, ...visitPayload } = visit
-        const result = await patientService.addVisit(patient.id, visitPayload)
+        const vType = String(visitPayload.scan_type || visitPayload.visit_type || '').toLowerCase()
+        const isConsultOnly = vType === 'doctor consultation'
+        // Patients created directly from New Patient are already registered and converted to a Visit immediately
+        const result = await patientService.addVisit(patient.id, {
+          ...visitPayload,
+          appointment_status: isConsultOnly ? 'Consultation Not Started' : 'Not Started',
+        })
         createdVisits.push(result.data)
       }
 
-      // Collect scan types from added/staged visits or default to Adult Echo
+      // Collect Echo scan types from added/staged visits (skip creating scan row for Doctor Consultation-only visits)
       const visitScanTypes = Array.from(
         new Set(
           visitsToCreate
@@ -716,7 +757,11 @@ function NewPatient() {
             .filter(Boolean)
         )
       )
-      const effectiveScans = visitScanTypes.length > 0 ? visitScanTypes : ['Adult Echo']
+      const echoScanTypes = visitScanTypes.filter(
+        (st) => String(st).trim().toLowerCase() !== 'doctor consultation'
+      )
+      const effectiveScans =
+        visitScanTypes.length > 0 ? echoScanTypes : ['Adult Echo']
 
       for (const scanType of effectiveScans) {
         await scanService.createScan({
@@ -724,13 +769,23 @@ function NewPatient() {
           patient_display_id: patient.patient_id,
           visit_id: createdVisits[0]?.id || '',
           scan_type: scanType,
-          status: 'draft',
+          status: 'Scan not started',
+          normal: 1,
         })
       }
 
+      window.dispatchEvent(new Event('echoai_patients_updated'))
+      window.dispatchEvent(new Event('echoai_visits_updated'))
+      window.dispatchEvent(new Event('echoai_scans_updated'))
+
       setConfirmModalOpen(false)
       if (shouldGoToReport) {
-        navigate(`/echo-studies?patient=${patient.id}&visit=${createdVisits[0]?.id || ''}&type=${encodeURIComponent(effectiveScans[0] || 'Adult Echo')}`)
+        const firstType = visitScanTypes[0] || effectiveScans[0] || 'Adult Echo'
+        if (String(firstType).trim().toLowerCase() === 'doctor consultation') {
+          navigate(`/consultation-report?patient=${patient.id}&visit=${createdVisits[0]?.id || ''}`)
+        } else {
+          navigate(`/echo-studies?patient=${patient.id}&visit=${createdVisits[0]?.id || ''}&type=${encodeURIComponent(firstType)}`)
+        }
       } else if (shouldSchedule) {
         navigate(`/visits?patient=${patient.id}`)
       } else {
@@ -1454,6 +1509,9 @@ function NewPatient() {
                       <CustomTimePicker
                         id="visit-time-input"
                         value={visitTimePart}
+                        selectedDate={visitDatePart}
+                        bookedSlots={bookedVisitSlotsForDate}
+                        hidePastSlots
                         disabledSlots={disabledVisitTimeSlots}
                         onChange={(e) => {
                           const nextTime = e.target.value

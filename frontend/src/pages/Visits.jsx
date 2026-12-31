@@ -90,9 +90,7 @@ export default function Visits() {
   }, [location.state, location.pathname, location.search, navigate])
   const [templates, setTemplates] = useState([])
   const [referralOpen, setReferralOpen] = useState(false)
-  const [bookingModalOpen, setBookingModalOpen] = useState(
-    Boolean(patientParam) && !addVisitMode && getCurrentUser().isFrontDesk
-  )
+  const [bookingModalOpen, setBookingModalOpen] = useState(false)
   const [schedulePatientId, setSchedulePatientId] = useState('')
   const [patientDetailsState, setPatientDetailsState] = useState({
     open: false,

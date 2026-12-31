@@ -1,4 +1,6 @@
+import { useEffect, useMemo, useState } from 'react'
 import { CalendarCheck, CheckCircle2, Edit3, FileText, Plus } from 'lucide-react'
+import { patientService } from '../api/patientService'
 import { formatPatientAge } from '../data/locationData'
 import { resolvePatientDisplayId } from '../utils/patientId'
 import CustomSelect from './CustomSelect'
@@ -32,6 +34,34 @@ export default function PatientVisitScheduler({
   const visitDatePart = (visitData?.visit_date || '').split('T')[0] || getISTTodayDateStr()
   const visitTimePart = ((visitData?.visit_date || '').split('T')[1] || getISTCurrentTimeStr()).slice(0, 5)
   const disabledTimeSlots = getDisabledPastTimeSlots(visitDatePart)
+  const [existingClinicVisits, setExistingClinicVisits] = useState([])
+
+  useEffect(() => {
+    const loadClinicVisits = () => {
+      patientService
+        .getAllVisits()
+        .then((res) => setExistingClinicVisits(Array.isArray(res?.data) ? res.data : []))
+        .catch(() => {})
+    }
+    loadClinicVisits()
+    window.addEventListener('echoai_visits_updated', loadClinicVisits)
+    return () => window.removeEventListener('echoai_visits_updated', loadClinicVisits)
+  }, [])
+
+  const bookedSlotsForDate = useMemo(() => {
+    const dateKey = String(visitDatePart || '').slice(0, 10)
+    if (!dateKey) return []
+    const slots = []
+    existingClinicVisits.forEach((v) => {
+      const status = String(v?.appointment_status || '').trim().toLowerCase()
+      if (status === 'cancelled' || status === 'canceled') return
+      const dtStr = String(v?.visit_date || '')
+      if (dtStr.slice(0, 10) !== dateKey) return
+      const tPart = dtStr.split('T')[1]
+      if (tPart && tPart.length >= 5) slots.push(tPart.slice(0, 5))
+    })
+    return Array.from(new Set(slots))
+  }, [existingClinicVisits, visitDatePart])
 
   return (
     <>
@@ -126,6 +156,9 @@ export default function PatientVisitScheduler({
               />
               <CustomTimePicker
                 value={visitTimePart}
+                selectedDate={visitDatePart}
+                bookedSlots={bookedSlotsForDate}
+                hidePastSlots
                 disabledSlots={disabledTimeSlots}
                 onChange={(e) => {
                   const nextTime = e.target.value
