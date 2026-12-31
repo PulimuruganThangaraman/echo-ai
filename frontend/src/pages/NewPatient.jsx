@@ -1110,7 +1110,7 @@ function NewPatient() {
                       <input
                         type="text"
                         readOnly
-                        className={`${inputClass} bg-slate-100 text-slate-700 font-medium cursor-not-allowed`}
+                        className={`${inputClass} bg-slate-100 text-slate-700 cursor-not-allowed`}
                         value={(() => {
                           if (!formData.dob) return ''
                           const birth = new Date(`${String(formData.dob).slice(0, 10)}T00:00:00`)
@@ -1539,13 +1539,25 @@ function NewPatient() {
                     </div>
                     <CustomSelect
                       className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
-                      value={newVisitInput.scan_type}
+                      value={
+                        String(newVisitInput.scan_type || '')
+                          .split(',')
+                          .map((s) => s.trim())
+                          .find((s) => s && s !== 'Doctor Consultation') ||
+                        newVisitInput.scan_type
+                      }
                       onChange={(e) => {
-                        const nextScanType = e.target.value
+                        const nextPrimary = e.target.value
+                        const hadConsult = String(newVisitInput.scan_type || '').toLowerCase().includes('consultation')
+                        const isNextConsult = nextPrimary === 'Doctor Consultation'
+                        const combined =
+                          isNextConsult || !hadConsult
+                            ? nextPrimary
+                            : `${nextPrimary}, Doctor Consultation`
                         setScanTypeManuallySelected(true)
                         setNewVisitInput((prev) => ({
                           ...prev,
-                          scan_type: nextScanType,
+                          scan_type: combined,
                           report_template_id: '',
                         }))
                       }}
@@ -1553,7 +1565,29 @@ function NewPatient() {
                       <option value="Adult Echo">Adult Echo</option>
                       <option value="Fetal Echo">Fetal Echo</option>
                       <option value="Pediatric Echo">Pediatric Echo</option>
+                      <option value="Doctor Consultation">Doctor Consultation</option>
                     </CustomSelect>
+                    {newVisitInput.scan_type !== 'Doctor Consultation' && (
+                      <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={String(newVisitInput.scan_type || '').toLowerCase().includes('consultation')}
+                          onChange={(e) => {
+                            const primary =
+                              String(newVisitInput.scan_type || '')
+                                .split(',')
+                                .map((s) => s.trim())
+                                .find((s) => s && s !== 'Doctor Consultation') || 'Adult Echo'
+                            setNewVisitInput((prev) => ({
+                              ...prev,
+                              scan_type: e.target.checked ? `${primary}, Doctor Consultation` : primary,
+                            }))
+                          }}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-[#0b7a53] cursor-pointer"
+                        />
+                        <span>+ Doctor Consultation</span>
+                      </label>
+                    )}
                   </div>
 
                   {!currentUser.isFrontDesk && (
@@ -1577,6 +1611,7 @@ function NewPatient() {
                         <option value="Adult Echo">Adult Echo</option>
                         <option value="Fetal Echo">Fetal Echo</option>
                         <option value="Pediatric Echo">Pediatric Echo</option>
+                        <option value="Doctor Consultation">Doctor Consultation</option>
                       </CustomSelect>
                     </div>
                   )}

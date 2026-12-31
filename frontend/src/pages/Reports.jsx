@@ -201,20 +201,20 @@ export default function Reports() {
         const echoStatus = row.echoStatus
         const consultStatus = row.consultationStatus
         const matchesStatus =
-          selectedStatus === 'Unfinished'
+          selectedStatus === 'Unfinished' || selectedStatus === 'Waiting for Doctor Sign'
             ? !row.allFinalized
             : selectedStatus === 'Pending'
-              ? echoStatus === 'Waiting for Doctor Sign'
+              ? echoStatus === 'Waiting for Doctor Sign' || !row.allFinalized
               : echoStatus === selectedStatus || consultStatus === selectedStatus
         return matchesSearch && matchesType && matchesStatus
       }
 
       const rowStatus = getEffectiveReportStatus(row)
       const matchesStatus =
-        selectedStatus === 'Unfinished'
+        selectedStatus === 'Unfinished' || selectedStatus === 'Waiting for Doctor Sign'
           ? !isReportFinalized(row)
           : selectedStatus === 'Pending'
-            ? rowStatus === 'Waiting for Doctor Sign'
+            ? rowStatus === 'Waiting for Doctor Sign' || !isReportFinalized(row)
             : rowStatus === selectedStatus
       return matchesSearch && matchesType && matchesStatus
     })
@@ -572,7 +572,7 @@ export default function Reports() {
                 <th className="px-4 py-3">Patient</th>
                 <th className="px-4 py-3">Report Type</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Impression Summary</th>
+                {!isFrontDesk && <th className="px-4 py-3">Impression Summary</th>}
                 <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3 text-center">Actions</th>
               </tr>
@@ -670,6 +670,7 @@ export default function Reports() {
                         </span>
                       )}
                     </td>
+                    {!isFrontDesk && (
                     <td
                       className="px-4 py-3.5 text-xs text-slate-700 max-w-xs truncate"
                       title={
@@ -699,6 +700,7 @@ export default function Reports() {
                         report.diagnosis || report.impression || 'NORMAL SCAN AND SEGMENTAL ANATOMY.'
                       )}
                     </td>
+                    )}
                     <td className="px-4 py-3.5 text-xs text-slate-500">{dateStr}</td>
                     <td className="px-4 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1.5">
@@ -794,7 +796,7 @@ export default function Reports() {
               })}
               {!loading && filteredReports.length === 0 && (
                 <tr>
-                  <td colSpan="7" className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={isFrontDesk ? 6 : 7} className="px-4 py-10 text-center text-slate-500">
                     No clinical reports match your search criteria.
                   </td>
                 </tr>

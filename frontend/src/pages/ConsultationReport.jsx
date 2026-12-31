@@ -41,6 +41,7 @@ export default function ConsultationReport() {
   const [existingReportId, setExistingReportId] = useState(null)
   const [form, setForm] = useState(EMPTY_REPORT)
   const [isFinalized, setIsFinalized] = useState(false)
+  const isReadOnly = isFinalized || isFrontDeskViewer
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false)
   const [isFinalizing, setIsFinalizing] = useState(false)
   const [finalizeError, setFinalizeError] = useState('')
@@ -153,7 +154,7 @@ export default function ConsultationReport() {
   }, [loading, autoPrint, patient])
 
   const updateField = (key, value) => {
-    if (isFinalized) return
+    if (isReadOnly) return
     setForm((prev) => ({ ...prev, [key]: value }))
   }
 
@@ -267,12 +268,16 @@ export default function ConsultationReport() {
         </div>
 
         <div className="flex items-center gap-2">
-          {isFinalized && (
+          {isFinalized ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Finalized
+              Consultation Completed &amp; Finalized
             </span>
-          )}
+          ) : hasAnyContent ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 border border-blue-200">
+              Consultation In Progress
+            </span>
+          ) : null}
           <button
             type="button"
             disabled={!isFinalized || !hasAnyContent}
@@ -343,12 +348,13 @@ export default function ConsultationReport() {
               </label>
               <textarea
                 rows={4}
-                disabled={isFinalized}
+                disabled={isReadOnly}
+                readOnly={isReadOnly}
                 value={form[field.key]}
                 onChange={(e) => updateField(field.key, e.target.value)}
                 placeholder={field.placeholder}
                 className={`w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs leading-relaxed outline-none transition resize-y ${
-                  isFinalized
+                  isReadOnly
                     ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
                     : 'bg-white text-slate-900 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
                 }`}
@@ -366,12 +372,13 @@ export default function ConsultationReport() {
               <label className="block text-xs font-bold text-slate-700">{field.label}</label>
               <textarea
                 rows={4}
-                disabled={isFinalized}
+                disabled={isReadOnly}
+                readOnly={isReadOnly}
                 value={form[field.key]}
                 onChange={(e) => updateField(field.key, e.target.value)}
                 placeholder={field.placeholder}
                 className={`w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs leading-relaxed outline-none transition resize-y ${
-                  isFinalized
+                  isReadOnly
                     ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
                     : 'bg-white text-slate-900 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
                 }`}
@@ -384,12 +391,13 @@ export default function ConsultationReport() {
           <label className="block text-xs font-bold text-slate-700">Additional Consultation Notes</label>
           <textarea
             rows={3}
-            disabled={isFinalized}
+            disabled={isReadOnly}
+            readOnly={isReadOnly}
             value={form.doctorNotes}
             onChange={(e) => updateField('doctorNotes', e.target.value)}
             placeholder="Any additional remarks or doctor notes…"
             className={`w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs leading-relaxed outline-none transition resize-y ${
-              isFinalized
+              isReadOnly
                 ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
                 : 'bg-white text-slate-900 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
             }`}

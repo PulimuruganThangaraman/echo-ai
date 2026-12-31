@@ -1005,6 +1005,11 @@ export default function Visits() {
       }
 
       return true
+    }).sort((a, b) => {
+      const aUrgent = String(a.scanPriority || '').toLowerCase() === 'urgent' || a.scanAbnormal ? 1 : 0
+      const bUrgent = String(b.scanPriority || '').toLowerCase() === 'urgent' || b.scanAbnormal ? 1 : 0
+      if (bUrgent !== aUrgent) return bUrgent - aUrgent
+      return 0
     })
   }, [enrichedVisits, activeFilter, tableSearchQuery])
 

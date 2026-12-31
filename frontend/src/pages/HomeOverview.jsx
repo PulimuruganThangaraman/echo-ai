@@ -37,6 +37,12 @@ import {
   isSameCalendarDay,
   parseScanDate,
 } from '../utils/homeCardStats'
+import {
+  SCAN_COMPLETED_AND_LATER_STATUSES,
+  buildConsultationReportRows,
+  groupReportsByPatientVisit,
+  normalizeReportStatus,
+} from '../utils/reportsList'
 import { formatApiError } from '../utils/apiError'
 
 const HOME_SCAN_LIMIT = 5
@@ -305,20 +311,57 @@ export default function HomeOverview() {
     return rows
   }, [uniqueScans, uniqueVisits, supersededVisitIds])
 
-  const stats = useMemo(
-    () =>
-      computeHomeCardStats({
-        uniqueScans,
-        consultationRows,
-        uniqueVisits,
-        visitMap,
-        reports,
-        patientMap,
-        supersededVisitIds,
-        now,
-      }),
-    [uniqueScans, consultationRows, uniqueVisits, visitMap, reports, patientMap, supersededVisitIds, now]
-  )
+  const stats = useMemo(() => {
+    const baseStats = computeHomeCardStats({
+      uniqueScans,
+      consultationRows,
+      uniqueVisits,
+      visitMap,
+      reports,
+      patientMap,
+      supersededVisitIds,
+      now,
+    })
+
+    // Sync "Report Waiting for Signature" and "Report to be Completed" counts
+    // with the exact same row-grouping logic used by /reports.
+    const reportByScanId = new Map()
+    reports.forEach((cr) => {
+      if (cr?.scan_id !== null && cr?.scan_id !== undefined && cr?.scan_id !== '') {
+        reportByScanId.set(String(cr.scan_id), cr)
+      }
+    })
+    const getEchoStatus = (s) => {
+      const matched = reportByScanId.get(String(s?.id))
+      return normalizeReportStatus(matched?.status || s?.status || 'Draft')
+    }
+    const isEchoFinalized = (s) => {
+      if (s?.is_finalized === 1 || s?.is_finalized === true) return true
+      const matched = reportByScanId.get(String(s?.id))
+      if (matched?.is_finalized === 1 || matched?.is_finalized === true) return true
+      const st = getEchoStatus(s)
+      return st === 'Report completed' || st === 'Report finalized' || st === 'Report dispatch'
+    }
+    const consultRowsForReports = buildConsultationReportRows({ visits: uniqueVisits, clinicalReports: reports })
+    const eligibleEchoRows = uniqueScans.filter((s) =>
+      SCAN_COMPLETED_AND_LATER_STATUSES.has(getEchoStatus(s))
+    )
+    const groupedReportRows = groupReportsByPatientVisit({
+      echoRows: eligibleEchoRows,
+      consultationRows: consultRowsForReports,
+      getEchoStatus,
+      getEchoFinalized: isEchoFinalized,
+    })
+    const unfinishedCount = groupedReportRows.filter((row) =>
+      row.isCombinedRow ? !row.allFinalized : !isEchoFinalized(row)
+    ).length
+
+    return {
+      ...baseStats,
+      waitingSignOffCount: unfinishedCount,
+      reportsToCompleteCount: unfinishedCount,
+    }
+  }, [uniqueScans, consultationRows, uniqueVisits, visitMap, reports, patientMap, supersededVisitIds, now])
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
@@ -793,7 +836,7 @@ export default function HomeOverview() {
             {uniqueScans.length > HOME_SCAN_LIMIT && (
               <button
                 type="button"
-                onClick={() => navigate(currentUser?.isFrontDesk ? '/visits' : '/reports')}
+                onClick={() => navigate('/appointments')}
                 className="text-[13px] font-semibold text-[#1f6b58] hover:underline cursor-pointer"
               >
                 View all {uniqueScans.length} →
@@ -953,11 +996,19 @@ export default function HomeOverview() {
             onClick={(e) => e.stopPropagation()}
             className="w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl text-xs space-y-0.5"
           >
-            {getScanStatusOptionsForUser(
-              currentUser,
-              Boolean(menuScan.isConsultation),
-              Boolean(menuScan.isCombined)
-            ).map((opt) => {
+            {(() => {
+              const allOpts = getScanStatusOptionsForUser(
+                currentUser,
+                Boolean(menuScan.isConsultation),
+                Boolean(menuScan.isCombined)
+              )
+              const currentIdx = allOpts.findIndex((o) => o.value === currentMenuStatus)
+              const adjacentOpts =
+                currentIdx >= 0
+                  ? allOpts.filter((_, idx) => idx >= currentIdx - 1 && idx <= currentIdx + 1)
+                  : allOpts.slice(0, 2)
+              return adjacentOpts
+            })().map((opt) => {
               const Icon = opt.icon
               const isSelected = currentMenuStatus === opt.value
               return (

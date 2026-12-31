@@ -160,8 +160,8 @@ const createInitialFormState = (defaultDoctor) => ({
   consultant_doctor: defaultDoctor,
   // Section 4: Appointment Details
   appointment_type: 'Echo Scan',
-  scan_type: 'Adult Echo',
-  scan_types: ['Adult Echo'],
+  scan_type: '',
+  scan_types: [],
   appointment_date: getTodayDateStr(),
   appointment_time: getCurrentTimeStr(),
   assigned_doctor: defaultDoctor,
@@ -186,7 +186,6 @@ export function BookAppointmentForm({
   initialPatientId = '',
   initialCategory = 'Scan',
   conversionVisit = null,
-  editVisit = null,
   pendingPatientConversion = null,
   referralOptions = ['Self'],
   consultantDoctors = [],
@@ -229,7 +228,7 @@ export function BookAppointmentForm({
         clearTimeout(outsideFeedbackTimerRef.current)
       }
       if (audioCtxRef.current && typeof audioCtxRef.current.close === 'function') {
-        audioCtxRef.current.close().catch(() => { })
+        audioCtxRef.current.close().catch(() => {})
       }
     }
   }, [])
@@ -243,7 +242,7 @@ export function BookAppointmentForm({
       }
       const ctx = audioCtxRef.current
       if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => { })
+        ctx.resume().catch(() => {})
       }
       const now = ctx.currentTime
       const osc = ctx.createOscillator()
@@ -297,9 +296,8 @@ export function BookAppointmentForm({
       base.scan_type = 'Doctor Consultation'
       base.scan_types = ['Doctor Consultation']
     }
-    const activeSourceVisit = conversionVisit || editVisit
-    if (activeSourceVisit) {
-      const rawType = activeSourceVisit.scan_type || activeSourceVisit.visit_type || activeSourceVisit.scanType || 'Adult Echo'
+    if (conversionVisit) {
+      const rawType = conversionVisit.scan_type || conversionVisit.visit_type || conversionVisit.scanType || 'Adult Echo'
       const parsedTypes = String(rawType)
         .split(',')
         .map((s) => s.trim())
@@ -308,29 +306,29 @@ export function BookAppointmentForm({
       const hasConsult = resolvedTypes.includes('Doctor Consultation')
       const hasEcho = resolvedTypes.some((t) => t !== 'Doctor Consultation')
       base.appointment_type =
-        activeSourceVisit.appointment_type ||
+        conversionVisit.appointment_type ||
         (hasConsult && hasEcho ? 'Both' : hasConsult ? 'Doctor Consultation' : 'Echo Scan')
       base.scan_types = resolvedTypes
       base.scan_type = resolvedTypes.join(', ')
-      if (activeSourceVisit.visit_date) {
-        const dtStr = String(activeSourceVisit.visit_date)
+      if (conversionVisit.visit_date) {
+        const dtStr = String(conversionVisit.visit_date)
         const [dPart, tPart] = dtStr.split('T')
         if (dPart && /^\d{4}-\d{2}-\d{2}$/.test(dPart)) base.appointment_date = dPart
         if (tPart && tPart.length >= 5) base.appointment_time = tPart.slice(0, 5)
       }
-      base.referral_doctor = activeSourceVisit.referral_doctor || 'Self'
-      const rawNotes = String(activeSourceVisit.notes || '')
+      base.referral_doctor = conversionVisit.referral_doctor || 'Self'
+      const rawNotes = String(conversionVisit.notes || '')
       const cleanedNotes = rawNotes
         .split('|')
         .map((p) => p.trim())
         .filter((p) => p && !p.startsWith('Consultant:'))
         .join(' | ')
       base.notes = cleanedNotes
-      if (activeSourceVisit.consultant_doctor) {
-        base.assigned_doctor = activeSourceVisit.consultant_doctor
-        base.consultant_doctor = activeSourceVisit.consultant_doctor
+      if (conversionVisit.consultant_doctor) {
+        base.assigned_doctor = conversionVisit.consultant_doctor
+        base.consultant_doctor = conversionVisit.consultant_doctor
       }
-      setSelectedExistingId(String(activeSourceVisit.patient?.id || activeSourceVisit.patient_id || ''))
+      setSelectedExistingId(String(conversionVisit.patient?.id || conversionVisit.patient_id || ''))
     } else {
       setSelectedExistingId(initialPatientId ? String(initialPatientId) : '')
     }
@@ -431,9 +429,8 @@ export function BookAppointmentForm({
   const bookedSlotsForDate = useMemo(() => {
     const selected = String(form.appointment_date || '').slice(0, 10)
     if (!selected) return []
-    const activeExcludedId = conversionVisit?.id ?? editVisit?.id
-    const excludeId = activeExcludedId !== undefined && activeExcludedId !== null
-      ? String(activeExcludedId)
+    const excludeId = conversionVisit?.id !== undefined && conversionVisit?.id !== null
+      ? String(conversionVisit.id)
       : ''
     return allVisitsForSlots
       .filter((v) => {
@@ -943,8 +940,8 @@ export function BookAppointmentForm({
         .filter(Boolean)
         .join(' | ')
 
-      const visitPayload = {
-        client_request_id: editVisit?.id ? undefined : `${requestId}_visit`,
+      const visitRes = await patientService.addVisit(savedPatient.id, {
+        client_request_id: `${requestId}_visit`,
         s_no: form.s_no ? Number(form.s_no) : undefined,
         patient_id: savedPatient.id,
         patient_display_id: resolvedPatientId,
@@ -957,25 +954,17 @@ export function BookAppointmentForm({
         consultation_type: isConsultationDisabled ? '' : form.consultation_type,
         consultant_doctor: isConsultationDisabled ? '' : (form.consultant_doctor || form.assigned_doctor),
         appointment_type: form.appointment_type,
-        appointment_status: isConversionMode
-          ? 'Not Started'
-          : editVisit?.id
-            ? (editVisit.appointment_status || 'Scheduled')
-            : (isDraft ? 'Draft' : 'Scheduled'),
+        appointment_status: isConversionMode ? 'Not Started' : (isDraft ? 'Draft' : 'Scheduled'),
         source_visit_id: isConversionMode ? conversionVisit.id : undefined,
         total_fee: form.total_fee !== '' ? Number(form.total_fee) : null,
         final_fee: form.final_fee !== '' ? Number(form.final_fee) : null,
         payment_method: form.payment_method,
         invoice_number: form.invoice_number.trim(),
         is_draft: isDraft ? 1 : 0,
-      }
-
-      const visitRes = editVisit?.id
-        ? await patientService.updateVisit(savedPatient.id, editVisit.id, visitPayload)
-        : await patientService.addVisit(savedPatient.id, visitPayload)
+      })
 
       const newVisit = visitRes?.data
-      if (!editVisit?.id && !isDraft && echoScanTypes.length > 0 && newVisit?.id) {
+      if (!isDraft && echoScanTypes.length > 0 && newVisit?.id) {
         await Promise.all(
           echoScanTypes.map((scanTypeItem) =>
             scanService
@@ -995,11 +984,9 @@ export function BookAppointmentForm({
       setSuccessMsg(
         isConversionMode
           ? `Converted appointment to visit for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name}.`
-          : editVisit?.id
-            ? `Appointment updated for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name} (${determinedScanType}).`
-            : isDraft
-              ? `Draft saved for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name}.`
-              : `Appointment booked for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name} (${determinedScanType}).`
+          : isDraft
+            ? `Draft saved for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name}.`
+            : `Appointment booked for ${resolvedPatientId || '#'} — ${savedPatient.first_name} ${savedPatient.last_name} (${determinedScanType}).`
       )
       if (isConversionMode) {
         onConverted?.({ patient: savedPatient, visit: newVisit })
@@ -1156,125 +1143,128 @@ export function BookAppointmentForm({
       className={
         isPage
           ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]'
-          : `flex h-[90vh] max-h-[820px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl transition-[border-color,box-shadow] duration-150 ${outsideAttemptFeedback
-            ? 'modal-nudge-shake border-amber-400 ring-2 ring-amber-200/80'
-            : 'border-slate-200'
-          }`
+          : `flex h-[90vh] max-h-[820px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl transition-[border-color,box-shadow] duration-150 ${
+              outsideAttemptFeedback
+                ? 'modal-nudge-shake border-amber-400 ring-2 ring-amber-200/80'
+                : 'border-slate-200'
+            }`
       }
     >
-      {/* Fixed Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e9f3f0] text-[#1f6b58] border border-[#d4e5df]">
-            <CalendarCheck className="h-5 w-5" />
+        {/* Fixed Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e9f3f0] text-[#1f6b58] border border-[#d4e5df]">
+              <CalendarCheck className="h-5 w-5" />
+            </div>
+            <div>
+              {isPage ? (
+                <h1 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
+                  Book an Appointment
+                </h1>
+              ) : (
+                <h2 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
+                  Book an Appointment
+                </h2>
+              )}
+              <p className="text-xs text-slate-500">
+                Add new patient details, consultation and appointment information.
+              </p>
+            </div>
           </div>
-          <div>
-            {isPage ? (
-              <h1 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
-                Book an Appointment
-              </h1>
-            ) : (
-              <h2 id="book-appointment-wizard-title" className="text-base font-bold text-slate-900">
-                Book an Appointment
-              </h2>
-            )}
-            <p className="text-xs text-slate-500">
-              Add new patient details, consultation and appointment information.
-            </p>
-          </div>
+
+          {isPage ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Appointments</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+              aria-label="Close modal"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
         </div>
 
-        {isPage ? (
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Appointments</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
-            aria-label="Close modal"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        )}
-      </div>
-
-      {/* Body: Left Vertical Navigation + Right Scrollable Form */}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        {/* Left Vertical Navigation */}
-        <aside className="flex md:w-56 shrink-0 flex-row md:flex-col gap-1 overflow-x-auto md:overflow-y-auto border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/40 p-2.5 md:p-3 no-scrollbar">
-          {visibleSections.map((sec, idx) => {
-            const Icon = sec.icon
-            const isDisabled = isSectionDisabled(sec.key)
-            const isActive = idx === activeSectionIdx && !isDisabled
-            return (
-              <button
-                key={sec.key}
-                type="button"
-                disabled={isDisabled}
-                aria-disabled={isDisabled}
-                title={
-                  isNewUnregisteredBooking && isDisabled
-                    ? 'Unavailable during initial unregistered appointment booking'
-                    : undefined
-                }
-                onClick={() => {
-                  if (!isDisabled) setActiveSectionIdx(idx)
-                }}
-                className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs whitespace-nowrap transition text-left ${isDisabled
-                  ? 'text-slate-300 bg-transparent cursor-not-allowed opacity-60 font-medium'
-                  : isActive
-                    ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold border border-[#cde3db] cursor-pointer'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium cursor-pointer'
-                  }`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${isDisabled ? 'text-slate-300' : isActive ? 'text-[#1f6b58]' : 'text-slate-500'
+        {/* Body: Left Vertical Navigation + Right Scrollable Form */}
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          {/* Left Vertical Navigation (hidden during initial unregistered booking) */}
+          {!isNewUnregisteredBooking && (
+          <aside className="flex md:w-56 shrink-0 flex-row md:flex-col gap-1 overflow-x-auto md:overflow-y-auto border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/40 p-2.5 md:p-3 no-scrollbar">
+            {visibleSections.map((sec, idx) => {
+              const Icon = sec.icon
+              const isDisabled = isSectionDisabled(sec.key)
+              const isActive = idx === activeSectionIdx && !isDisabled
+              return (
+                <button
+                  key={sec.key}
+                  type="button"
+                  disabled={isDisabled}
+                  aria-disabled={isDisabled}
+                  title={
+                    isNewUnregisteredBooking && isDisabled
+                      ? 'Unavailable during initial unregistered appointment booking'
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (!isDisabled) setActiveSectionIdx(idx)
+                  }}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs whitespace-nowrap transition text-left ${isDisabled
+                    ? 'text-slate-300 bg-transparent cursor-not-allowed opacity-60 font-medium'
+                    : isActive
+                      ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold border border-[#cde3db] cursor-pointer'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium cursor-pointer'
                     }`}
-                />
-                <span>{sec.label}</span>
-              </button>
-            )
-          })}
-          {isNewUnregisteredBooking && (
-            <p className="hidden md:block mt-auto px-2.5 pt-3 text-[11px] leading-relaxed text-slate-400">
-              Contact, Address, Medical &amp; Consultation details are unavailable during initial unregistered booking.
-            </p>
-          )}
-        </aside>
-
-        {/* Right Scrollable Form Content */}
-        <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-white">
-          {submitError && (
-            <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{submitError}</span>
-            </div>
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${isDisabled ? 'text-slate-300' : isActive ? 'text-[#1f6b58]' : 'text-slate-500'
+                      }`}
+                  />
+                  <span>{sec.label}</span>
+                </button>
+              )
+            })}
+            {isNewUnregisteredBooking && (
+              <p className="hidden md:block mt-auto px-2.5 pt-3 text-[11px] leading-relaxed text-slate-400">
+                Contact, Address, Medical &amp; Consultation details are unavailable during initial unregistered booking.
+              </p>
+            )}
+          </aside>
           )}
 
-          {successMsg && (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-              <span>{successMsg}</span>
-            </div>
-          )}
+          {/* Right Scrollable Form Content */}
+          <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-white">
+            {submitError && (
+              <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{submitError}</span>
+              </div>
+            )}
 
-          {/* SECTION 1: PATIENT INFORMATION */}
-          {activeSection.key === 'patient' && (
-            <div className="space-y-4">
-              {/* Compact Existing Patient Lookup Bar / Conversion Note */}
-              {isConversionMode ? (
-                <div className="flex items-center gap-2 rounded-xl border border-[#cde3db] bg-[#e9f3f0]/60 px-3.5 py-2 text-xs font-medium text-[#1f6b58]">
-                  <Info className="h-4 w-4 shrink-0" />
-                  <span>Patient information cannot be edited here. Only appointment information can be updated.</span>
-                </div>
-              ) : (
+            {successMsg && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {/* SECTION 1: PATIENT INFORMATION */}
+            {activeSection.key === 'patient' && (
+              <div className="space-y-4">
+                {/* Compact Existing Patient Lookup Bar / Conversion Note */}
+                {isConversionMode ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-[#cde3db] bg-[#e9f3f0]/60 px-3.5 py-2 text-xs font-medium text-[#1f6b58]">
+                    <Info className="h-4 w-4 shrink-0" />
+                    <span>Patient information cannot be edited here. Only appointment information can be updated.</span>
+                  </div>
+                ) : (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
                   <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
@@ -1333,805 +1323,805 @@ export function BookAppointmentForm({
                     </div>
                   )}
                 </div>
-              )}
-
-              {/* Patient Information Header */}
-              <SectionHeader icon={User} title="Patient Information" />
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <FormField label="Date of Registration">
-                  <input
-                    type="text"
-                    readOnly
-                    value={form.registration_display}
-                    className={readOnlyInputClass}
-                  />
-                </FormField>
-
-                <FormField label="S.No" required>
-                  <input
-                    type="text"
-                    readOnly
-                    placeholder="1"
-                    value={form.s_no}
-                    className={`${readOnlyInputClass} font-semibold text-slate-800`}
-                  />
-                </FormField>
-
-                <FormField label="Patient ID">
-                  <div className="relative">
-                    <input
-                      type="text"
-                      readOnly
-                      value={form.patient_id || PENDING_PATIENT_ID}
-                      aria-label="Patient ID"
-                      className={
-                        form.patient_id
-                          ? `${readOnlyInputClass} font-bold text-[#1f6b58]`
-                          : 'w-full h-9 pl-3 pr-8 text-xs font-bold text-slate-900 bg-[#fefce8] border border-[#f0e0a0] rounded-lg outline-none cursor-not-allowed'
-                      }
-                    />
-                    {!form.patient_id && (
-                      <span
-                        title="Patient ID will be generated automatically after registration"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-amber-700/75"
-                      >
-                        <Info className="h-4 w-4" />
-                      </span>
-                    )}
-                  </div>
-                </FormField>
-
-                <FormField label="Salutation" required error={errors.salutation}>
-                  <CustomSelect
-                    value={form.salutation}
-                    disabled={isExistingPatient}
-                    error={errors.salutation}
-                    onChange={(e) => {
-                      const nextSalutation = e.target.value
-                      updateField('salutation', nextSalutation)
-                      const mappedGender = SALUTATION_GENDER_MAP[nextSalutation]
-                      if (mappedGender) {
-                        updateField('gender', mappedGender)
-                      }
-                    }}
-                    className={isExistingPatient ? readOnlyInputClass : inputClass(errors.salutation)}
-                  >
-                    <option value="">Select Salutation</option>
-                    {SALUTATIONS.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="First Name" required error={errors.first_name}>
-                  <input
-                    type="text"
-                    placeholder="Enter first name"
-                    value={form.first_name}
-                    readOnly={isExistingPatient}
-                    disabled={isExistingPatient}
-                    tabIndex={isExistingPatient ? -1 : undefined}
-                    onChange={(e) => {
-                      const inputEl = e.currentTarget
-                      const selStart = inputEl.selectionStart
-                      const selEnd = inputEl.selectionEnd
-                      updateField('first_name', capitalizeFirstChar(e.target.value))
-                      if (selStart !== null && selEnd !== null) {
-                        requestAnimationFrame(() => {
-                          inputEl.setSelectionRange(selStart, selEnd)
-                        })
-                      }
-                    }}
-                    className={
-                      isExistingPatient
-                        ? readOnlyInputClass
-                        : inputClass(errors.first_name)
-                    }
-                  />
-                </FormField>
-
-                <FormField label="Last Name" required error={errors.last_name}>
-                  <input
-                    type="text"
-                    placeholder="Enter last name"
-                    value={form.last_name}
-                    readOnly={isExistingPatient}
-                    disabled={isExistingPatient}
-                    tabIndex={isExistingPatient ? -1 : undefined}
-                    onChange={(e) => {
-                      const inputEl = e.currentTarget
-                      const selStart = inputEl.selectionStart
-                      const selEnd = inputEl.selectionEnd
-                      updateField('last_name', capitalizeFirstChar(e.target.value))
-                      if (selStart !== null && selEnd !== null) {
-                        requestAnimationFrame(() => {
-                          inputEl.setSelectionRange(selStart, selEnd)
-                        })
-                      }
-                    }}
-                    className={isExistingPatient ? readOnlyInputClass : inputClass(errors.last_name)}
-                  />
-                </FormField>
-              </div>
-
-              <div
-                className={`grid grid-cols-1 gap-3.5 ${isNewUnregisteredBooking ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-4'
-                  }`}
-              >
-                <FormField label="Gender" required error={errors.gender}>
-                  <CustomSelect
-                    value={form.gender}
-                    disabled={isExistingPatient}
-                    error={errors.gender}
-                    onChange={(e) => updateField('gender', e.target.value)}
-                    className={isExistingPatient ? readOnlyInputClass : inputClass(errors.gender)}
-                  >
-                    <option value="">Select gender</option>
-                    {GENDERS.map((g) => (
-                      <option key={g} value={g}>{g}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                {!isNewUnregisteredBooking && (
-                  <FormField label="Date of Birth" required error={errors.dob}>
-                    <CustomDatePicker
-                      max={getTodayDateStr()}
-                      value={form.dob}
-                      disabled={isExistingPatient}
-                      error={errors.dob}
-                      onChange={(e) => updateField('dob', e.target.value)}
-                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.dob)}
-                    />
-                  </FormField>
                 )}
 
-                <FormField label="Age" error={errors.age}>
-                  {isNewUnregisteredBooking ? (
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="Enter age"
-                      value={form.age}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/\D/g, '').replace(/^0+/, '')
-                        updateField('age', digits)
-                      }}
-                      className={inputClass(errors.age)}
-                    />
-                  ) : (
+                {/* Patient Information Header */}
+                <SectionHeader icon={User} title="Patient Information" />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <FormField label="Date of Registration">
                     <input
                       type="text"
                       readOnly
-                      disabled={isExistingPatient}
-                      tabIndex={isExistingPatient ? -1 : undefined}
-                      placeholder="Auto"
-                      value={ageInfo.label || (existingPatientRecord ? formatPatientAge(existingPatientRecord) : '')}
+                      value={form.registration_display}
                       className={readOnlyInputClass}
                     />
-                  )}
-                </FormField>
+                  </FormField>
 
-                {isNewUnregisteredBooking ? (
-                  <FormField label="Phone Number" required error={errors.mobile}>
-                    <div className={phoneWrapperClass(errors.mobile)}>
-                      <span className="flex h-full items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none">
-                        +91
-                      </span>
-                      <input {...getPhoneInputProps('mobile', contactInputRef, '98765 43210')} />
+                  <FormField label="S.No" required>
+                    <input
+                      type="text"
+                      readOnly
+                      placeholder="1"
+                      value={form.s_no}
+                      className={`${readOnlyInputClass} font-semibold text-slate-800`}
+                    />
+                  </FormField>
+
+                  <FormField label="Patient ID">
+                    <div className="relative">
+                      <input
+                        type="text"
+                        readOnly
+                        value={form.patient_id || PENDING_PATIENT_ID}
+                        aria-label="Patient ID"
+                        className={
+                          form.patient_id
+                            ? `${readOnlyInputClass} font-bold text-[#1f6b58]`
+                            : 'w-full h-9 pl-3 pr-8 text-xs font-bold text-slate-900 bg-[#fefce8] border border-[#f0e0a0] rounded-lg outline-none cursor-not-allowed'
+                        }
+                      />
+                      {!form.patient_id && (
+                        <span
+                          title="Patient ID will be generated automatically after registration"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-amber-700/75"
+                        >
+                          <Info className="h-4 w-4" />
+                        </span>
+                      )}
                     </div>
                   </FormField>
-                ) : (
-                  <FormField label="Blood Group">
+
+                  <FormField label="Salutation" required error={errors.salutation}>
                     <CustomSelect
-                      value={form.blood_group}
+                      value={form.salutation}
                       disabled={isExistingPatient}
-                      onChange={(e) => updateField('blood_group', e.target.value)}
-                      className={isExistingPatient ? readOnlyInputClass : inputClass()}
+                      error={errors.salutation}
+                      onChange={(e) => {
+                        const nextSalutation = e.target.value
+                        updateField('salutation', nextSalutation)
+                        const mappedGender = SALUTATION_GENDER_MAP[nextSalutation]
+                        if (mappedGender) {
+                          updateField('gender', mappedGender)
+                        }
+                      }}
+                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.salutation)}
                     >
-                      <option value="">Select blood group</option>
-                      {BLOOD_GROUPS.map((bg) => (
-                        <option key={bg} value={bg}>{bg}</option>
+                      <option value="">Select Salutation</option>
+                      {SALUTATIONS.map((t) => (
+                        <option key={t} value={t}>{t}</option>
                       ))}
                     </CustomSelect>
                   </FormField>
-                )}
-              </div>
 
-              {/* Appointment Information Sub-section */}
-              <SectionHeader icon={Calendar} title="Appointment Information" />
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label="Appointment Type" required error={errors.appointment_type}>
-                  <CustomSelect
-                    value={form.appointment_type}
-                    error={errors.appointment_type}
-                    placement="bottom"
-                    onChange={(e) => handleAppointmentTypeChange(e.target.value)}
-                    className={inputClass(errors.appointment_type)}
-                  >
-                    {APPOINTMENT_CATEGORIES.map((at) => (
-                      <option key={at} value={at}>{at}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="Scan Type" required error={errors.scan_type}>
-                  <div ref={scanTypeRef} className="relative">
-                    {(() => {
-                      const selectedForDisplay = SCAN_TYPES.filter(
-                        (st) => (form.scan_types || []).includes(st) && enabledScanTypes.includes(st)
-                      )
-                      const displayText =
-                        selectedForDisplay.length > 0
-                          ? selectedForDisplay.join(', ')
-                          : 'Select Scan Type'
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => setScanTypeOpen((prev) => !prev)}
-                          aria-haspopup="listbox"
-                          aria-expanded={scanTypeOpen}
-                          className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 text-left text-xs outline-none transition cursor-pointer ${errors.scan_type
-                            ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
-                            : scanTypeOpen
-                              ? 'border-[#0b7a53] ring-2 ring-emerald-100'
-                              : 'border-slate-200 hover:border-slate-300 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
-                            }`}
-                        >
-                          <span
-                            className={`truncate ${selectedForDisplay.length > 0 ? 'text-slate-900 font-medium' : 'text-slate-400'
-                              }`}
-                          >
-                            {displayText}
-                          </span>
-                          <ChevronDown
-                            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${scanTypeOpen ? 'rotate-180 text-[#0b7a53]' : ''
-                              }`}
-                          />
-                        </button>
-                      )
-                    })()}
-
-                    {scanTypeOpen && (
-                      <div
-                        role="listbox"
-                        aria-label="Scan Type options"
-                        aria-multiselectable="true"
-                        className="absolute left-0 right-0 top-full z-30 mt-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl space-y-1"
-                      >
-                        {SCAN_TYPES.map((st) => {
-                          const isOptionEnabled = enabledScanTypes.includes(st)
-                          const isChecked = (form.scan_types || []).includes(st) && isOptionEnabled
-                          return (
-                            <label
-                              key={st}
-                              className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition select-none ${!isOptionEnabled
-                                ? 'text-slate-400 bg-slate-50/70 cursor-not-allowed opacity-65'
-                                : isChecked
-                                  ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold cursor-pointer'
-                                  : 'text-slate-700 hover:bg-slate-50 font-medium cursor-pointer'
-                                }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                disabled={!isOptionEnabled}
-                                onChange={() => handleToggleScanType(st)}
-                                className="h-3.5 w-3.5 rounded border-slate-300 accent-[#0b7a53] disabled:cursor-not-allowed shrink-0"
-                              />
-                              <span className="truncate">{st}</span>
-                            </label>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </FormField>
-
-                <FormField label="Appointment Date" required error={errors.appointment_date}>
-                  <CustomDatePicker
-                    min={getTodayDateStr()}
-                    value={form.appointment_date}
-                    error={errors.appointment_date}
-                    onChange={(e) => {
-                      const nextDate = e.target.value
-                      updateField('appointment_date', nextDate)
-                      if (!isConversionMode && nextDate) {
-                        const dateBooked = allVisitsForSlots
-                          .filter((v) => {
-                            const status = String(v.appointment_status || '').trim().toLowerCase()
-                            if (status === 'cancelled' || status === 'canceled') return false
-                            return String(v.visit_date || '').slice(0, 10) === nextDate
+                  <FormField label="First Name" required error={errors.first_name}>
+                    <input
+                      type="text"
+                      placeholder="Enter first name"
+                      value={form.first_name}
+                      readOnly={isExistingPatient}
+                      disabled={isExistingPatient}
+                      tabIndex={isExistingPatient ? -1 : undefined}
+                      onChange={(e) => {
+                        const inputEl = e.currentTarget
+                        const selStart = inputEl.selectionStart
+                        const selEnd = inputEl.selectionEnd
+                        updateField('first_name', capitalizeFirstChar(e.target.value))
+                        if (selStart !== null && selEnd !== null) {
+                          requestAnimationFrame(() => {
+                            inputEl.setSelectionRange(selStart, selEnd)
                           })
-                          .map((v) => {
-                            const parts = String(v.visit_date || '').split('T')
-                            return parts[1] ? parts[1].slice(0, 5) : ''
-                          })
-                          .filter(Boolean)
-                        const { all: available } = getAvailableTimeSlots({
-                          selectedDate: nextDate,
-                          bookedSlots: dateBooked,
-                          hidePastSlots: true,
-                        })
-                        const currentStillValid = available.some(
-                          (slot) => slot.value === String(form.appointment_time || '').slice(0, 5)
-                        )
-                        if (!currentStillValid) {
-                          updateField('appointment_time', available.length > 0 ? available[0].value : '')
                         }
+                      }}
+                      className={
+                        isExistingPatient
+                          ? readOnlyInputClass
+                          : inputClass(errors.first_name)
                       }
-                    }}
-                    className={inputClass(errors.appointment_date)}
-                  />
-                </FormField>
+                    />
+                  </FormField>
 
-                <FormField label="Appointment Time" required error={errors.appointment_time}>
-                  <CustomTimePicker
-                    value={form.appointment_time}
-                    selectedDate={form.appointment_date}
-                    bookedSlots={bookedSlotsForDate}
-                    hidePastSlots={!isConversionMode}
-                    error={errors.appointment_time}
-                    onChange={(e) => updateField('appointment_time', e.target.value)}
-                    className={inputClass(errors.appointment_time)}
-                  />
-                </FormField>
+                  <FormField label="Last Name" required error={errors.last_name}>
+                    <input
+                      type="text"
+                      placeholder="Enter last name"
+                      value={form.last_name}
+                      readOnly={isExistingPatient}
+                      disabled={isExistingPatient}
+                      tabIndex={isExistingPatient ? -1 : undefined}
+                      onChange={(e) => {
+                        const inputEl = e.currentTarget
+                        const selStart = inputEl.selectionStart
+                        const selEnd = inputEl.selectionEnd
+                        updateField('last_name', capitalizeFirstChar(e.target.value))
+                        if (selStart !== null && selEnd !== null) {
+                          requestAnimationFrame(() => {
+                            inputEl.setSelectionRange(selStart, selEnd)
+                          })
+                        }
+                      }}
+                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.last_name)}
+                    />
+                  </FormField>
+                </div>
 
-                <FormField label="Consultant Doctor" required error={errors.assigned_doctor}>
-                  <CustomSelect
-                    value={form.assigned_doctor}
-                    error={errors.assigned_doctor}
-                    onChange={(e) => updateField('assigned_doctor', e.target.value)}
-                    className={inputClass(errors.assigned_doctor)}
-                  >
-                    {consultantDoctors.map((doc) => (
-                      <option key={doc} value={doc}>{doc}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="Visit / Clinical Notes">
-                  <input
-                    type="text"
-                    placeholder="Optional visit or scheduling notes"
-                    value={form.notes}
-                    onChange={(e) => updateField('notes', e.target.value)}
-                    className={inputClass()}
-                  />
-                </FormField>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 2: CONTACT DETAILS */}
-          {activeSection.key === 'contact' && (
-            <div className="space-y-4">
-              <SectionHeader icon={Phone} title="Contact Details" />
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <FormField label="Relationship">
-                  <CustomSelect
-                    disabled={isConversionMode}
-                    value={form.emergency_contact_relation}
-                    onChange={(e) => updateField('emergency_contact_relation', e.target.value)}
-                    className={isConversionMode ? readOnlyInputClass : inputClass()}
-                  >
-                    {RELATIONSHIPS.map((rel) => (
-                      <option key={rel} value={rel}>{rel}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="Contact Number" required error={errors.mobile}>
-                  <div className={phoneWrapperClass(errors.mobile)}>
-                    <span
-                      aria-hidden="true"
-                      className="flex h-full shrink-0 items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none"
+                <div
+                  className={`grid grid-cols-1 gap-3.5 ${isNewUnregisteredBooking ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-4'
+                    }`}
+                >
+                  <FormField label="Gender" required error={errors.gender}>
+                    <CustomSelect
+                      value={form.gender}
+                      disabled={isExistingPatient}
+                      error={errors.gender}
+                      onChange={(e) => updateField('gender', e.target.value)}
+                      className={isExistingPatient ? readOnlyInputClass : inputClass(errors.gender)}
                     >
-                      +91
-                    </span>
-                    <input {...getPhoneInputProps('mobile', contactInputRef, 'Enter contact number', isConversionMode)} />
-                  </div>
-                </FormField>
+                      <option value="">Select gender</option>
+                      {GENDERS.map((g) => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
 
-                <FormField label="Alternate Number" error={errors.phone2}>
-                  <div className={phoneWrapperClass(errors.phone2)}>
-                    <span
-                      aria-hidden="true"
-                      className="flex h-full shrink-0 items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none"
-                    >
-                      +91
-                    </span>
-                    <input {...getPhoneInputProps('phone2', altInputRef, 'Enter alternate number', isConversionMode)} />
-                  </div>
-                </FormField>
-
-                <FormField label="Email" error={errors.email} className="sm:col-span-3">
-                  <input
-                    type="email"
-                    placeholder="Enter email address"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.email}
-                    onChange={(e) => updateField('email', e.target.value)}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.email)}
-                  />
-                </FormField>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 3: ADDRESS DETAILS */}
-          {activeSection.key === 'address' && (
-            <div className="space-y-4">
-              <SectionHeader icon={MapPin} title="Address Details" />
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label="Address Line 1" required error={errors.street}>
-                  <input
-                    type="text"
-                    placeholder="Enter address line 1"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.street}
-                    onChange={(e) => updateField('street', e.target.value)}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.street)}
-                  />
-                </FormField>
-
-                <FormField label="Address Line 2">
-                  <input
-                    type="text"
-                    placeholder="Enter address line 2"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.address_line_2}
-                    onChange={(e) => updateField('address_line_2', e.target.value)}
-                    className={isConversionMode ? readOnlyInputClass : inputClass()}
-                  />
-                </FormField>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <FormField label="State" required error={errors.state}>
-                  <CustomSelect
-                    disabled={isConversionMode}
-                    value={form.state}
-                    error={errors.state}
-                    onChange={(e) => {
-                      const nextState = e.target.value
-                      autoFilledAddressRef.current.state = false
-                      autoFilledAddressRef.current.city = false
-                      autoFilledAddressRef.current.taluk = false
-                      autoFilledAddressRef.current.pincode = false
-                      setMultiplePincodes([])
-                      setPinLookupStatus('')
-                      setPinLookupMessage('')
-                      setForm((prev) => ({ ...prev, state: nextState, city: '', taluk: '', pincode: '' }))
-                    }}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.state)}
-                  >
-                    <option value="">Select state</option>
-                    {INDIAN_STATES.map((st) => (
-                      <option key={st} value={st}>{st}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-
-                <FormField label="District/City" required error={errors.city}>
-                  <input
-                    type="text"
-                    placeholder="Enter district / city"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.city}
-                    onChange={(e) => {
-                      const nextCity = e.target.value
-                      autoFilledAddressRef.current.city = false
-                      autoFilledAddressRef.current.taluk = false
-                      autoFilledAddressRef.current.pincode = false
-                      setMultiplePincodes([])
-                      setPinLookupStatus('')
-                      setPinLookupMessage('')
-                      setForm((prev) => ({ ...prev, city: nextCity, taluk: '', pincode: '' }))
-                    }}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.city)}
-                  />
-                </FormField>
-
-                <FormField label="Taluk">
-                  <input
-                    type="text"
-                    placeholder="Auto-filled by pincode"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.taluk || ''}
-                    onChange={(e) => {
-                      autoFilledAddressRef.current.taluk = false
-                      autoFilledAddressRef.current.pincode = false
-                      setMultiplePincodes([])
-                      updateField('taluk', e.target.value)
-                    }}
-                    className={isConversionMode ? readOnlyInputClass : inputClass()}
-                  />
-                </FormField>
-
-                <FormField label="Pincode" required error={errors.pincode}>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    placeholder="Enter pincode"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.pincode}
-                    onChange={(e) => {
-                      autoFilledAddressRef.current.pincode = false
-                      setMultiplePincodes([])
-                      updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))
-                    }}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.pincode)}
-                  />
-                  {pinLookupStatus === 'loading' && (
-                    <p className="mt-1 text-[11px] text-slate-500 font-medium">Looking up PIN code…</p>
+                  {!isNewUnregisteredBooking && (
+                    <FormField label="Date of Birth" required error={errors.dob}>
+                      <CustomDatePicker
+                        max={getTodayDateStr()}
+                        value={form.dob}
+                        disabled={isExistingPatient}
+                        error={errors.dob}
+                        onChange={(e) => updateField('dob', e.target.value)}
+                        className={isExistingPatient ? readOnlyInputClass : inputClass(errors.dob)}
+                      />
+                    </FormField>
                   )}
-                  {pinLookupStatus === 'found' && pinLookupMessage && (
-                    <p className="mt-1 text-[11px] text-teal-600 font-medium">{pinLookupMessage}</p>
-                  )}
-                  {pinLookupStatus === 'not_found' && pinLookupMessage && (
-                    <p className="mt-1 text-[11px] text-red-600 font-medium">{pinLookupMessage}</p>
-                  )}
-                  {pinLookupStatus === 'error' && pinLookupMessage && (
-                    <p className="mt-1 text-[11px] text-slate-500 font-medium">{pinLookupMessage}</p>
-                  )}
-                  {pinLookupStatus === 'multiple' && pinLookupMessage && (
-                    <div className="mt-1.5 space-y-1">
-                      <p className="text-[11px] text-amber-700 font-medium">{pinLookupMessage}</p>
-                      <div className="flex flex-wrap gap-1">
-                        {multiplePincodes.map((pin) => (
-                          <button
-                            key={pin}
-                            type="button"
-                            onClick={() => {
-                              skipNextForwardLookupRef.current = true
-                              autoFilledAddressRef.current.pincode = false
-                              setMultiplePincodes([])
-                              setPinLookupStatus('found')
-                              setPinLookupMessage('✓ PIN code selected')
-                              updateField('pincode', pin)
-                            }}
-                            className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
-                          >
-                            {pin}
-                          </button>
-                        ))}
+
+                  <FormField label="Age" error={errors.age}>
+                    {isNewUnregisteredBooking ? (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Enter age"
+                        value={form.age}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '').replace(/^0+/, '')
+                          updateField('age', digits)
+                        }}
+                        className={inputClass(errors.age)}
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        readOnly
+                        disabled={isExistingPatient}
+                        tabIndex={isExistingPatient ? -1 : undefined}
+                        placeholder="Auto"
+                        value={ageInfo.label || (existingPatientRecord ? formatPatientAge(existingPatientRecord) : '')}
+                        className={readOnlyInputClass}
+                      />
+                    )}
+                  </FormField>
+
+                  {isNewUnregisteredBooking ? (
+                    <FormField label="Phone Number" required error={errors.mobile}>
+                      <div className={phoneWrapperClass(errors.mobile)}>
+                        <span className="flex h-full items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none">
+                          +91
+                        </span>
+                        <input {...getPhoneInputProps('mobile', contactInputRef, '98765 43210')} />
                       </div>
-                    </div>
-                  )}
-                </FormField>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 2: MEDICAL INFORMATION */}
-          {activeSection.key === 'medical' && (
-            <div className="space-y-4">
-              <SectionHeader icon={HeartPulse} title="Medical Information" />
-
-              <div className="space-y-3.5">
-                <FormField label="Allergies (comma-separated or one per line)">
-                  <textarea
-                    rows={3}
-                    placeholder="e.g. Penicillin, Sulfa drugs, Latex (leave blank if none)"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.allergies}
-                    onChange={(e) => updateField('allergies', e.target.value)}
-                    className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
-                  />
-                </FormField>
-
-                <FormField label="Current Medicines">
-                  <textarea
-                    rows={3}
-                    placeholder="e.g. Metformin 500 mg, Amlodipine 5 mg"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.current_medicines}
-                    onChange={(e) => updateField('current_medicines', e.target.value)}
-                    className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
-                  />
-                </FormField>
-
-                <FormField label="Chronic Conditions">
-                  <textarea
-                    rows={3}
-                    placeholder="e.g. Hypertension, Type 2 Diabetes, Congenital Heart Disease"
-                    readOnly={isConversionMode}
-                    disabled={isConversionMode}
-                    tabIndex={isConversionMode ? -1 : undefined}
-                    value={form.chronic_conditions}
-                    onChange={(e) => updateField('chronic_conditions', e.target.value)}
-                    className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
-                  />
-                </FormField>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 3: CONSULTATION DETAILS */}
-          {activeSection.key === 'consultation' && (
-            <div className="space-y-4">
-              <SectionHeader icon={Stethoscope} title="Consultation Details" />
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <FormField label="Referred By" required error={errors.referral_doctor}>
-                  <div className="flex gap-1.5">
-                    <div className="flex-1 min-w-0">
+                    </FormField>
+                  ) : (
+                    <FormField label="Blood Group">
                       <CustomSelect
-                        disabled={isConversionMode}
-                        value={form.referral_doctor}
-                        error={errors.referral_doctor}
-                        onChange={(e) => updateField('referral_doctor', e.target.value)}
-                        className={isConversionMode ? readOnlyInputClass : inputClass(errors.referral_doctor)}
+                        value={form.blood_group}
+                        disabled={isExistingPatient}
+                        onChange={(e) => updateField('blood_group', e.target.value)}
+                        className={isExistingPatient ? readOnlyInputClass : inputClass()}
                       >
-                        <option value="">Select referral doctor</option>
-                        {referralOptions.map((opt) => (
-                          <option key={opt} value={opt}>{opt}</option>
+                        <option value="">Select blood group</option>
+                        {BLOOD_GROUPS.map((bg) => (
+                          <option key={bg} value={bg}>{bg}</option>
                         ))}
                       </CustomSelect>
+                    </FormField>
+                  )}
+                </div>
+
+                {/* Appointment Information Sub-section */}
+                <SectionHeader icon={Calendar} title="Appointment Information" />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <FormField label="Appointment Type" required error={errors.appointment_type}>
+                    <CustomSelect
+                      value={form.appointment_type}
+                      error={errors.appointment_type}
+                      placement="bottom"
+                      onChange={(e) => handleAppointmentTypeChange(e.target.value)}
+                      className={inputClass(errors.appointment_type)}
+                    >
+                      {APPOINTMENT_CATEGORIES.map((at) => (
+                        <option key={at} value={at}>{at}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Scan Type" required error={errors.scan_type}>
+                    <div ref={scanTypeRef} className="relative">
+                      {(() => {
+                        const selectedForDisplay = SCAN_TYPES.filter(
+                          (st) => (form.scan_types || []).includes(st) && enabledScanTypes.includes(st)
+                        )
+                        const displayText =
+                          selectedForDisplay.length > 0
+                            ? selectedForDisplay.join(', ')
+                            : 'Select Scan Type'
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setScanTypeOpen((prev) => !prev)}
+                            aria-haspopup="listbox"
+                            aria-expanded={scanTypeOpen}
+                            className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 text-left text-xs outline-none transition cursor-pointer ${errors.scan_type
+                              ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100'
+                              : scanTypeOpen
+                                ? 'border-[#0b7a53] ring-2 ring-emerald-100'
+                                : 'border-slate-200 hover:border-slate-300 focus:border-[#0b7a53] focus:ring-2 focus:ring-emerald-100'
+                              }`}
+                          >
+                            <span
+                              className={`truncate ${selectedForDisplay.length > 0 ? 'text-slate-900 font-medium' : 'text-slate-400'
+                                }`}
+                            >
+                              {displayText}
+                            </span>
+                            <ChevronDown
+                              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${scanTypeOpen ? 'rotate-180 text-[#0b7a53]' : ''
+                                }`}
+                            />
+                          </button>
+                        )
+                      })()}
+
+                      {scanTypeOpen && (
+                        <div
+                          role="listbox"
+                          aria-label="Scan Type options"
+                          aria-multiselectable="true"
+                          className="absolute left-0 right-0 top-full z-30 mt-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl space-y-1"
+                        >
+                          {SCAN_TYPES.map((st) => {
+                            const isOptionEnabled = enabledScanTypes.includes(st)
+                            const isChecked = (form.scan_types || []).includes(st) && isOptionEnabled
+                            return (
+                              <label
+                                key={st}
+                                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition select-none ${!isOptionEnabled
+                                  ? 'text-slate-400 bg-slate-50/70 cursor-not-allowed opacity-65'
+                                  : isChecked
+                                    ? 'bg-[#e9f3f0] text-[#1f6b58] font-semibold cursor-pointer'
+                                    : 'text-slate-700 hover:bg-slate-50 font-medium cursor-pointer'
+                                  }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  disabled={!isOptionEnabled}
+                                  onChange={() => handleToggleScanType(st)}
+                                  className="h-3.5 w-3.5 rounded border-slate-300 accent-[#0b7a53] disabled:cursor-not-allowed shrink-0"
+                                />
+                                <span className="truncate">{st}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
-                    {!isConversionMode && (
-                      <button
-                        type="button"
-                        onClick={onOpenReferralModal}
-                        title="Add or manage referral doctors"
-                        className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1f6b58] cursor-pointer"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </FormField>
+                  </FormField>
 
-                <FormField label="Date of Visit" required error={errors.visit_date}>
-                  <CustomDatePicker
-                    disabled={isConversionMode}
-                    value={form.visit_date}
-                    error={errors.visit_date}
-                    onChange={(e) => updateField('visit_date', e.target.value)}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.visit_date)}
-                  />
-                </FormField>
+                  <FormField label="Appointment Date" required error={errors.appointment_date}>
+                    <CustomDatePicker
+                      min={getTodayDateStr()}
+                      value={form.appointment_date}
+                      error={errors.appointment_date}
+                      onChange={(e) => {
+                        const nextDate = e.target.value
+                        updateField('appointment_date', nextDate)
+                        if (!isConversionMode && nextDate) {
+                          const dateBooked = allVisitsForSlots
+                            .filter((v) => {
+                              const status = String(v.appointment_status || '').trim().toLowerCase()
+                              if (status === 'cancelled' || status === 'canceled') return false
+                              return String(v.visit_date || '').slice(0, 10) === nextDate
+                            })
+                            .map((v) => {
+                              const parts = String(v.visit_date || '').split('T')
+                              return parts[1] ? parts[1].slice(0, 5) : ''
+                            })
+                            .filter(Boolean)
+                          const { all: available } = getAvailableTimeSlots({
+                            selectedDate: nextDate,
+                            bookedSlots: dateBooked,
+                            hidePastSlots: true,
+                          })
+                          const currentStillValid = available.some(
+                            (slot) => slot.value === String(form.appointment_time || '').slice(0, 5)
+                          )
+                          if (!currentStillValid) {
+                            updateField('appointment_time', available.length > 0 ? available[0].value : '')
+                          }
+                        }
+                      }}
+                      className={inputClass(errors.appointment_date)}
+                    />
+                  </FormField>
 
-                <FormField label="Consultation Type" required error={errors.consultation_type}>
-                  <CustomSelect
-                    disabled={isConversionMode}
-                    value={form.consultation_type}
-                    error={errors.consultation_type}
-                    onChange={(e) => {
-                      const val = e.target.value
-                      updateField('consultation_type', val)
-                      if (val === 'Doctor Consultation') {
-                        updateField('appointment_type', 'Doctor Consultation')
-                        updateField('scan_type', 'Doctor Consultation')
-                      } else if (val === 'Echo Scan' && form.scan_type === 'Doctor Consultation') {
-                        updateField('appointment_type', 'Echo Scan')
-                        updateField('scan_type', 'Adult Echo')
-                      }
-                    }}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.consultation_type)}
-                  >
-                    {CONSULTATION_TYPES.map((ct) => (
-                      <option key={ct} value={ct}>{ct}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
+                  <FormField label="Appointment Time" required error={errors.appointment_time}>
+                    <CustomTimePicker
+                      value={form.appointment_time}
+                      selectedDate={form.appointment_date}
+                      bookedSlots={bookedSlotsForDate}
+                      hidePastSlots={!isConversionMode}
+                      error={errors.appointment_time}
+                      onChange={(e) => updateField('appointment_time', e.target.value)}
+                      className={inputClass(errors.appointment_time)}
+                    />
+                  </FormField>
 
-                <FormField label="Consultant / Doctor" required error={errors.consultant_doctor}>
-                  <CustomSelect
-                    disabled={isConversionMode}
-                    value={form.consultant_doctor}
-                    error={errors.consultant_doctor}
-                    onChange={(e) => {
-                      updateField('consultant_doctor', e.target.value)
-                      updateField('assigned_doctor', e.target.value)
-                    }}
-                    className={isConversionMode ? readOnlyInputClass : inputClass(errors.consultant_doctor)}
-                  >
-                    {consultantDoctors.map((doc) => (
-                      <option key={doc} value={doc}>{doc}</option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
+                  <FormField label="Consultant Doctor" required error={errors.assigned_doctor}>
+                    <CustomSelect
+                      value={form.assigned_doctor}
+                      error={errors.assigned_doctor}
+                      onChange={(e) => updateField('assigned_doctor', e.target.value)}
+                      className={inputClass(errors.assigned_doctor)}
+                    >
+                      {consultantDoctors.map((doc) => (
+                        <option key={doc} value={doc}>{doc}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Visit / Clinical Notes">
+                    <input
+                      type="text"
+                      placeholder="Optional visit or scheduling notes"
+                      value={form.notes}
+                      onChange={(e) => updateField('notes', e.target.value)}
+                      className={inputClass()}
+                    />
+                  </FormField>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* SECTION 4: BILLING & INSURANCE */}
-          {activeSection.key === 'billing' && (
-            <BillingInsuranceFields
-              form={form}
-              errors={errors}
-              updateField={updateField}
-              inputClass={inputClass}
-              disabled={isConversionMode}
-            />
-          )}
+            {/* SECTION 2: CONTACT DETAILS */}
+            {activeSection.key === 'contact' && (
+              <div className="space-y-4">
+                <SectionHeader icon={Phone} title="Contact Details" />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <FormField label="Relationship">
+                    <CustomSelect
+                      disabled={isConversionMode}
+                      value={form.emergency_contact_relation}
+                      onChange={(e) => updateField('emergency_contact_relation', e.target.value)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass()}
+                    >
+                      {RELATIONSHIPS.map((rel) => (
+                        <option key={rel} value={rel}>{rel}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Contact Number" required error={errors.mobile}>
+                    <div className={phoneWrapperClass(errors.mobile)}>
+                      <span
+                        aria-hidden="true"
+                        className="flex h-full shrink-0 items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none"
+                      >
+                        +91
+                      </span>
+                      <input {...getPhoneInputProps('mobile', contactInputRef, 'Enter contact number', isConversionMode)} />
+                    </div>
+                  </FormField>
+
+                  <FormField label="Alternate Number" error={errors.phone2}>
+                    <div className={phoneWrapperClass(errors.phone2)}>
+                      <span
+                        aria-hidden="true"
+                        className="flex h-full shrink-0 items-center border-r border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-600 select-none"
+                      >
+                        +91
+                      </span>
+                      <input {...getPhoneInputProps('phone2', altInputRef, 'Enter alternate number', isConversionMode)} />
+                    </div>
+                  </FormField>
+
+                  <FormField label="Email" error={errors.email} className="sm:col-span-3">
+                    <input
+                      type="email"
+                      placeholder="Enter email address"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.email}
+                      onChange={(e) => updateField('email', e.target.value)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.email)}
+                    />
+                  </FormField>
+                </div>
+              </div>
+            )}
+
+            {/* SECTION 3: ADDRESS DETAILS */}
+            {activeSection.key === 'address' && (
+              <div className="space-y-4">
+                <SectionHeader icon={MapPin} title="Address Details" />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <FormField label="Address Line 1" required error={errors.street}>
+                    <input
+                      type="text"
+                      placeholder="Enter address line 1"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.street}
+                      onChange={(e) => updateField('street', e.target.value)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.street)}
+                    />
+                  </FormField>
+
+                  <FormField label="Address Line 2">
+                    <input
+                      type="text"
+                      placeholder="Enter address line 2"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.address_line_2}
+                      onChange={(e) => updateField('address_line_2', e.target.value)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass()}
+                    />
+                  </FormField>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <FormField label="State" required error={errors.state}>
+                    <CustomSelect
+                      disabled={isConversionMode}
+                      value={form.state}
+                      error={errors.state}
+                      onChange={(e) => {
+                        const nextState = e.target.value
+                        autoFilledAddressRef.current.state = false
+                        autoFilledAddressRef.current.city = false
+                        autoFilledAddressRef.current.taluk = false
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        setPinLookupStatus('')
+                        setPinLookupMessage('')
+                        setForm((prev) => ({ ...prev, state: nextState, city: '', taluk: '', pincode: '' }))
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.state)}
+                    >
+                      <option value="">Select state</option>
+                      {INDIAN_STATES.map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="District/City" required error={errors.city}>
+                    <input
+                      type="text"
+                      placeholder="Enter district / city"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.city}
+                      onChange={(e) => {
+                        const nextCity = e.target.value
+                        autoFilledAddressRef.current.city = false
+                        autoFilledAddressRef.current.taluk = false
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        setPinLookupStatus('')
+                        setPinLookupMessage('')
+                        setForm((prev) => ({ ...prev, city: nextCity, taluk: '', pincode: '' }))
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.city)}
+                    />
+                  </FormField>
+
+                  <FormField label="Taluk">
+                    <input
+                      type="text"
+                      placeholder="Auto-filled by pincode"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.taluk || ''}
+                      onChange={(e) => {
+                        autoFilledAddressRef.current.taluk = false
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        updateField('taluk', e.target.value)
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass()}
+                    />
+                  </FormField>
+
+                  <FormField label="Pincode" required error={errors.pincode}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="Enter pincode"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.pincode}
+                      onChange={(e) => {
+                        autoFilledAddressRef.current.pincode = false
+                        setMultiplePincodes([])
+                        updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.pincode)}
+                    />
+                    {pinLookupStatus === 'loading' && (
+                      <p className="mt-1 text-[11px] text-slate-500 font-medium">Looking up PIN code…</p>
+                    )}
+                    {pinLookupStatus === 'found' && pinLookupMessage && (
+                      <p className="mt-1 text-[11px] text-teal-600 font-medium">{pinLookupMessage}</p>
+                    )}
+                    {pinLookupStatus === 'not_found' && pinLookupMessage && (
+                      <p className="mt-1 text-[11px] text-red-600 font-medium">{pinLookupMessage}</p>
+                    )}
+                    {pinLookupStatus === 'error' && pinLookupMessage && (
+                      <p className="mt-1 text-[11px] text-slate-500 font-medium">{pinLookupMessage}</p>
+                    )}
+                    {pinLookupStatus === 'multiple' && pinLookupMessage && (
+                      <div className="mt-1.5 space-y-1">
+                        <p className="text-[11px] text-amber-700 font-medium">{pinLookupMessage}</p>
+                        <div className="flex flex-wrap gap-1">
+                          {multiplePincodes.map((pin) => (
+                            <button
+                              key={pin}
+                              type="button"
+                              onClick={() => {
+                                skipNextForwardLookupRef.current = true
+                                autoFilledAddressRef.current.pincode = false
+                                setMultiplePincodes([])
+                                setPinLookupStatus('found')
+                                setPinLookupMessage('✓ PIN code selected')
+                                updateField('pincode', pin)
+                              }}
+                              className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                            >
+                              {pin}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </FormField>
+                </div>
+              </div>
+            )}
+
+            {/* SECTION 2: MEDICAL INFORMATION */}
+            {activeSection.key === 'medical' && (
+              <div className="space-y-4">
+                <SectionHeader icon={HeartPulse} title="Medical Information" />
+
+                <div className="space-y-3.5">
+                  <FormField label="Allergies (comma-separated or one per line)">
+                    <textarea
+                      rows={3}
+                      placeholder="e.g. Penicillin, Sulfa drugs, Latex (leave blank if none)"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.allergies}
+                      onChange={(e) => updateField('allergies', e.target.value)}
+                      className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
+                    />
+                  </FormField>
+
+                  <FormField label="Current Medicines">
+                    <textarea
+                      rows={3}
+                      placeholder="e.g. Metformin 500 mg, Amlodipine 5 mg"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.current_medicines}
+                      onChange={(e) => updateField('current_medicines', e.target.value)}
+                      className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
+                    />
+                  </FormField>
+
+                  <FormField label="Chronic Conditions">
+                    <textarea
+                      rows={3}
+                      placeholder="e.g. Hypertension, Type 2 Diabetes, Congenital Heart Disease"
+                      readOnly={isConversionMode}
+                      disabled={isConversionMode}
+                      tabIndex={isConversionMode ? -1 : undefined}
+                      value={form.chronic_conditions}
+                      onChange={(e) => updateField('chronic_conditions', e.target.value)}
+                      className={isConversionMode ? `${textareaClass} bg-slate-100 text-slate-600 cursor-not-allowed` : textareaClass}
+                    />
+                  </FormField>
+                </div>
+              </div>
+            )}
+
+            {/* SECTION 3: CONSULTATION DETAILS */}
+            {activeSection.key === 'consultation' && (
+              <div className="space-y-4">
+                <SectionHeader icon={Stethoscope} title="Consultation Details" />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <FormField label="Referred By" required error={errors.referral_doctor}>
+                    <div className="flex gap-1.5">
+                      <div className="flex-1 min-w-0">
+                        <CustomSelect
+                          disabled={isConversionMode}
+                          value={form.referral_doctor}
+                          error={errors.referral_doctor}
+                          onChange={(e) => updateField('referral_doctor', e.target.value)}
+                          className={isConversionMode ? readOnlyInputClass : inputClass(errors.referral_doctor)}
+                        >
+                          <option value="">Select referral doctor</option>
+                          {referralOptions.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </CustomSelect>
+                      </div>
+                      {!isConversionMode && (
+                        <button
+                          type="button"
+                          onClick={onOpenReferralModal}
+                          title="Add or manage referral doctors"
+                          className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1f6b58] cursor-pointer"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </FormField>
+
+                  <FormField label="Date of Visit" required error={errors.visit_date}>
+                    <CustomDatePicker
+                      disabled={isConversionMode}
+                      value={form.visit_date}
+                      error={errors.visit_date}
+                      onChange={(e) => updateField('visit_date', e.target.value)}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.visit_date)}
+                    />
+                  </FormField>
+
+                  <FormField label="Consultation Type" required error={errors.consultation_type}>
+                    <CustomSelect
+                      disabled={isConversionMode}
+                      value={form.consultation_type}
+                      error={errors.consultation_type}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        updateField('consultation_type', val)
+                        if (val === 'Doctor Consultation') {
+                          updateField('appointment_type', 'Doctor Consultation')
+                          updateField('scan_type', 'Doctor Consultation')
+                        } else if (val === 'Echo Scan' && form.scan_type === 'Doctor Consultation') {
+                          updateField('appointment_type', 'Echo Scan')
+                          updateField('scan_type', 'Adult Echo')
+                        }
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.consultation_type)}
+                    >
+                      {CONSULTATION_TYPES.map((ct) => (
+                        <option key={ct} value={ct}>{ct}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+
+                  <FormField label="Consultant / Doctor" required error={errors.consultant_doctor}>
+                    <CustomSelect
+                      disabled={isConversionMode}
+                      value={form.consultant_doctor}
+                      error={errors.consultant_doctor}
+                      onChange={(e) => {
+                        updateField('consultant_doctor', e.target.value)
+                        updateField('assigned_doctor', e.target.value)
+                      }}
+                      className={isConversionMode ? readOnlyInputClass : inputClass(errors.consultant_doctor)}
+                    >
+                      {consultantDoctors.map((doc) => (
+                        <option key={doc} value={doc}>{doc}</option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+                </div>
+              </div>
+            )}
+
+            {/* SECTION 4: BILLING & INSURANCE */}
+            {activeSection.key === 'billing' && (
+              <BillingInsuranceFields
+                form={form}
+                errors={errors}
+                updateField={updateField}
+                inputClass={inputClass}
+                disabled={isConversionMode}
+              />
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Fixed Modal Footer */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3.5">
-        <div className="flex items-center gap-2">
-          {activeSectionIdx > 0 && (
+        {/* Fixed Modal Footer */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            {activeSectionIdx > 0 && (
+              <button
+                type="button"
+                onClick={handlePrevious}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Previous</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={handlePrevious}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Previous</span>
+              Cancel
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-          >
-            Cancel
-          </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!isConversionMode && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSubmit(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#cde3db] bg-[#e9f3f0] px-3.5 py-2 text-xs font-semibold text-[#1f6b58] hover:bg-[#dceee8] disabled:opacity-50 transition cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>Save Draft</span>
+              </button>
+            )}
+
+            {!isConversionMode && nextSection ? (
+              <button
+                type="button"
+                onClick={handleNext}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] px-4 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+              >
+                <span>Next: {nextSection.label}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSubmit(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+              >
+                <CalendarCheck className="h-3.5 w-3.5" />
+                <span>
+                  {isConversionMode
+                    ? (saving ? 'Saving…' : 'Save & Proceed')
+                    : (saving ? 'Booking…' : 'Book Appointment')}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          {!isConversionMode && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSubmit(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#cde3db] bg-[#e9f3f0] px-3.5 py-2 text-xs font-semibold text-[#1f6b58] hover:bg-[#dceee8] disabled:opacity-50 transition cursor-pointer"
-            >
-              <Save className="h-3.5 w-3.5" />
-              <span>Save Draft</span>
-            </button>
-          )}
-
-          {!isConversionMode && nextSection ? (
-            <button
-              type="button"
-              onClick={handleNext}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] px-4 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
-            >
-              <span>Next: {nextSection.label}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSubmit(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0b7a53] hover:bg-[#096444] disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
-            >
-              <CalendarCheck className="h-3.5 w-3.5" />
-              <span>
-                {isConversionMode
-                  ? (saving ? 'Saving…' : 'Save & Proceed')
-                  : (saving ? 'Booking…' : 'Book Appointment')}
-              </span>
-            </button>
-          )}
-        </div>
-      </div>
     </div>
   )
 

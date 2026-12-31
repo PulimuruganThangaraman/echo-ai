@@ -792,8 +792,6 @@ export default function Dashboard() {
                 <th className="py-3 px-4">PATIENT DETAILS</th>
                 <th className="py-3 px-4">SCAN TYPE</th>
                 <th className="py-3 px-4">DATE & TIME</th>
-                <th className="py-3 px-4">AI FINDINGS (SUMMARY)</th>
-                <th className="py-3 px-4">CLINICAL IMPORTANCE</th>
                 <th className="py-3 px-4">PRIORITY</th>
                 <th className="py-3 px-4">STATUS</th>
                 <th className="py-3 px-4 text-center">ACTIONS</th>
@@ -869,12 +867,12 @@ export default function Dashboard() {
                     </div>
                   </td>
 
-                  {/* Scan Type Text */}
+                  {/* Scan Type Text (no background box) */}
                   <td className="py-3.5 px-4">
                     <span
                       className={`inline-flex items-center text-[11px] font-bold ${
                         scan.isConsultation
-                          ? 'rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-700 border border-emerald-200/70'
+                          ? 'text-emerald-700'
                           : scan.scanType === 'Adult Echo'
                           ? 'text-purple-700'
                           : scan.scanType === 'Fetal Echo'
@@ -890,18 +888,6 @@ export default function Dashboard() {
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <p className="font-bold text-slate-900">{scan.dateTime}</p>
                     <p className="text-[11px] text-slate-400">{scan.timeStr}</p>
-                  </td>
-
-                  {/* AI Findings Summary */}
-                  <td className="py-3.5 px-4 max-w-xs font-medium text-slate-700 truncate">
-                    {scan.aiSummary}
-                  </td>
-
-                  {/* Clinical Importance Text */}
-                  <td className="py-3.5 px-4">
-                    <span className="inline-flex items-center text-[11px] font-semibold text-emerald-600">
-                      {scan.importance}
-                    </span>
                   </td>
 
                   {/* Priority */}
@@ -925,8 +911,8 @@ export default function Dashboard() {
                     </button>
                   </td>
 
-                  {/* Status Dropdown (locked once Scan completed) */}
-                  <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
+                  {/* Status (Read-only display) */}
+                  <td className="py-3.5 px-4">
                     {(() => {
                       const isStatusLocked = COMPLETED_STAGE_STATUSES.has(scanStatus)
                       const completedTimeText = scan.completed_at
@@ -934,45 +920,20 @@ export default function Dashboard() {
                         : ''
                       return (
                         <div className="inline-flex flex-col items-start gap-0.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              if (isStatusLocked || statusUpdating === scan.id) return
-                              const rect = e.currentTarget.getBoundingClientRect()
-                              const menuHeight = 276
-                              const openUp = rect.bottom + menuHeight > window.innerHeight - 12
-                              const top = openUp
-                                ? Math.max(12, rect.top - menuHeight - 4)
-                                : Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - menuHeight - 12))
-                              setStatusMenuState((prev) =>
-                                prev?.scan?.id === scan.id
-                                  ? null
-                                  : {
-                                    scan,
-                                    top,
-                                    left: Math.max(12, Math.min(rect.left, window.innerWidth - 208)),
-                                  }
-                              )
-                            }}
-                            disabled={isStatusLocked || statusUpdating === scan.id}
-                            aria-haspopup={isStatusLocked ? undefined : 'listbox'}
-                            aria-expanded={isStatusLocked ? undefined : statusMenuState?.scan?.id === scan.id}
-                            title={
-                              isStatusLocked
-                                ? `Status locked after completion${completedTimeText ? ` (${completedTimeText})` : ''}`
-                                : 'Change scan status'
-                            }
-                            className={`echo-status-badge echo-status-tone-${statusMeta.tone} inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
-                              isStatusLocked
-                                ? 'cursor-not-allowed opacity-90'
-                                : 'cursor-pointer disabled:cursor-wait disabled:opacity-60'
+                          <span
+                            className={`echo-status-tone-${statusMeta.tone} inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${
+                              statusMeta.tone === 'green' || statusMeta.tone === 'green-strong'
+                                ? 'text-emerald-700'
+                                : statusMeta.tone === 'blue'
+                                  ? 'text-blue-700'
+                                  : statusMeta.tone === 'neutral'
+                                    ? 'text-slate-600'
+                                    : 'text-slate-700'
                             }`}
                           >
                             <StatusIcon className="h-3.5 w-3.5 shrink-0" />
-                            <span>{statusUpdating === scan.id ? 'Updating…' : scanStatus}</span>
-                            {!isStatusLocked && <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />}
-                          </button>
+                            <span>{scanStatus}</span>
+                          </span>
                           {isStatusLocked && completedTimeText && (
                             <span className="pl-1 text-[10px] font-medium text-slate-400">
                               Completed {completedTimeText}
@@ -983,18 +944,9 @@ export default function Dashboard() {
                     })()}
                   </td>
 
-                  {/* Actions: Schedule first, Report second */}
+                  {/* Actions: Report only */}
                   <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/visits?patient=${scan.patientId}`)}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50/80 px-2.5 text-[11px] font-semibold text-[#1f6b58] hover:bg-emerald-100/80 transition cursor-pointer whitespace-nowrap"
-                        title="Schedule / View Appointments"
-                      >
-                        <Calendar className="h-3.5 w-3.5 shrink-0 text-[#1f6b58]" />
-                        <span>Schedule</span>
-                      </button>
                       <button
                         type="button"
                         disabled={Boolean(currentUser?.isFrontDesk) && !COMPLETED_STAGE_STATUSES.has(scanStatus)}
@@ -1051,7 +1003,7 @@ export default function Dashboard() {
 
               {!isLoadingScans && top10Scans.length === 0 && (
                 <tr>
-                  <td colSpan="9" className="px-4 py-10 text-center text-xs text-slate-500">
+                  <td colSpan="7" className="px-4 py-10 text-center text-xs text-slate-500">
                     No scans match the selected filters.
                   </td>
                 </tr>
