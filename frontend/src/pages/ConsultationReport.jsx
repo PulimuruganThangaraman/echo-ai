@@ -40,6 +40,10 @@ export default function ConsultationReport() {
   const [patientVisitNumber, setPatientVisitNumber] = useState(1)
   const [existingReportId, setExistingReportId] = useState(null)
   const [form, setForm] = useState(EMPTY_REPORT)
+  const [consultantInfo, setConsultantInfo] = useState({
+    name: !isFrontDeskViewer ? currentUser?.name || 'Consultant Doctor' : 'Consultant Doctor',
+    role: !isFrontDeskViewer ? currentUser?.roleLabel || currentUser?.role || 'Consultant Doctor' : 'Consultant Doctor',
+  })
   const [isFinalized, setIsFinalized] = useState(false)
   const isReadOnly = isFinalized || isFrontDeskViewer
   const [finalizeModalOpen, setFinalizeModalOpen] = useState(false)
@@ -105,6 +109,12 @@ export default function ConsultationReport() {
         }
         return !visitId
       })
+      if (matchedVisit?.consultant_doctor && !matchedReport) {
+        setConsultantInfo({
+          name: matchedVisit.consultant_doctor,
+          role: 'Consultant Doctor',
+        })
+      }
       if (matchedReport) {
         setExistingReportId(matchedReport.id)
         let parsed = {}
@@ -116,6 +126,16 @@ export default function ConsultationReport() {
         if (matchedReport.data && typeof matchedReport.data === 'object') {
           parsed = { ...parsed, ...matchedReport.data }
         }
+        const savedDoctorName = String(
+          parsed.consultantDoctor || matchedVisit?.consultant_doctor || ''
+        ).trim()
+        const savedDoctorRole = String(
+          parsed.consultantDoctorRole || 'Consultant Doctor'
+        ).trim()
+        setConsultantInfo({
+          name: savedDoctorName || (!isFrontDeskViewer ? currentUser?.name : '') || 'Consultant Doctor',
+          role: savedDoctorRole || (!isFrontDeskViewer ? currentUser?.roleLabel || currentUser?.role : '') || 'Consultant Doctor',
+        })
         setForm({
           chiefComplaints: parsed.chiefComplaints || '',
           historyOfPresentIllness: parsed.historyOfPresentIllness || '',
@@ -187,7 +207,12 @@ export default function ConsultationReport() {
           visitId: visitId ? Number(visitId) || visitId : null,
           isFinalized: finalize,
           finalized: finalize,
-          consultantDoctor: currentUser?.name || visit?.consultant_doctor || '',
+          consultantDoctor: !isFrontDeskViewer
+            ? currentUser?.name || consultantInfo.name || visit?.consultant_doctor || 'Consultant Doctor'
+            : consultantInfo.name || visit?.consultant_doctor || 'Consultant Doctor',
+          consultantDoctorRole: !isFrontDeskViewer
+            ? currentUser?.roleLabel || currentUser?.role || consultantInfo.role || 'Consultant Doctor'
+            : consultantInfo.role || 'Consultant Doctor',
           updatedAt: new Date().toISOString(),
         }),
       }
@@ -406,8 +431,8 @@ export default function ConsultationReport() {
 
         <div className="flex justify-end pt-4 border-t border-slate-100">
           <div className="text-right text-xs text-slate-600">
-            <p className="font-bold text-slate-900">{currentUser?.name || 'Consultant Doctor'}</p>
-            <p className="text-[11px] text-slate-500">{currentUser?.roleLabel || currentUser?.role || 'Doctor'}</p>
+            <p className="font-bold text-slate-900">{consultantInfo.name || 'Consultant Doctor'}</p>
+            <p className="text-[11px] text-slate-500">{consultantInfo.role || 'Consultant Doctor'}</p>
           </div>
         </div>
       </div>
@@ -465,7 +490,7 @@ export default function ConsultationReport() {
           </div>
           <div className="flex gap-2">
             <span className="w-28 text-slate-500 font-medium">Consultant:</span>
-            <span className="font-semibold text-slate-800">{currentUser?.name || 'Consultant Doctor'}</span>
+            <span className="font-semibold text-slate-800">{consultantInfo.name || 'Consultant Doctor'}</span>
           </div>
           <div className="flex gap-2">
             <span className="w-28 text-slate-500 font-medium">Consultation #:</span>
@@ -515,9 +540,9 @@ export default function ConsultationReport() {
           <div className="text-right">
             <div className="h-8" />
             <p className="border-t border-slate-400 pt-1 px-4 font-bold text-slate-900 text-xs">
-              {currentUser?.name || 'Consultant Doctor'}
+              {consultantInfo.name || 'Consultant Doctor'}
             </p>
-            <p className="text-[10px] text-slate-500">{currentUser?.roleLabel || currentUser?.role || 'Doctor'}</p>
+            <p className="text-[10px] text-slate-500">{consultantInfo.role || 'Consultant Doctor'}</p>
           </div>
         </div>
       </div>

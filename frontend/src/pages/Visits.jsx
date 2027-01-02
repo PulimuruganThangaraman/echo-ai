@@ -47,7 +47,11 @@ import { referralDoctorService } from '../api/referralDoctorService'
 import { scanService } from '../api/scanService'
 import { workspaceService } from '../api/workspaceService'
 import { getCurrentUser } from '../api/authService'
-import { getNormalizedScanStatus } from '../utils/scanStatus'
+import {
+  getNormalizedScanStatus,
+  getScanStatusOptionsForUser,
+  getScanStatusMeta,
+} from '../utils/scanStatus'
 import ReferralDoctorModal from '../components/ReferralDoctorModal'
 import PatientDetailsModal from '../components/PatientDetailsModal'
 import BookAppointmentModal from '../components/BookAppointmentModal'
@@ -80,6 +84,7 @@ export default function Visits() {
   const [saving, setSaving] = useState(false)
   const addingVisitRef = useRef(false)
   const [status, setStatus] = useState('')
+  const [statusUpdatingId, setStatusUpdatingId] = useState(null)
 
   useEffect(() => {
     const incomingMsg = location.state?.statusMessage
@@ -313,25 +318,32 @@ export default function Visits() {
   }, [patients, visitCountsByPatient])
 
   const refreshDirectoryData = useCallback(async () => {
-    try {
-      const [patientResult, templateResult, allVisitsResult, scansResult] = await Promise.all([
-        patientService.getPatients(),
-        workspaceService.getTemplates(),
-        patientService.getAllVisits().catch(() => ({ data: [] })),
-        scanService.getScans().catch(() => ({ data: [] })),
-      ])
-      setPatients(patientResult.data || [])
-      setTemplates(templateResult.data || [])
-      setAllVisits(allVisitsResult.data || [])
-      const rawScans = scansResult?.data || (Array.isArray(scansResult) ? scansResult : [])
-      setAllClinicScans(rawScans)
-    } catch {
-      setPatients([])
-      setTemplates([])
-      setAllVisits([])
-      setAllClinicScans([])
-    }
-  }, [currentUser?.isClinician])
+    patientService
+      .getPatients()
+      .then((res) => {
+        if (Array.isArray(res?.data)) setPatients(res.data)
+      })
+      .catch(() => {})
+    patientService
+      .getAllVisits()
+      .then((res) => {
+        if (Array.isArray(res?.data)) setAllVisits(res.data)
+      })
+      .catch(() => {})
+    scanService
+      .getScans()
+      .then((res) => {
+        const rawScans = res?.data || (Array.isArray(res) ? res : [])
+        setAllClinicScans(rawScans)
+      })
+      .catch(() => {})
+    workspaceService
+      .getTemplates()
+      .then((res) => {
+        if (Array.isArray(res?.data)) setTemplates(res.data)
+      })
+      .catch(() => {})
+  }, [])
 
   // Initial data fetch & automatic sync on window focus
   useEffect(() => {
@@ -634,6 +646,52 @@ export default function Visits() {
       addingVisitRef.current = false
       setSaving(false)
     }
+  }
+
+  const handleUpdateRowStatus = async (visit, targetStatus) => {
+    if (!visit || statusUpdatingId === visit.id) return
+    const currentStatus =
+      visit.matchedScanStatus ||
+      getNormalizedScanStatus({
+        isConsultation: visit.isConsultation,
+        status: visit.appointment_status,
+      })
+    if (currentStatus === targetStatus) return
+    setStatusUpdatingId(visit.id)
+    try {
+      if (visit.matchedScan?.id) {
+        await scanService.updateScanStatus(visit.matchedScan.id, targetStatus, currentUser?.role)
+      } else if (visit.patient_id && visit.id) {
+        await patientService.updateVisit(visit.patient_id, visit.id, {
+          appointment_status: targetStatus,
+        })
+      }
+      setStatus(`Status updated to ${targetStatus}.`)
+      window.dispatchEvent(new Event('echoai_scans_updated'))
+      window.dispatchEvent(new Event('echoai_visits_updated'))
+      refreshDirectoryData()
+    } catch (err) {
+      setStatus(err?.response?.data?.detail || 'Could not update status.')
+    } finally {
+      setStatusUpdatingId(null)
+    }
+  }
+
+  const getAllowedStatusOptionsForRow = (visit, currentStatus) => {
+    const isConsult = Boolean(visit.isConsultation && !visit.matchedScan?.id)
+    const allOpts = getScanStatusOptionsForUser(currentUser, isConsult)
+    const currentIdx = allOpts.findIndex((o) => o.value === currentStatus)
+    if (currentIdx < 0) return allOpts.slice(0, 2)
+    return allOpts.filter((opt, idx) => {
+      if (idx >= currentIdx - 1 && idx <= currentIdx + 1) return true
+      if (
+        (currentStatus === 'Scan In Progress' || currentStatus === 'Scan pending') &&
+        opt.value === 'Scan completed'
+      ) {
+        return true
+      }
+      return false
+    })
   }
 
   const deleteVisit = async (visitId, patientId) => {
@@ -977,6 +1035,7 @@ export default function Visits() {
       } else if (af === 'pending-scan') {
         const sl = String(v.matchedScanStatus || v.appointment_status || '').toLowerCase()
         if (isCancelled || !['scan not started', 'scan in progress', 'scan pending', 'scheduled', 'not started', ''].includes(sl)) return false
+        if (searchParams.get('scope') === 'today' && !v.isToday) return false
       } else if (af === 'waiting-signature') {
         const sl = String(v.matchedScanStatus || '').toLowerCase()
         if (!sl.includes('sign') && !sl.includes('waiting')) return false
@@ -1859,16 +1918,43 @@ export default function Visits() {
                                 </span>
                               )
                             }
-                            const badgeClass =
-                              statusLower === 'completed' || statusLower === 'scan completed' || statusLower === 'report completed' || statusLower === 'report finalized' || statusLower === 'report dispatch'
-                                ? 'text-[#1f6b58]'
-                                : 'text-slate-700'
+                            const isConsultOnly = Boolean(visit.isConsultation && !visit.matchedScan?.id)
+                            const normalizedRowStatus = isConsultOnly
+                              ? (String(resolvedSyncedStatus).toLowerCase().includes('in progress')
+                                  ? 'Consultation In Progress'
+                                  : String(resolvedSyncedStatus).toLowerCase().includes('completed')
+                                    ? 'Consultation Completed'
+                                    : 'Consultation Not Started')
+                              : (visit.matchedScanStatus || getNormalizedScanStatus({ status: resolvedSyncedStatus }))
+                            const allowedOpts = getAllowedStatusOptionsForRow(visit, normalizedRowStatus)
+                            const statusMeta = getScanStatusMeta(normalizedRowStatus)
+                            const canEditRow = Boolean(visit.matchedScan?.id || isConsultOnly) && allowedOpts.length > 0
+                            if (!canEditRow) {
+                              const badgeClass =
+                                statusLower === 'completed' || statusLower === 'scan completed' || statusLower === 'report completed' || statusLower === 'report finalized' || statusLower === 'report dispatch'
+                                  ? 'text-[#1f6b58]'
+                                  : 'text-slate-700'
+                              return (
+                                <span
+                                  className={`inline-flex items-center text-[11px] font-semibold ${badgeClass}`}
+                                >
+                                  {resolvedSyncedStatus}
+                                </span>
+                              )
+                            }
                             return (
-                              <span
-                                className={`inline-flex items-center text-[11px] font-semibold ${badgeClass}`}
+                              <select
+                                value={normalizedRowStatus}
+                                disabled={statusUpdatingId === visit.id}
+                                onChange={(e) => handleUpdateRowStatus(visit, e.target.value)}
+                                className={`echo-status-badge echo-status-tone-${statusMeta.tone} rounded-full px-2.5 py-1 text-[11px] font-semibold outline-none cursor-pointer disabled:opacity-60`}
                               >
-                                {resolvedSyncedStatus}
-                              </span>
+                                {allowedOpts.map((opt) => (
+                                  <option key={opt.value} value={opt.value} className="bg-white text-slate-800">
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
                             )
                           }
 

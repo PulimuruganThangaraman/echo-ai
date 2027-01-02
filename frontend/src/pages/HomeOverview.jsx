@@ -365,6 +365,67 @@ export default function HomeOverview() {
 
   const displayedScans = useMemo(() => {
     const term = searchQuery.trim().toLowerCase()
+    const normalizeCombinedRow = (scan) => {
+      if (scan.isConsultation || scan.visit_id === undefined || scan.visit_id === null) {
+        return scan
+      }
+      const linkedVisit = visitMap.get(String(scan.visit_id))
+      if (!linkedVisit) return scan
+      const typeStr = `${linkedVisit.appointment_type || ''} ${linkedVisit.scan_type || ''} ${linkedVisit.visit_type || ''}`.toLowerCase()
+      const isCombined = typeStr.includes('both') || typeStr.includes('consultation')
+      if (!isCombined) return scan
+      return {
+        ...scan,
+        isCombined: true,
+        isScanDone: isScanCompletedStage(scan.status),
+        combinedStatus: resolveCombinedOverallStatus(
+          scan.status,
+          linkedVisit.appointment_status,
+          scan.completed_at,
+          now
+        ),
+      }
+    }
+    const matchesSearch = (scan) => {
+      if (!term) return true
+      const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
+      const name = formatPatientName(p).toLowerCase()
+      const pid = String(p?.patient_id || scan.patient_display_id || '').toLowerCase()
+      const scanType = String(
+        scan.isCombined
+          ? `${scan.scan_type || ''} doctor consultation`
+          : scan.isConsultation
+            ? 'consultation'
+            : scan.scan_type || ''
+      ).toLowerCase()
+      return name.includes(term) || pid.includes(term) || scanType.includes(term)
+    }
+
+    // Always surface any Scan In Progress / Consultation In Progress row at the top
+    // (even if scheduled on another day), followed by all remaining today's active scans.
+    const inProgressRows = [...uniqueScans, ...consultationRows]
+      .map(normalizeCombinedRow)
+      .filter((scan) => {
+        const displayStatus = scan.isCombined
+          ? scan.combinedStatus
+          : getNormalizedScanStatus(scan, visitMap)
+        return (
+          displayStatus === 'Scan In Progress' ||
+          displayStatus === 'Consultation In Progress'
+        )
+      })
+      .filter(matchesSearch)
+      .sort((a, b) => {
+        const aTime = getAppointmentDate(a, visitMap)?.getTime() || 0
+        const bTime = getAppointmentDate(b, visitMap)?.getTime() || 0
+        if (aTime !== bTime) return aTime - bTime
+        return (Number(a.id) || 0) - (Number(b.id) || 0)
+      })
+
+    const inProgressKeys = new Set(
+      inProgressRows.map((s) => `${s.isConsultation ? 'c' : 's'}::${String(s.id)}`)
+    )
+
     const eligible = getTodayEligibleRecords({
       uniqueScans,
       consultationRows,
@@ -373,28 +434,10 @@ export default function HomeOverview() {
       now,
     })
     const activeIncomplete = eligible
-      .map((scan) => {
-        if (scan.isConsultation || scan.visit_id === undefined || scan.visit_id === null) {
-          return scan
-        }
-        const linkedVisit = visitMap.get(String(scan.visit_id))
-        if (!linkedVisit) return scan
-        const typeStr = `${linkedVisit.appointment_type || ''} ${linkedVisit.scan_type || ''} ${linkedVisit.visit_type || ''}`.toLowerCase()
-        const isCombined = typeStr.includes('both') || typeStr.includes('consultation')
-        if (!isCombined) return scan
-        return {
-          ...scan,
-          isCombined: true,
-          isScanDone: isScanCompletedStage(scan.status),
-          combinedStatus: resolveCombinedOverallStatus(
-            scan.status,
-            linkedVisit.appointment_status,
-            scan.completed_at,
-            now
-          ),
-        }
-      })
+      .map(normalizeCombinedRow)
       .filter((scan) => {
+        const rowKey = `${scan.isConsultation ? 'c' : 's'}::${String(scan.id)}`
+        if (inProgressKeys.has(rowKey)) return false
         const displayStatus = scan.isCombined
           ? scan.combinedStatus
           : getNormalizedScanStatus(scan, visitMap)
@@ -404,35 +447,24 @@ export default function HomeOverview() {
         } else if (COMPLETED_STAGE_STATUSES.has(displayStatus)) {
           return false
         }
-        if (!term) return true
-        const p = patientMap.get(String(scan.patient_id)) || patientMap.get(String(scan.patient_display_id))
-        const name = formatPatientName(p).toLowerCase()
-        const pid = String(p?.patient_id || scan.patient_display_id || '').toLowerCase()
-        const scanType = String(
-          scan.isCombined
-            ? `${scan.scan_type || ''} doctor consultation`
-            : scan.isConsultation
-              ? 'consultation'
-              : scan.scan_type || ''
-        ).toLowerCase()
-        return name.includes(term) || pid.includes(term) || scanType.includes(term)
+        return matchesSearch(scan)
       })
 
-    return activeIncomplete
-      .sort((a, b) => {
-        const aTime = getAppointmentDate(a, visitMap)?.getTime() || 0
-        const bTime = getAppointmentDate(b, visitMap)?.getTime() || 0
-        const aUpcoming = aTime >= now ? 0 : 1
-        const bUpcoming = bTime >= now ? 0 : 1
-        if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming
-        if (aTime !== bTime) return aTime - bTime
-        // Keep Echo Scan and Doctor Consultation grouped together for the same visit
-        if (String(a.visit_id || '') === String(b.visit_id || '')) {
-          return (a.isConsultation ? 1 : 0) - (b.isConsultation ? 1 : 0)
-        }
-        return (Number(a.id) || 0) - (Number(b.id) || 0)
-      })
-      .slice(0, HOME_SCAN_LIMIT)
+    const sortedRemaining = activeIncomplete.sort((a, b) => {
+      const aTime = getAppointmentDate(a, visitMap)?.getTime() || 0
+      const bTime = getAppointmentDate(b, visitMap)?.getTime() || 0
+      const aUpcoming = aTime >= now ? 0 : 1
+      const bUpcoming = bTime >= now ? 0 : 1
+      if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming
+      if (aTime !== bTime) return aTime - bTime
+      // Keep Echo Scan and Doctor Consultation grouped together for the same visit
+      if (String(a.visit_id || '') === String(b.visit_id || '')) {
+        return (a.isConsultation ? 1 : 0) - (b.isConsultation ? 1 : 0)
+      }
+      return (Number(a.id) || 0) - (Number(b.id) || 0)
+    })
+
+    return [...inProgressRows, ...sortedRemaining].slice(0, Math.max(HOME_SCAN_LIMIT, inProgressRows.length))
   }, [uniqueScans, consultationRows, patientMap, visitMap, supersededVisitIds, searchQuery, now])
 
   // Drive the exact 5-second Scan Completed -> Consultation Not Started transition
@@ -533,7 +565,6 @@ export default function HomeOverview() {
   }
 
   const canChangePriority = (scan) => {
-    if (scan.isConsultation) return false // no scan record to store priority on
     if (currentUser?.isFrontDesk) return scan.priority_set_by !== 'doctor'
     return true
   }
@@ -541,11 +572,17 @@ export default function HomeOverview() {
   const handleTogglePriority = async (scan) => {
     if (!canChangePriority(scan) || priorityUpdating === scan.id) return
     const isSyntheticVisitRow = typeof scan.id === 'string' && scan.id.startsWith('visit-')
+    const isVisitBacked = isSyntheticVisitRow || Boolean(scan.isConsultation)
     const next = getScanPriority(scan).value === 'urgent' ? 'normal' : 'urgent'
     const setBy = currentUser?.isFrontDesk ? 'frontdesk' : 'doctor'
     const previous = { priority: scan.priority, priority_set_by: scan.priority_set_by }
     const apply = (patch) => {
-      if (!isSyntheticVisitRow) {
+      if (isVisitBacked && scan.visit_id) {
+        setVisits((list) =>
+          list.map((v) => (String(v.id) === String(scan.visit_id) ? { ...v, ...patch } : v))
+        )
+      }
+      if (!isSyntheticVisitRow && !scan.isConsultation) {
         setScans((list) => list.map((s) => (s.id === scan.id ? { ...s, ...patch } : s)))
       }
     }
@@ -553,10 +590,10 @@ export default function HomeOverview() {
     apply({ priority: next, priority_set_by: setBy })
     setPriorityUpdating(scan.id)
     try {
-      const res = isSyntheticVisitRow && scan.visit_id
+      const res = isVisitBacked && scan.visit_id
         ? await scanService.updateVisitPriority(scan.visit_id, next, currentUser?.role)
         : await scanService.updateScanPriority(scan.id, next, currentUser?.role)
-      if (res?.data) {
+      if (res?.data && !scan.isConsultation) {
         setScans((list) => {
           const exists = list.some((s) => s.id === res.data.id)
           if (exists) {
@@ -753,11 +790,11 @@ export default function HomeOverview() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => navigate('/visits?filter=pending-scan')}
+            onClick={() => navigate('/visits?filter=pending-scan&scope=today')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                navigate('/visits?filter=pending-scan')
+                navigate('/visits?filter=pending-scan&scope=today')
               }
             }}
             className="group flex cursor-pointer flex-col overflow-hidden rounded-[18px] border border-slate-200/90 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#1f6b58]/60 hover:shadow-sm"
@@ -863,13 +900,15 @@ export default function HomeOverview() {
                   const patient =
                     patientMap.get(String(scan.patient_id)) ||
                     patientMap.get(String(scan.patient_display_id))
-                  const patientName = formatShortPatientName(patient)
-                  const { value: priority, byAi } = getScanPriority(scan)
+                  const patientName = formatPatientName(patient)
+                  const visitForPriority =
+                    scan.isConsultation && scan.visit_id !== undefined && scan.visit_id !== null
+                      ? visitMap.get(String(scan.visit_id)) || scan
+                      : scan
+                  const { value: priority, byAi } = getScanPriority(visitForPriority)
                   const isUrgent = priority === 'urgent'
-                  const editable = canChangePriority(scan)
-                  const lockedTitle = scan.isConsultation
-                    ? 'Doctor consultation — no scan priority'
-                    : 'Priority set by doctor; front desk cannot change it'
+                  const editable = canChangePriority(visitForPriority)
+                  const lockedTitle = 'Priority set by doctor; front desk cannot change it'
                   const scanStatus = scan.isCombined
                     ? scan.combinedStatus
                     : getNormalizedScanStatus(scan, visitMap)
@@ -1005,7 +1044,17 @@ export default function HomeOverview() {
               const currentIdx = allOpts.findIndex((o) => o.value === currentMenuStatus)
               const adjacentOpts =
                 currentIdx >= 0
-                  ? allOpts.filter((_, idx) => idx >= currentIdx - 1 && idx <= currentIdx + 1)
+                  ? allOpts.filter((opt, idx) => {
+                      if (idx >= currentIdx - 1 && idx <= currentIdx + 1) return true
+                      // From Scan In Progress or Scan Pending, also allow completing the scan
+                      if (
+                        (currentMenuStatus === 'Scan In Progress' || currentMenuStatus === 'Scan pending') &&
+                        opt.value === 'Scan completed'
+                      ) {
+                        return true
+                      }
+                      return false
+                    })
                   : allOpts.slice(0, 2)
               return adjacentOpts
             })().map((opt) => {

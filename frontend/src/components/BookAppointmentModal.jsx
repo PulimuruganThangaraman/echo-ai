@@ -23,7 +23,7 @@ import {
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
 import { COUNTRY_STATES, formatPatientAge, getCitiesForState, getStatesForCountry } from '../data/locationData'
-import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
+import { getEligibleScanTypes, suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 import {
   findMatchingOption,
   lookupPostalCode,
@@ -545,9 +545,13 @@ export function BookAppointmentForm({
     return match || null
   }, [selectedExistingId, form.mobile, patients])
 
+  const isDoctorRole = !currentUser?.isFrontDesk && !currentUser?.isClinician
   const visibleSections = useMemo(
-    () => (currentUser?.isFrontDesk ? SECTIONS.filter((sec) => sec.key !== 'billing') : SECTIONS),
-    [currentUser?.isFrontDesk],
+    () =>
+      currentUser?.isFrontDesk || isDoctorRole
+        ? SECTIONS.filter((sec) => sec.key !== 'billing')
+        : SECTIONS,
+    [currentUser?.isFrontDesk, isDoctorRole],
   )
 
   if (!open) return null
@@ -614,10 +618,21 @@ export function BookAppointmentForm({
   const isExistingPatient = Boolean(selectedExistingId)
   const isNewUnregisteredBooking = !selectedExistingId && !form.patient_id
 
-  const enabledScanTypes = getEnabledScanTypes(form.appointment_type)
+  const patientEligibleTypes = getEligibleScanTypes({
+    gender: form.gender,
+    dob: form.dob,
+    age: form.age,
+    unit: 'Years',
+    includeConsultation: true,
+  })
+  const enabledScanTypes = getEnabledScanTypes(form.appointment_type).filter((st) =>
+    patientEligibleTypes.includes(st)
+  )
 
   const handleAppointmentTypeChange = (nextAppointmentType) => {
-    const allowed = getEnabledScanTypes(nextAppointmentType)
+    const allowed = getEnabledScanTypes(nextAppointmentType).filter((st) =>
+      patientEligibleTypes.includes(st)
+    )
     const currentList = Array.isArray(form.scan_types)
       ? form.scan_types
       : form.scan_type

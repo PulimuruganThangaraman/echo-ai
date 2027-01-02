@@ -248,6 +248,44 @@ export default function Dashboard() {
 
         const visits = asList(visitsResult)
         const clinicalReports = asList(reportsResult)
+
+        // Index latest clinical report status per (visit_id, scan_type) so Dashboard reflects completed/finalized reports
+        const reportStatusByVisitAndType = new Map()
+        const parseReportMeta = (r) => {
+          if (typeof r?.findings === 'string' && r.findings.trim().startsWith('{')) {
+            try {
+              return JSON.parse(r.findings) || {}
+            } catch {}
+          }
+          return {}
+        }
+        clinicalReports.forEach((r) => {
+          const parsed = parseReportMeta(r)
+          const rVisitId = r.visit_id ?? parsed.visitId ?? null
+          if (rVisitId === null || rVisitId === undefined || rVisitId === '') return
+          const rType = String(r.scan_type || '').trim().toLowerCase()
+          const isFinal = Boolean(
+            r.is_finalized ||
+            parsed.isFinalized ||
+            parsed.finalized ||
+            String(r.status || '').toLowerCase() === 'report finalized' ||
+            String(r.status || '').toLowerCase() === 'completed'
+          )
+          const rStatus = isFinal ? 'Report finalized' : String(r.status || '').trim()
+          if (rStatus) {
+            const key = `${String(rVisitId)}::${rType.includes('consult') ? 'consultation' : 'echo'}`
+            const existing = reportStatusByVisitAndType.get(key)
+            if (!existing || isFinal) {
+              reportStatusByVisitAndType.set(key, { status: rStatus, isFinalized: isFinal })
+            }
+          }
+        })
+
+        const visitById = new Map()
+        visits.forEach((v) => {
+          if (v && v.id !== undefined && v.id !== null) visitById.set(String(v.id), v)
+        })
+
         const consultRows = buildConsultationReportRows({ visits, clinicalReports }).map((row) => {
           const patient = findPatientForScan(row, patientLookup)
           const { dateTime, timeStr, rawDate } = formatScanDate(row.visit_date || row.created_at)
@@ -257,10 +295,18 @@ export default function Dashboard() {
             .map((part) => part.charAt(0).toUpperCase())
             .join('')
             .slice(0, 2) || 'AB'
+          const visitObj = row.visit_id !== undefined && row.visit_id !== null ? visitById.get(String(row.visit_id)) : null
+          const consultReportMeta = row.visit_id !== undefined && row.visit_id !== null
+            ? reportStatusByVisitAndType.get(`${String(row.visit_id)}::consultation`)
+            : null
+          const syncedConsultStatus = consultReportMeta?.isFinalized
+            ? 'Report finalized'
+            : (row.status || visitObj?.appointment_status || 'Consultation Not Started')
 
           return {
             id: row.id,
             isConsultation: true,
+            isCombined: false,
             patientId: patient?.id || row.patient_id,
             visitId: row.visit_id,
             patientName,
@@ -280,22 +326,77 @@ export default function Dashboard() {
             hasSavedContent: row.hasSavedContent,
             isPrintable: row.isPrintable,
             importance: '—',
-            priority: 'normal',
-            priority_set_by: '',
+            priority: visitObj?.priority || 'normal',
+            priority_set_by: visitObj?.priority_set_by || '',
             abnormal: false,
-            status: row.status || 'Consultation Not Started',
+            status: syncedConsultStatus,
             completed_at: '',
           }
         })
 
-        const combined = [...echoRows, ...consultRows].sort((left, right) => {
+        // Sync Echo row statuses from finalized/saved clinical reports
+        const syncedEchoRows = echoRows.map((echo) => {
+          const echoReportMeta = echo.visitId !== undefined && echo.visitId !== null
+            ? reportStatusByVisitAndType.get(`${String(echo.visitId)}::echo`)
+            : null
+          const visitObj = echo.visitId !== undefined && echo.visitId !== null ? visitById.get(String(echo.visitId)) : null
+          const scanHasConsult = String(echo.scanType || '').toLowerCase().includes('consult')
+          const visitHasConsult = [visitObj?.appointment_type, visitObj?.visit_type, visitObj?.scan_type]
+            .some((t) => String(t || '').toLowerCase().includes('consult') || String(t || '').toLowerCase().includes('both'))
+          return {
+            ...echo,
+            isCombined: scanHasConsult || visitHasConsult,
+            status: echoReportMeta?.isFinalized ? 'Report finalized' : (echoReportMeta?.status || echo.status),
+          }
+        })
+
+        // Combine Echo + Consultation sharing the same visit_id into a single row
+        const consultByVisitId = new Map()
+        consultRows.forEach((c) => {
+          if (c.visitId !== undefined && c.visitId !== null && String(c.visitId) !== '') {
+            consultByVisitId.set(String(c.visitId), c)
+          }
+        })
+
+        const mergedVisitIds = new Set()
+        const mergedRows = syncedEchoRows.map((echo) => {
+          const vKey = echo.visitId !== undefined && echo.visitId !== null ? String(echo.visitId) : ''
+          const matchingConsult = vKey ? consultByVisitId.get(vKey) : null
+          if (!matchingConsult) return echo
+          mergedVisitIds.add(vKey)
+          const hasConsultLabel = String(echo.scanType || '').toLowerCase().includes('consult')
+          const combinedLabel = hasConsultLabel
+            ? echo.scanType
+            : `${echo.scanType}, Doctor Consultation`
+          const echoDone = COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(echo))
+          const consultDone = COMPLETED_STAGE_STATUSES.has(getNormalizedScanStatus(matchingConsult))
+          const combinedStatus =
+            echoDone && consultDone
+              ? (matchingConsult.status === 'Report finalized' || echo.status === 'Report finalized'
+                  ? 'Report finalized'
+                  : 'Consultation Completed')
+              : echoDone && !consultDone
+                ? (matchingConsult.status || 'Consultation Not Started')
+                : echo.status
+          return {
+            ...echo,
+            isCombined: true,
+            scanType: combinedLabel,
+            status: combinedStatus,
+            consultStatus: matchingConsult.status,
+            hasConsultRow: true,
+          }
+        })
+
+        const standaloneConsultRows = consultRows.filter((c) => {
+          const vKey = c.visitId !== undefined && c.visitId !== null ? String(c.visitId) : ''
+          return !vKey || !mergedVisitIds.has(vKey)
+        })
+
+        const combined = [...mergedRows, ...standaloneConsultRows].sort((left, right) => {
           const rightDate = right.rawDate ? right.rawDate.getTime() : 0
           const leftDate = left.rawDate ? left.rawDate.getTime() : 0
           if (rightDate !== leftDate) return rightDate - leftDate
-          // Keep Echo Scan directly above Doctor Consultation for the same visit
-          if (String(left.visitId || '') === String(right.visitId || '')) {
-            return (left.isConsultation ? 1 : 0) - (right.isConsultation ? 1 : 0)
-          }
           return (Number(right.id) || 0) - (Number(left.id) || 0)
         })
 
@@ -333,7 +434,6 @@ export default function Dashboard() {
   }, [])
 
   const canChangePriority = (scan) => {
-    if (scan?.isConsultation) return false
     if (currentUser?.isFrontDesk) return scan.priority_set_by !== 'doctor'
     return true
   }
@@ -349,8 +449,10 @@ export default function Dashboard() {
     )
     setPriorityUpdating(scan.id)
     try {
-      const res = await scanService.updateScanPriority(scan.id, next, currentUser?.role)
-      if (res?.data) {
+      const res = scan.isConsultation && scan.visitId
+        ? await scanService.updateVisitPriority(scan.visitId, next, currentUser?.role)
+        : await scanService.updateScanPriority(scan.id, next, currentUser?.role)
+      if (res?.data && !scan.isConsultation) {
         setRecentScans((list) =>
           list.map((s) =>
             s.id === res.data.id

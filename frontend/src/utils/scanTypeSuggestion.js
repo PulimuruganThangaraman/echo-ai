@@ -94,3 +94,68 @@ export function suggestScanTypeFromPatient({
 
   return suggestScanTypeFromAge(age, unit)
 }
+
+function getExactAgeInYears({ dob = '', age = '', unit = 'Years', referenceDate = null } = {}) {
+  const birth = parseCalendarDate(dob)
+  if (birth) {
+    const ref = parseCalendarDate(referenceDate) || parseCalendarDate(new Date())
+    if (birth.getTime() > ref.getTime()) return -1
+    let years = ref.getFullYear() - birth.getFullYear()
+    let months = ref.getMonth() - birth.getMonth()
+    let days = ref.getDate() - birth.getDate()
+    if (days < 0) {
+      months -= 1
+      days += new Date(ref.getFullYear(), ref.getMonth(), 0).getDate()
+    }
+    if (months < 0) {
+      years -= 1
+      months += 12
+    }
+    return years + months / 12 + days / 365
+  }
+  if (age === '' || age === null || age === undefined) return null
+  const num = Number(age)
+  if (!Number.isFinite(num)) return null
+  const u = String(unit || 'Years').trim().toLowerCase()
+  if (u === 'months' || u === 'month' || u === 'm') return num / 12
+  if (u === 'days' || u === 'day' || u === 'd') return num / 365
+  return num
+}
+
+/**
+ * Returns clinically eligible scan/appointment types based on gender and age/DOB:
+ * - Fetal Echo: Female only (never Male)
+ * - Pediatric Echo: Newborn to < 18 years (Male & Female)
+ * - Adult Echo: >= 18 years (Male & Female)
+ * - Doctor Consultation: Always eligible
+ */
+export function getEligibleScanTypes({
+  gender = '',
+  dob = '',
+  age = '',
+  unit = 'Years',
+  includeConsultation = true,
+} = {}) {
+  const g = String(gender || '').trim().toLowerCase()
+  const isMale = g === 'male' || g === 'm'
+  const ageYears = getExactAgeInYears({ dob, age, unit })
+
+  const eligible = []
+  if (ageYears === null) {
+    eligible.push('Adult Echo', 'Pediatric Echo')
+  } else if (ageYears < 18) {
+    eligible.push('Pediatric Echo')
+  } else {
+    eligible.push('Adult Echo')
+  }
+
+  if (!isMale) {
+    eligible.push('Fetal Echo')
+  }
+
+  if (includeConsultation) {
+    eligible.push('Doctor Consultation')
+  }
+
+  return eligible
+}

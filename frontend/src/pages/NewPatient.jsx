@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   Save,
@@ -19,6 +20,7 @@ import {
   UserCheck,
   AlertCircle,
   CalendarCheck,
+  ChevronDown,
 } from 'lucide-react'
 import { patientService } from '../api/patientService'
 import { scanService } from '../api/scanService'
@@ -52,7 +54,7 @@ import {
   lookupPostalCodesByLocation,
   validatePostalCodeFormat,
 } from '../utils/postalCodeLookup'
-import { suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
+import { getEligibleScanTypes, suggestScanTypeFromPatient } from '../utils/scanTypeSuggestion'
 
 function NewPatient() {
   const navigate = useNavigate()
@@ -233,6 +235,54 @@ function NewPatient() {
   const availableStates = localStates.length > 0 ? localStates : remoteStates
   const availableCities = getCitiesForState(formData.state, formData.country)
   const ethnicOrigins = ['Indian', 'Asian', 'African', 'European']
+  const [scanTypeMenuOpen, setScanTypeMenuOpen] = useState(false)
+  const [scanTypeMenuStyle, setScanTypeMenuStyle] = useState(null)
+  const scanTypeMenuRef = useRef(null)
+  const scanTypePortalRef = useRef(null)
+  const updateScanTypeMenuPosition = useCallback(() => {
+    const trigger = scanTypeMenuRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const margin = 12
+    const gap = 4
+    const width = Math.max(rect.width, 210)
+    const left = Math.max(margin, Math.min(rect.left, vw - width - margin))
+    const estimatedHeight = 168
+    const spaceBelow = Math.max(0, vh - rect.bottom - gap - margin)
+    const spaceAbove = Math.max(0, rect.top - gap - margin)
+    const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow
+    setScanTypeMenuStyle({
+      position: 'fixed',
+      left: `${Math.round(left)}px`,
+      width: `${Math.round(width)}px`,
+      zIndex: 9999,
+      ...(openUp
+        ? { bottom: `${Math.round(vh - rect.top + gap)}px`, top: undefined }
+        : { top: `${Math.round(rect.bottom + gap)}px`, bottom: undefined }),
+    })
+  }, [])
+  useEffect(() => {
+    if (!scanTypeMenuOpen) return
+    updateScanTypeMenuPosition()
+    const handleOutside = (e) => {
+      const inTrigger = scanTypeMenuRef.current && scanTypeMenuRef.current.contains(e.target)
+      const inPortal = scanTypePortalRef.current && scanTypePortalRef.current.contains(e.target)
+      if (!inTrigger && !inPortal) {
+        setScanTypeMenuOpen(false)
+      }
+    }
+    const handleReposition = () => updateScanTypeMenuPosition()
+    document.addEventListener('mousedown', handleOutside)
+    window.addEventListener('resize', handleReposition)
+    window.addEventListener('scroll', handleReposition, true)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('resize', handleReposition)
+      window.removeEventListener('scroll', handleReposition, true)
+    }
+  }, [scanTypeMenuOpen, updateScanTypeMenuPosition])
   const salutations = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Baby', 'Master']
   const maritalStatuses = ['Single', 'Married', 'Divorced', 'Widowed', 'Separated']
   const [referralOptions, setReferralOptions] = useState([
@@ -1526,68 +1576,86 @@ function NewPatient() {
                     </div>
                   </div>
 
-                  <div>
+                  <div ref={scanTypeMenuRef} className="relative">
                     <div className="mb-1 flex min-h-[20px] items-center justify-between gap-2">
                       <label className="block text-xs font-medium text-slate-600 whitespace-nowrap">
                         Scan type
                       </label>
-                      {/* {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit }) && (
-                        <span className="text-[11px] font-medium text-teal-700 whitespace-nowrap truncate">
-                          Suggested: {suggestScanTypeFromPatient({ dob: formData.dob, age: formData.age, unit: formData.age_unit })}
-                        </span>
-                      )} */}
                     </div>
-                    <CustomSelect
-                      className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg"
-                      value={
-                        String(newVisitInput.scan_type || '')
-                          .split(',')
-                          .map((s) => s.trim())
-                          .find((s) => s && s !== 'Doctor Consultation') ||
-                        newVisitInput.scan_type
-                      }
-                      onChange={(e) => {
-                        const nextPrimary = e.target.value
-                        const hadConsult = String(newVisitInput.scan_type || '').toLowerCase().includes('consultation')
-                        const isNextConsult = nextPrimary === 'Doctor Consultation'
-                        const combined =
-                          isNextConsult || !hadConsult
-                            ? nextPrimary
-                            : `${nextPrimary}, Doctor Consultation`
+                    {(() => {
+                      const VISIT_SCAN_OPTIONS = getEligibleScanTypes({
+                        gender: formData.gender,
+                        dob: formData.dob,
+                        age: formData.age,
+                        unit: formData.age_unit,
+                        includeConsultation: true,
+                      })
+                      const selectedTypes = String(newVisitInput.scan_type || '')
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter((s) => s && VISIT_SCAN_OPTIONS.includes(s))
+                      const effectiveSelected =
+                        selectedTypes.length > 0 ? selectedTypes : [VISIT_SCAN_OPTIONS[0]]
+                      const toggleType = (opt) => {
+                        let next
+                        if (effectiveSelected.includes(opt)) {
+                          next = effectiveSelected.filter((item) => item !== opt)
+                          if (next.length === 0) next = [opt]
+                        } else {
+                          next = [...effectiveSelected, opt]
+                        }
                         setScanTypeManuallySelected(true)
                         setNewVisitInput((prev) => ({
                           ...prev,
-                          scan_type: combined,
+                          scan_type: next.join(', '),
                           report_template_id: '',
                         }))
-                      }}
-                    >
-                      <option value="Adult Echo">Adult Echo</option>
-                      <option value="Fetal Echo">Fetal Echo</option>
-                      <option value="Pediatric Echo">Pediatric Echo</option>
-                      <option value="Doctor Consultation">Doctor Consultation</option>
-                    </CustomSelect>
-                    {newVisitInput.scan_type !== 'Doctor Consultation' && (
-                      <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={String(newVisitInput.scan_type || '').toLowerCase().includes('consultation')}
-                          onChange={(e) => {
-                            const primary =
-                              String(newVisitInput.scan_type || '')
-                                .split(',')
-                                .map((s) => s.trim())
-                                .find((s) => s && s !== 'Doctor Consultation') || 'Adult Echo'
-                            setNewVisitInput((prev) => ({
-                              ...prev,
-                              scan_type: e.target.checked ? `${primary}, Doctor Consultation` : primary,
-                            }))
-                          }}
-                          className="h-3.5 w-3.5 rounded border-slate-300 accent-[#0b7a53] cursor-pointer"
-                        />
-                        <span>+ Doctor Consultation</span>
-                      </label>
-                    )}
+                      }
+                      const displayText =
+                        effectiveSelected.length > 0 ? effectiveSelected.join(', ') : 'Select scan type'
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setScanTypeMenuOpen((open) => !open)}
+                            className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm text-slate-800 transition hover:border-slate-300 focus:border-[#0b7a53] focus:outline-none focus:ring-2 focus:ring-emerald-100 cursor-pointer"
+                          >
+                            <span className="truncate">{displayText}</span>
+                            <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition ${scanTypeMenuOpen ? 'rotate-180' : ''}`} />
+                          </button>
+                          {scanTypeMenuOpen && scanTypeMenuStyle && createPortal(
+                            <div
+                              ref={scanTypePortalRef}
+                              style={scanTypeMenuStyle}
+                              className="rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+                            >
+                              {VISIT_SCAN_OPTIONS.map((opt) => {
+                                const checked = effectiveSelected.includes(opt)
+                                return (
+                                  <label
+                                    key={opt}
+                                    className={`flex cursor-pointer items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                                      checked
+                                        ? 'bg-emerald-50 text-[#0b7a53]'
+                                        : 'text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleType(opt)}
+                                      className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-[#0b7a53] cursor-pointer"
+                                    />
+                                    <span>{opt}</span>
+                                  </label>
+                                )
+                              })}
+                            </div>,
+                            document.body
+                          )}
+                        </>
+                      )
+                    })()}
                   </div>
 
                   {!currentUser.isFrontDesk && (

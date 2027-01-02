@@ -1209,88 +1209,101 @@ export default function FetalEchoTemplateReport({
                                   key={idx}
                                   className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}
                                 >
-                                  <td className="py-2 px-3 font-semibold text-slate-900">{item.group}</td>
-                                  <td className="py-2 px-3">
+                                  <td className="py-2 px-3 align-top font-semibold text-slate-900">{item.group}</td>
+                                  <td className="py-2 px-3 align-top">
                                     {Array.isArray(item.rightList) ? (
                                       <div className="space-y-1.5">
                                         {item.rightList
                                           .filter((sub) => !isEmptyValue(sub.val))
                                           .map((sub) => (
                                             <div key={sub.label}>
-                                              <span className="block text-[10px] text-slate-500">{sub.label}</span>
-                                              {fmtValue(sub.val)}
+                                              <span className="block text-[10px] leading-tight text-slate-500">{sub.label}</span>
+                                              <span className="block font-medium text-slate-900">{fmtValue(sub.val)}</span>
                                             </div>
                                           ))}
                                       </div>
                                     ) : !isEmptyValue(item.right?.val) ? (
                                       <>
-                                        <span className="block text-[10px] text-slate-500">{item.right?.label}</span>
-                                        {fmtValue(item.right?.val)}
+                                        <span className="block text-[10px] leading-tight text-slate-500">{item.right?.label}</span>
+                                        <span className="block font-medium text-slate-900">{fmtValue(item.right?.val)}</span>
                                       </>
                                     ) : (
                                       item.leftList ? <span className="text-slate-300">—</span> : null
                                     )}
                                   </td>
-                                  <td className="py-2 px-3 text-center">
+                                  <td className="py-2 px-3 align-top text-center">
                                     {Array.isArray(item.rightList) ? (
                                       <div className="space-y-1.5">
                                         {item.rightList
                                           .filter((sub) => !isEmptyValue(sub.val))
                                           .map((sub) => (
                                             <div key={sub.label}>
-                                              <span className="block text-[10px] text-transparent select-none" aria-hidden="true">{sub.label}</span>
-                                              {fmtZ(sub.z)}
+                                              <span className="block text-[10px] leading-tight text-transparent select-none" aria-hidden="true">&nbsp;</span>
+                                              <span className="block">{fmtZ(sub.z)}</span>
                                             </div>
                                           ))}
                                       </div>
                                     ) : item.leftList && isEmptyValue(item.right?.val) ? (
                                       <span className="text-slate-300">—</span>
+                                    ) : !isEmptyValue(item.right?.val) ? (
+                                      <>
+                                        <span className="block text-[10px] leading-tight text-transparent select-none" aria-hidden="true">&nbsp;</span>
+                                        <span className="block">{fmtZ(item.right?.z)}</span>
+                                      </>
                                     ) : (
                                       fmtZ(item.right?.z)
                                     )}
                                   </td>
-                                  <td className="py-2 px-3">
+                                  <td className="py-2 px-3 align-top">
                                     {Array.isArray(item.leftList) ? (
                                       <div className="space-y-1.5">
                                         {item.leftList
                                           .filter((sub) => !isEmptyValue(sub.val))
                                           .map((sub) => (
                                             <div key={sub.label}>
-                                              <span className="block text-[10px] text-slate-500">{sub.label}</span>
-                                              {fmtValue(sub.val)}
+                                              <span className="block text-[10px] leading-tight text-slate-500">{sub.label}</span>
+                                              <span className="block font-medium text-slate-900">{fmtValue(sub.val)}</span>
                                             </div>
                                           ))}
                                       </div>
                                     ) : !isEmptyValue(item.left?.val) ? (
                                       <>
-                                        <span className="block text-[10px] text-slate-500">{item.left?.label}</span>
-                                        {fmtValue(item.left?.val)}
+                                        <span className="block text-[10px] leading-tight text-slate-500">{item.left?.label}</span>
+                                        <span className="block font-medium text-slate-900">{fmtValue(item.left?.val)}</span>
                                       </>
                                     ) : (
                                       item.rightList ? <span className="text-slate-300">—</span> : null
                                     )}
                                   </td>
-                                  <td className="py-2 px-3 text-center">
+                                  <td className="py-2 px-3 align-top text-center">
                                     {Array.isArray(item.leftList) ? (
                                       <div className="space-y-1.5">
                                         {item.leftList
                                           .filter((sub) => !isEmptyValue(sub.val))
                                           .map((sub) => (
                                             <div key={sub.label}>
-                                              <span className="block text-[10px] text-transparent select-none" aria-hidden="true">{sub.label}</span>
-                                              {fmtZ(sub.z)}
+                                              <span className="block text-[10px] leading-tight text-transparent select-none" aria-hidden="true">&nbsp;</span>
+                                              <span className="block">{fmtZ(sub.z)}</span>
                                             </div>
                                           ))}
                                       </div>
                                     ) : item.rightList && isEmptyValue(item.left?.val) ? (
                                       <span className="text-slate-300">—</span>
+                                    ) : !isEmptyValue(item.left?.val) ? (
+                                      <>
+                                        <span className="block text-[10px] leading-tight text-transparent select-none" aria-hidden="true">&nbsp;</span>
+                                        <span className="block">{fmtZ(item.left?.z)}</span>
+                                      </>
                                     ) : (
                                       fmtZ(item.left?.z)
                                     )}
                                   </td>
-                                  <td className="py-2 px-3 text-center">
+                                  <td className="py-2 px-3 align-top text-center">
                                     {item.ratio && !isEmptyValue(item.ratio?.val) ? (
-                                      <span className="font-semibold text-teal-800">{fmtValue(item.ratio?.val)}</span>
+                                      <>
+                                        <span className="block text-[10px] leading-tight text-transparent select-none" aria-hidden="true">&nbsp;</span>
+                                        <span className="block font-semibold text-teal-800">{fmtValue(item.ratio?.val)}</span>
+                                      </>
                                     ) : null}
                                   </td>
                                 </tr>

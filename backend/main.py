@@ -288,6 +288,8 @@ def init_db():
         'consultant_doctor': 'TEXT',
         'appointment_type': 'TEXT',
         'appointment_status': 'TEXT',
+        'priority': 'TEXT',
+        'priority_set_by': 'TEXT',
         'total_fee': 'REAL',
         'final_fee': 'REAL',
         'payment_method': 'TEXT',
@@ -2958,9 +2960,26 @@ def update_visit_priority(visit_id: int, data: dict, request: Request):
 
     visit_dict = dict(visit)
     scans = conn.execute('SELECT * FROM scans WHERE visit_id = ? ORDER BY id ASC', (visit_id,)).fetchall()
+    raw_types = [s.strip() for s in str(visit_dict.get('scan_type') or '').split(',') if s.strip()]
+    echo_types = [st for st in raw_types if st.lower() not in ('consultation', 'doctor consultation')]
+    is_consult_only = (not scans) and (not echo_types) and (
+        'consult' in str(visit_dict.get('visit_type') or '').lower()
+        or 'consult' in str(visit_dict.get('appointment_type') or '').lower()
+        or any('consult' in st.lower() for st in raw_types)
+    )
+    if is_consult_only:
+        if set_by == 'frontdesk' and (visit_dict.get('priority_set_by') or '') == 'doctor':
+            conn.close()
+            raise HTTPException(status_code=403, detail="Priority was set by a doctor and can no longer be changed by front desk.")
+        conn.execute(
+            'UPDATE visits SET priority = ?, priority_set_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            (priority, set_by, visit_id),
+        )
+        conn.commit()
+        updated_visit = conn.execute('SELECT * FROM visits WHERE id = ?', (visit_id,)).fetchone()
+        conn.close()
+        return {"success": True, "data": dict(updated_visit)}
     if not scans:
-        raw_types = [s.strip() for s in str(visit_dict.get('scan_type') or '').split(',') if s.strip()]
-        echo_types = [st for st in raw_types if st.lower() not in ('consultation', 'doctor consultation')]
         target_scan_type = echo_types[0] if echo_types else (raw_types[0] if raw_types else 'Adult Echo')
         p_disp_row = conn.execute('SELECT patient_id FROM patients WHERE id = ?', (visit_dict.get('patient_id'),)).fetchone()
         p_disp_id = (p_disp_row['patient_id'] if p_disp_row and p_disp_row['patient_id'] else '') or ''
@@ -2996,6 +3015,10 @@ def update_visit_priority(visit_id: int, data: dict, request: Request):
         conn.close()
         raise HTTPException(status_code=403, detail="Priority was set by a doctor and can no longer be changed by front desk.")
 
+    conn.execute(
+        'UPDATE visits SET priority = ?, priority_set_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        (priority, set_by, visit_id),
+    )
     conn.execute(
         'UPDATE scans SET priority = ?, priority_set_by = ?, updated_at = CURRENT_TIMESTAMP WHERE visit_id = ?',
         (priority, set_by, visit_id),

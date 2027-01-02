@@ -73,6 +73,7 @@ export default function Patients() {
   const navigate = useNavigate()
   const [patients, setPatients] = useState([])
   const [scans, setScans] = useState([])
+  const [visits, setVisits] = useState([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [discipline, setDiscipline] = useState('All disciplines')
@@ -106,9 +107,10 @@ export default function Patients() {
   const fetchPatients = async (registeredOnly = !currentUser?.isClinician) => {
     try {
       const patientParams = registeredOnly ? { registered_only: true } : {}
-      const [patientResult, scanResult] = await Promise.allSettled([
+      const [patientResult, scanResult, visitResult] = await Promise.allSettled([
         patientService.getPatients(patientParams),
         scanService.getScans(),
+        patientService.getAllVisits(patientParams),
       ])
 
       if (patientResult.status === 'fulfilled' && patientResult.value.success) {
@@ -116,6 +118,9 @@ export default function Patients() {
       }
       if (scanResult.status === 'fulfilled' && scanResult.value.success) {
         setScans(scanResult.value.data)
+      }
+      if (visitResult.status === 'fulfilled' && Array.isArray(visitResult.value?.data)) {
+        setVisits(visitResult.value.data)
       }
     } catch (error) {
       console.error('Error fetching patients:', error)
@@ -126,20 +131,45 @@ export default function Patients() {
 
   const disciplineMap = useMemo(() => {
     const map = new Map()
+    const addType = (ids, typeStr) => {
+      String(typeStr || '')
+        .split(',')
+        .map((t) => normalizeDiscipline(t))
+        .filter(Boolean)
+        .forEach((cleanType) => {
+          ids.forEach((id) => {
+            const key = normalizeId(id)
+            if (!key) return
+            if (!map.has(key)) map.set(key, new Set())
+            map.get(key).add(cleanType)
+          })
+        })
+    }
 
     scans.forEach((scan) => {
-      const scanType = normalizeDiscipline(scan.scan_type)
-      if (!scanType) return
-      ;[scan.patient_id, scan.patient_display_id].forEach((id) => {
-        const key = normalizeId(id)
-        if (!key) return
-        if (!map.has(key)) map.set(key, new Set())
-        map.get(key).add(scanType)
-      })
+      addType([scan.patient_id, scan.patient_display_id], scan.scan_type)
+    })
+
+    const supersededIds = new Set(
+      visits
+        .map((v) => v?.source_visit_id)
+        .filter((id) => id !== null && id !== undefined && id !== '')
+        .map(String)
+    )
+    visits.forEach((v) => {
+      if (!v || supersededIds.has(String(v.id))) return
+      const vType = String(v.visit_type || v.appointment_type || '').toLowerCase()
+      const scanTypeStr = String(v.scan_type || '').trim()
+      if (scanTypeStr) {
+        addType([v.patient_id, v.patient_display_id], scanTypeStr)
+      }
+      if (vType.includes('consult') || vType.includes('both')) {
+        addType([v.patient_id, v.patient_display_id], 'Doctor Consultation')
+      }
     })
 
     return map
-  }, [scans])
+  }, [scans, visits])
 
   const completedPatientIds = useMemo(() => {
     const completedSet = new Set([
@@ -160,7 +190,7 @@ export default function Patients() {
   }, [scans])
 
   const disciplineOptions = useMemo(() => {
-    const found = new Set(standardDisciplines)
+    const found = new Set([...standardDisciplines, 'Doctor Consultation'])
     scans.forEach((scan) => {
       const scanType = normalizeDiscipline(scan.scan_type)
       if (scanType) found.add(scanType)
